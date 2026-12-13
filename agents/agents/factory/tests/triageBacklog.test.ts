@@ -236,7 +236,7 @@ describe("Triage Backlog", () => {
       3: "labeled",
     });
 
-    expect(network.coder.onTask).not.toHaveBeenCalled();
+    expect(network.coder.perform).not.toHaveBeenCalled();
   });
 
   it("adds only labels the repository has and the issue lacks, and only says an issue may duplicate one it reads like", async () => {

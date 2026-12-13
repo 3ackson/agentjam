@@ -8,7 +8,6 @@ import { GitHubServices } from "../../github/services.js";
 import { parseRepository } from "../../github/utils.js";
 import { PiServices } from "../../pi/services.js";
 import { sessionId } from "../../pi/utils.js";
-import { ReviewWatchServices } from "../../reviews/services.js";
 import { RunServices } from "../../runs/services.js";
 import {
   EVIDENCE_ATTACHMENT_NAME,
@@ -34,7 +33,6 @@ import {
   MAINTAIN_REPOSITORY_SKILL_NAME,
   MANAGE_SECRETS_SKILL_NAME,
   MAX_PULL_REQUESTS,
-  MONITOR_REVIEWS_SKILL_NAME,
   PATCH_ARTIFACT_KEY,
   PATCH_ARTIFACT_NAME,
   PLAN_CHANGE_SKILL_NAME,
@@ -262,7 +260,6 @@ export const implementChange = defineSkill({
   connections: [githubOAuth],
   input: implementChangeInputSchema,
   resumable: true,
-  subscribes: ReviewWatchServices.subscription(MONITOR_REVIEWS_SKILL_NAME),
   triggers: {
     [ISSUE_LABELED_TRIGGER_NAME]: TriggerServices.issueLabeledTrigger(),
     [CI_FAILED_TRIGGER_NAME]: TriggerServices.ciFailedTrigger(),

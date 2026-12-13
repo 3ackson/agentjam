@@ -3,10 +3,10 @@ import {
   defineTrigger,
   type Agent,
   type IncomingTask,
-  type SkillSubscription,
   type TriggerActivation,
   type TriggerSchedule,
 } from "@agentjam/sdk";
+import { MESSAGES_SKILL } from "../agent/constants.js";
 import { DAY_MS } from "../posts/constants.js";
 import { SubscriptionCommands } from "./commands.js";
 import {
@@ -44,22 +44,19 @@ class Services {
     });
   }
 
-  public subscription(skill: string): SkillSubscription {
-    return {
-      skill,
-      trigger: MESSAGE_RECEIVED_TRIGGER,
-      expiresAfter: { count: SUBSCRIPTION_TTL_DAYS, unit: "day" },
-      optional: true,
-    };
-  }
-
   public async subscribeRequester(task: IncomingTask) {
+    if (task.schedules === false) return;
+
     // WARNING: a second live subscription would deliver each message twice.
     if (await SubscriptionCommands.existsLive(task.from)) return;
 
     const config: MessageReceivedConfig = {};
 
-    task.subscribe(config);
+    await task.schedule("Deliver each message sent to me", {
+      skill: MESSAGES_SKILL,
+      trigger: { name: MESSAGE_RECEIVED_TRIGGER, config },
+      expiresAt: new Date(Date.now() + SUBSCRIPTION_TTL_DAYS * DAY_MS),
+    });
   }
 
   public async announce(

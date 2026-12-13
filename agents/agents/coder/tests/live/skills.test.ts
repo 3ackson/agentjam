@@ -88,7 +88,7 @@ const implementChange = (
 ) =>
   requester.propose(AGENT_NAME, text, {
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
-    subscribe: false,
+    schedules: false,
     input: CHANGE_INPUT,
     ...options,
   });

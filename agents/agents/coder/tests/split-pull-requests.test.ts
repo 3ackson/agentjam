@@ -160,7 +160,7 @@ const bootSplitSandbox = (
 const implementChange = async (input: JsonObject, follows?: string) => {
   const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
-    subscribe: false,
+    schedules: false,
     ...(follows && { follows }),
     input: { repository: "acme/widgets", ...input },
   });

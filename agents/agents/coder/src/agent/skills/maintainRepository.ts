@@ -9,7 +9,6 @@ import { MAINTENANCE_FOCUSES } from "../../pi/constants.js";
 import { PiServices } from "../../pi/services.js";
 import type { MaintenanceFocus } from "../../pi/types.js";
 import { sessionId } from "../../pi/utils.js";
-import { ReviewWatchServices } from "../../reviews/services.js";
 import { RunServices } from "../../runs/services.js";
 import { HOUR_MS } from "../../triggers/constants.js";
 import {
@@ -19,7 +18,6 @@ import {
   MAINTAIN_REPOSITORY_PRICE,
   MAINTAIN_REPOSITORY_SKILL_NAME,
   MIN_MAINTENANCE_INTERVAL_HOURS,
-  MONITOR_REVIEWS_SKILL_NAME,
   PULL_REQUEST_INFO_ARTIFACT_KEY,
 } from "../constants.js";
 import {
@@ -106,7 +104,6 @@ export const maintainRepository = defineSkill({
   connections: [githubOAuth],
   input: maintainRepositoryInputSchema,
   resumable: true,
-  subscribes: ReviewWatchServices.subscription(MONITOR_REVIEWS_SKILL_NAME),
   consider: ({ cron }) =>
     cron === undefined ||
     isIntervalAtLeast(cron, MIN_MAINTENANCE_INTERVAL_HOURS * HOUR_MS)

@@ -138,7 +138,7 @@ const connectAgents = async (
         return model;
       }),
     ),
-    await coderHandle.connect({ onTask: coder.onTask }),
+    await coderHandle.connect(),
   ];
 };
 
@@ -361,7 +361,7 @@ describe("Investigate Bug Report", () => {
       "https://github.com/acme/shop/pull/8 already fixes this incident",
     );
 
-    expect(coder.onTask).not.toHaveBeenCalled();
+    expect(coder.perform).not.toHaveBeenCalled();
 
     expect(requested).toEqual([
       expect.objectContaining({
@@ -405,7 +405,7 @@ describe("Investigate Bug Report", () => {
     );
 
     expect(model.doGenerateCalls).toEqual([]);
-    expect(coder.onTask).not.toHaveBeenCalled();
+    expect(coder.perform).not.toHaveBeenCalled();
 
     await expect(
       IncidentModel.findById(openIncident._id).lean(),
@@ -465,7 +465,7 @@ describe("Investigate Bug Report", () => {
       "This report was already handled",
     );
 
-    expect(coder.onTask).not.toHaveBeenCalled();
+    expect(coder.perform).not.toHaveBeenCalled();
     expect(model.doGenerateCalls).toEqual([]);
     expect(requested.filter(({ method }) => method === "POST")).toEqual([]);
   });

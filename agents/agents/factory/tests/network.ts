@@ -66,7 +66,7 @@ export const connectFactoryNetwork = async (
         return model;
       }),
     ),
-    await coderHandle.connect({ onTask: coder.onTask }),
+    await coderHandle.connect(),
   ];
 
   return {

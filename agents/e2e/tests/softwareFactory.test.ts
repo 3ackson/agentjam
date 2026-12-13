@@ -450,7 +450,7 @@ describe("A bug reported by email", () => {
       expect(network.scheduleStartsTo(CODER)).toEqual([
         expect.objectContaining({
           from: FACTORY,
-          scheduleId: `${implementChange?.id}:subscription`,
+          scheduleId: `${implementChange?.id}:schedule:1`,
           skill: MONITOR_REVIEWS_SKILL_NAME,
           trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
           config: expect.objectContaining({

@@ -50,14 +50,23 @@ export const connectProbe = async <Found extends Visit>(
   const visits = new Map<string, Found>();
 
   const agent = await (
-    await create({ name: PROBE_NAME, network })
-  ).connect({
-    onTask: async (task, self) => {
-      visits.set(task.id, await visit(task, self));
+    await create({
+      name: PROBE_NAME,
+      network,
+      skills: [
+        {
+          name: "Visit",
+          description: "Visits the sandbox",
+          default: true,
+          perform: async (task, { agent: self }) => {
+            visits.set(task.id, await visit(task, self));
 
-      return "Visited the sandbox";
-    },
-  });
+            return "Visited the sandbox";
+          },
+        },
+      ],
+    })
+  ).connect();
 
   const requester = await (
     await create({ name: "sandbox-requester", network })

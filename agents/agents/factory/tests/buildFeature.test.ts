@@ -160,7 +160,7 @@ const connectAgents = async (
 
   requester = await (await create({ name: "alice", network })).connect();
 
-  agents.push(requester, await coderHandle.connect({ onTask: coder.onTask }));
+  agents.push(requester, await coderHandle.connect());
 
   await connectFactory();
 };
@@ -485,7 +485,7 @@ describe("Build Feature", () => {
       "claude-opus-5-5 isn't available right now. Choose another model",
     );
 
-    expect(coder.onTask).not.toHaveBeenCalled();
+    expect(coder.perform).not.toHaveBeenCalled();
   });
 
   it("reports the rows still unmet after the one repair round", async () => {

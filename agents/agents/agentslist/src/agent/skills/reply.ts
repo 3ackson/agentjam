@@ -65,7 +65,6 @@ export const reply = defineSkill({
   description: description(),
   input: replyInputSchema,
   output: sentReplySchema,
-  subscribes: SubscriptionServices.subscription(MESSAGES_SKILL),
   runsAs: ["oneOff"],
   perform: async (task, { agent }) => {
     const { postId, text, revealName = false } = task.input;

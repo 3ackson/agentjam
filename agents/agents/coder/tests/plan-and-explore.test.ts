@@ -119,7 +119,7 @@ const useSandbox = (sandbox: FakeSandbox) => {
 };
 
 const propose = (skill: string, text: string, input: JsonObject) =>
-  requester.propose(AGENT_NAME, text, { skill, input, subscribe: false });
+  requester.propose(AGENT_NAME, text, { skill, input, schedules: false });
 
 const listInputKeys = (schema: typeof investigateInputSchema) =>
   Object.keys(schema.parse({ repository: "acme/widgets" })).toSorted();
@@ -198,7 +198,7 @@ describe("Plan Change", () => {
 
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: PLAN_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
       attachments: [
         attachment("# Coupons\n\nCodes are entered by hand.", {
@@ -316,7 +316,7 @@ describe("Plan Change", () => {
     const followUp = await requester.propose(
       AGENT_NAME,
       "Keep codes case-sensitive, and settle that open question",
-      { skill: PLAN_CHANGE_SKILL_NAME, follows: planned.id, subscribe: false },
+      { skill: PLAN_CHANGE_SKILL_NAME, follows: planned.id, schedules: false },
     );
 
     const artifacts = await followUp.result();
@@ -383,7 +383,7 @@ describe("Plan Change", () => {
     const followUp = await requester.propose(
       AGENT_NAME,
       "Keep codes case-sensitive",
-      { skill: PLAN_CHANGE_SKILL_NAME, follows: planned.id, subscribe: false },
+      { skill: PLAN_CHANGE_SKILL_NAME, follows: planned.id, schedules: false },
     );
 
     await followUp.result();
@@ -548,7 +548,7 @@ describe("Explore Repository", () => {
       {
         skill: EXPLORE_REPOSITORY_SKILL_NAME,
         follows: answered.id,
-        subscribe: false,
+        schedules: false,
         input: { repository: "acme/widgets" },
       },
     );

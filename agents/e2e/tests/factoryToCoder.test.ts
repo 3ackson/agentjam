@@ -424,8 +424,8 @@ describe("The factory agent's coder tasks", () => {
     const subscriptions = network.scheduleStartsTo(CODER);
 
     expect(subscriptions.map(({ scheduleId }) => scheduleId)).toEqual([
-      `${first?.id}:subscription`,
-      `${second?.id}:subscription`,
+      `${first?.id}:schedule:1`,
+      `${second?.id}:schedule:1`,
     ]);
 
     expect(

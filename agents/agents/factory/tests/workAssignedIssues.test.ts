@@ -127,7 +127,7 @@ const connectAgents = async (model = createMockModel()) => {
   agents = [
     requester,
     await factoryHandle.connect(AgentServices.connection(() => model)),
-    await coderHandle.connect({ onTask: coder.onTask }),
+    await coderHandle.connect(),
   ];
 };
 
@@ -378,7 +378,7 @@ describe("Work Assigned Issues", () => {
       artifactText(await firstRunArtifacts(schedule), "pull-request.md"),
     ).toBe(`No pull request was opened, since ${ISSUE_URL} is closed.`);
 
-    expect(coder.onTask).not.toHaveBeenCalled();
+    expect(coder.perform).not.toHaveBeenCalled();
 
     await schedule.end();
   });
@@ -415,7 +415,7 @@ describe("Work Assigned Issues", () => {
       },
     ]);
 
-    expect(coder.onTask).not.toHaveBeenCalled();
+    expect(coder.perform).not.toHaveBeenCalled();
 
     await schedule.end();
   });

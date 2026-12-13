@@ -1,16 +1,17 @@
 import {
   defineTrigger,
   type IncomingTask,
-  type SkillSubscription,
   type TriggerActivation,
   type TriggerContext,
   type TriggerSchedule,
 } from "@agentjam/sdk";
+import { MONITOR_REVIEWS_SKILL_NAME } from "../agent/constants.js";
 import { githubOAuth } from "../connections/constants.js";
 import { logPollFailure } from "../connections/utils.js";
 import { GitHubServices } from "../github/services.js";
 import type { RepositoryRef } from "../github/types.js";
 import { parseRepository } from "../github/utils.js";
+import { DAY_MS } from "../triggers/constants.js";
 import { ReviewWatchCommands } from "./commands.js";
 import {
   RECONCILE_INTERVAL_MS,
@@ -43,24 +44,27 @@ class Services {
     });
   }
 
-  public subscription(skill: string): SkillSubscription {
-    return {
-      skill,
-      trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
-      expiresAfter: { count: REVIEW_SUBSCRIPTION_DAYS, unit: "day" },
-      optional: true,
-    };
-  }
-
+  /**
+   * Subscribes a one-off task's requester to Monitor Pull Request Reviews on the pull request the
+   * task opened or pushed to, unless they opted out of schedules or already watch it.
+   *
+   * @param task The task whose requester is subscribed.
+   * @param pullRequest The pull request to watch.
+   * @param choice The model, thinking level and CI watch the watch's runs use.
+   * @return Whether the requester needs no note on scheduling the watch themselves.
+   */
   public async subscribeRequester(
     task: IncomingTask,
     pullRequest: SubscribedPullRequest,
     { model, thinkingLevel, monitorCi }: ReviewSubscriptionChoice,
   ) {
-    // WARNING: the SDK only lets a one-off task subscribe its requester, so a schedule's run starts no watch.
+    // WARNING: the SDK only lets a one-off task start a schedule for its requester, so a schedule's run starts no watch.
     if (task.scheduleId !== undefined) {
       return false;
     }
+
+    // WARNING: an opted-out requester gets neither a watch nor the note on scheduling one.
+    if (task.schedules === false) return true;
 
     // WARNING: a second live watch on the pull request would address each round twice.
     if (await ReviewWatchCommands.isWatching(task.from, pullRequest)) {
@@ -77,7 +81,15 @@ class Services {
       monitorCi,
     };
 
-    task.subscribe(config);
+    await task.schedule(
+      `Report review feedback on pull request ${pullRequest.number}`,
+      {
+        skill: MONITOR_REVIEWS_SKILL_NAME,
+        input: {},
+        trigger: { name: REVIEW_FEEDBACK_TRIGGER_NAME, config },
+        expiresAt: new Date(Date.now() + REVIEW_SUBSCRIPTION_DAYS * DAY_MS),
+      },
+    );
 
     return true;
   }

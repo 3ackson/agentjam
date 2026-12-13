@@ -13,7 +13,6 @@ import {
   type CredentialSource,
   type IncomingTask,
   type SkillConnection,
-  type SkillSubscription,
   type Trigger,
   type TriggerSchedule,
 } from "@agentjam/sdk";
@@ -350,7 +349,7 @@ export const REAL_BUG: Investigation = {
  * skill's input refuses what the coder agent's refuses, and every task keeps the attachments it was sent.
  *
  * @param account The coder agent's GitHub App connection.
- * @return The coder agent's skills to `create()` it with, a mock `onTask` recording every coder task,
+ * @return The coder agent's skills to `create()` it with, the mock `perform` recording every coder task,
  * and the review watches its subscriptions started.
  */
 export const createFakeCoder = (account: SkillConnection) => {
@@ -422,7 +421,7 @@ export const createFakeCoder = (account: SkillConnection) => {
 
   const watched = new Set<string>();
 
-  const subscribeToReviews = (task: IncomingTask, report: string) => {
+  const subscribeToReviews = async (task: IncomingTask, report: string) => {
     const [url, number] = PULL_REQUEST_URL_PATTERN.exec(report) ?? [];
     const watch = `${task.from}:${url}`;
 
@@ -444,15 +443,20 @@ export const createFakeCoder = (account: SkillConnection) => {
       })
       .parse(task.input);
 
-    task.subscribe({
-      repository,
-      pullRequest: Number(number),
-      model,
-      monitorCi,
+    await task.schedule(`Report review feedback on pull request ${number}`, {
+      skill: MONITOR_REVIEWS_SKILL_NAME,
+      input: {},
+      trigger: {
+        name: REVIEW_FEEDBACK_TRIGGER_NAME,
+        config: { repository, pullRequest: Number(number), model, monitorCi },
+      },
+      expiresAt: new Date(
+        Date.now() + REVIEW_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000,
+      ),
     });
   };
 
-  const onTask = vi.fn(async (task: IncomingTask) => {
+  const perform = vi.fn(async (task: IncomingTask) => {
     if (task.skill === INVESTIGATE_SKILL_NAME) {
       return [
         artifact(JSON.stringify(options.investigation), {
@@ -499,7 +503,7 @@ export const createFakeCoder = (account: SkillConnection) => {
         ? options.pullRequestReport(task)
         : options.pullRequestReport;
 
-    subscribeToReviews(task, report);
+    await subscribeToReviews(task, report);
 
     return artifact(report, {
       name: "pull-request.md",
@@ -579,12 +583,6 @@ export const createFakeCoder = (account: SkillConnection) => {
       name: IMPLEMENT_CHANGE_SKILL_NAME,
       description: "Opens a pull request",
       connections: [account],
-      subscribes: {
-        skill: MONITOR_REVIEWS_SKILL_NAME,
-        trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
-        expiresAfter: { count: REVIEW_SUBSCRIPTION_DAYS, unit: "day" },
-        optional: true,
-      } satisfies SkillSubscription,
       input: z
         .object({
           repository: z.string(),
@@ -617,13 +615,13 @@ export const createFakeCoder = (account: SkillConnection) => {
   ];
 
   const tasksFor = (skill: string) =>
-    onTask.mock.calls
+    perform.mock.calls
       .map(([task]) => task)
       .filter((task) => task.skill === skill);
 
   return {
-    skills,
-    onTask,
+    skills: skills.map((skill) => ({ ...skill, perform })),
+    perform,
     options,
     investigations: () => tasksFor(INVESTIGATE_SKILL_NAME),
     pullRequests: () => tasksFor(IMPLEMENT_CHANGE_SKILL_NAME),

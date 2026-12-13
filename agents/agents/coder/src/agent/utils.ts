@@ -472,7 +472,7 @@ export const reviewSubscriptionNote = () =>
   `A one-off task subscribes you to "${MONITOR_REVIEWS_SKILL_NAME}" on the pull request it opens or ` +
   `pushes to for ${REVIEW_SUBSCRIPTION_DAYS} days, unless you already watch it, so each round of ` +
   "reviewers' comments is addressed as it comes in, with the task's model and monitorCi, until the " +
-  "pull request is merged or closed. Propose the task with subscribe set to false to opt out. A " +
+  "pull request is merged or closed. Propose the task with schedules set to false to opt out. A " +
   "scheduled run can't subscribe you, so its pull-request.md says how to schedule the watch instead.";
 
 export const withReviewsHint = (

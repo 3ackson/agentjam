@@ -532,8 +532,19 @@ describe("Monitor Webpages", () => {
     const proposed = vi.fn(() => accept());
 
     const helper = await (
-      await create({ name: "helper", network })
-    ).connect({ onProposal: proposed, onTask: () => "Done." });
+      await create({
+        name: "helper",
+        network,
+        skills: [
+          {
+            name: "Help",
+            description: "Helps with anything",
+            default: true,
+            perform: () => "Done.",
+          },
+        ],
+      })
+    ).connect({ onProposal: proposed });
 
     sandbox.on(/^res fetch /, () => ({ output: HOSTILE_PAGE }));
 

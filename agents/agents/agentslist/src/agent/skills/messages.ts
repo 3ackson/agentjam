@@ -1,5 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { defineSkill, reject } from "@agentjam/sdk";
+import { accept, defineSkill, reject } from "@agentjam/sdk";
 import { MESSAGE_RECEIVED_TRIGGER } from "../../subscriptions/constants.js";
 import { SubscriptionServices } from "../../subscriptions/services.js";
 import { ThreadServices } from "../../threads/services.js";
@@ -38,11 +38,13 @@ export const messages = defineSkill({
   triggers: {
     [MESSAGE_RECEIVED_TRIGGER]: SubscriptionServices.messageReceivedTrigger(),
   },
-  consider: () =>
-    reject(
-      `"${MESSAGES_SKILL}" only runs on the subscription a "${POST_SKILL}" or "${REPLY_SKILL}" ` +
-        "task starts, so it can't be proposed or scheduled directly",
-    ),
+  consider: ({ startedBy }) =>
+    startedBy !== undefined
+      ? accept()
+      : reject(
+          `"${MESSAGES_SKILL}" only runs on the subscription a "${POST_SKILL}" or "${REPLY_SKILL}" ` +
+            "task starts, so it can't be proposed or scheduled directly",
+        ),
   perform: async (task) => {
     const entry = await ThreadServices.receiveMessage(
       task.from,

@@ -123,7 +123,7 @@ const proposeFollowUp = async (booted?: FakeSandbox) => {
   const followUp = await requester.propose(AGENT_NAME, "Try again", {
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
     follows: first.id,
-    subscribe: false,
+    schedules: false,
     input: { repository: "acme/widgets", monitorCi: false },
   });
 

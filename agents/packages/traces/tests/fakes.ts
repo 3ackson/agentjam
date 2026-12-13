@@ -3,6 +3,7 @@ import { MOCK_FINISH_REASON, MOCK_USAGE } from "@agentjam/lib-testing";
 import {
   accept,
   create,
+  defineSkill,
   MemoryRelay,
   type ProposeOptions,
 } from "@agentjam/sdk";
@@ -91,7 +92,7 @@ export const startAgent = async (
     network: relay,
     description: "Answers with a lookup tool",
     skills: [
-      {
+      defineSkill({
         name: CHAT_SKILL,
         description: "Answers with a lookup tool",
         input: z.object({
@@ -99,7 +100,24 @@ export const startAgent = async (
             .object({ username: z.string(), password: z.string() })
             .optional(),
         }),
-      },
+        perform: async (task) => {
+          restored.push(
+            await TraceServices.restore(traceStore, task, DIRECTOR),
+          );
+
+          TraceServices.record(task, { note: "starting" });
+
+          const { text } = await generateText({
+            model,
+            prompt: task.text,
+            tools: { lookup },
+            stopWhen: stepCountIs(5),
+            telemetry: { functionId: DIRECTOR },
+          });
+
+          return text;
+        },
+      }),
     ],
   });
 
@@ -108,20 +126,6 @@ export const startAgent = async (
       privateInputKeys: ["password"],
     }),
     onProposal: () => accept(),
-    onTask: async (task) => {
-      restored.push(await TraceServices.restore(traceStore, task, DIRECTOR));
-      TraceServices.record(task, { note: "starting" });
-
-      const { text } = await generateText({
-        model,
-        prompt: task.text,
-        tools: { lookup },
-        stopWhen: stepCountIs(5),
-        telemetry: { functionId: DIRECTOR },
-      });
-
-      return text;
-    },
   });
 
   const requesterHandle = await create({

@@ -80,19 +80,19 @@ const delegated = async <Result>(
 
   agents = [
     requester,
-    await coderHandle.connect({ onTask: coder.onTask }),
+    await coderHandle.connect(),
     await hostHandle.connect({
-      onTask: async (task, agent) => {
-        result.resolve(await call(agent, task));
-
-        return artifact("Asked.", {
-          name: "asked.md",
-          mimeType: "text/markdown",
-        });
-      },
       skills: [
         {
           ...skill,
+          perform: async (task, { agent }) => {
+            result.resolve(await call(agent, task));
+
+            return artifact("Asked.", {
+              name: "asked.md",
+              mimeType: "text/markdown",
+            });
+          },
           delegates: [
             EXPLORE_REPOSITORY_DELEGATE,
             REVIEW_PULL_REQUEST_DELEGATE,

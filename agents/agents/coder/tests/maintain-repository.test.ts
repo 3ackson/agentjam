@@ -90,7 +90,7 @@ let sandbox: FakeSandbox;
 const maintain = (input: JsonObject, text = "Leave react alone.") =>
   requester.propose(AGENT_NAME, text, {
     skill: MAINTAIN_REPOSITORY_SKILL_NAME,
-    subscribe: false,
+    schedules: false,
     input,
   });
 
@@ -313,17 +313,25 @@ describe("Maintain Repository", () => {
   });
 
   it("subscribes a one-off's requester to the reviews of the pull request it opens", async () => {
-    vi.spyOn(ReviewWatchServices, "watch").mockResolvedValue({});
+    const watch = vi.spyOn(ReviewWatchServices, "watch").mockResolvedValue({});
 
     const task = await requester.propose(AGENT_NAME, "Leave react alone.", {
       skill: MAINTAIN_REPOSITORY_SKILL_NAME,
       input: { repository: "acme/widgets" },
     });
 
-    expect(await task.getSubscription()).toMatchObject({
-      skill: MONITOR_REVIEWS_SKILL_NAME,
-      trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
-    });
+    const [schedule] = await task.getSchedules();
+
+    await vi.waitFor(() =>
+      expect(watch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: schedule!.id,
+          skill: MONITOR_REVIEWS_SKILL_NAME,
+          trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
+        }),
+        expect.anything(),
+      ),
+    );
 
     expect(textArtifact(await task.result(), "pull-request.md")).not.toContain(
       "schedule_task",
@@ -338,7 +346,7 @@ describe("Maintain Repository", () => {
     const followUp = await requester.propose(AGENT_NAME, "Upgrade lodash too", {
       skill: MAINTAIN_REPOSITORY_SKILL_NAME,
       follows: first.id,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
     });
 

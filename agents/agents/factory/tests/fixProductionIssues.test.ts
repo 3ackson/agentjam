@@ -141,11 +141,7 @@ const connectAgents = async (
 
   factory = await factoryHandle.connect(AgentServices.connection(() => model));
 
-  agents = [
-    requester,
-    factory,
-    await coderHandle.connect({ onTask: coder.onTask }),
-  ];
+  agents = [requester, factory, await coderHandle.connect()];
 };
 
 const receiveWebhooks = () => {

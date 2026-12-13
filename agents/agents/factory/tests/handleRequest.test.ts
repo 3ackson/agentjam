@@ -252,7 +252,7 @@ describe("Handle Request", () => {
       DECLINE_REASON,
     );
 
-    expect(network.coder.onTask).not.toHaveBeenCalled();
+    expect(network.coder.perform).not.toHaveBeenCalled();
   });
 
   it("reads the request on the model its input chose, and has the coder work on it too", async () => {

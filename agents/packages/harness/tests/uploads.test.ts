@@ -2,6 +2,7 @@ import {
   accept,
   attachment,
   create,
+  defineSkill,
   MemoryRelay,
   type RemoteFile,
 } from "@agentjam/sdk";
@@ -338,26 +339,29 @@ describe("the files of a chain of follow-ups", () => {
       name: "uploader",
       network: relay,
       description: "Reads the files it's sent",
-      skills: [{ name: "Read", description: "Reads the files it's sent" }],
+      skills: [
+        defineSkill({
+          name: "Read",
+          description: "Reads the files it's sent",
+          perform: async (task, { agent }) => {
+            const files = await UploadServices.chainFiles(task, agent);
+
+            contents.push(
+              await Promise.all(
+                files.map(
+                  async (file) =>
+                    `${file.name}=${await new Response(file.stream()).text()}`,
+                ),
+              ),
+            );
+
+            return "read";
+          },
+        }),
+      ],
     });
 
-    const agent = await agentHandle.connect({
-      onProposal: () => accept(),
-      onTask: async (task) => {
-        const files = await UploadServices.chainFiles(task, agent);
-
-        contents.push(
-          await Promise.all(
-            files.map(
-              async (file) =>
-                `${file.name}=${await new Response(file.stream()).text()}`,
-            ),
-          ),
-        );
-
-        return "read";
-      },
-    });
+    const uploader = await agentHandle.connect({ onProposal: () => accept() });
 
     const requester = await (
       await create({ name: "requester", network: relay, description: "Asks" })
@@ -387,7 +391,7 @@ describe("the files of a chain of follow-ups", () => {
 
     expect(contents[2]).toEqual(["c.csv=own", "a.csv=new", "b.csv=kept"]);
 
-    await Promise.all([agent.close(), requester.close()]);
+    await Promise.all([uploader.close(), requester.close()]);
   });
 });
 

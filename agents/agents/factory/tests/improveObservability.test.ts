@@ -118,7 +118,7 @@ const improve = async (input: Record<string, unknown> = {}) => {
 };
 
 const coderSkills = () =>
-  network.coder.onTask.mock.calls.map(([task]) => task.skill);
+  network.coder.perform.mock.calls.map(([task]) => task.skill);
 
 describe("Improve Observability", () => {
   useMemoryMongo(database, { clearAfterEach: true });
@@ -226,7 +226,7 @@ describe("Improve Observability", () => {
 
     const artifacts = await improve();
 
-    expect(network.coder.onTask).not.toHaveBeenCalled();
+    expect(network.coder.perform).not.toHaveBeenCalled();
 
     expect(artifactText(artifacts, "observability.md")).toContain(
       SUPPORTED_HYPOTHESIS.statement,
@@ -310,7 +310,7 @@ describe("Improve Observability", () => {
     );
 
     expect(network.chosenModels).toEqual([]);
-    expect(network.coder.onTask).not.toHaveBeenCalled();
+    expect(network.coder.perform).not.toHaveBeenCalled();
   });
 
   it("only improves the requester's own incident, and only as a task", async () => {
@@ -322,7 +322,7 @@ describe("Improve Observability", () => {
       improve({ incident: incident._id.toString() }),
     ).rejects.toThrow(/no incident/i);
 
-    expect(network.coder.onTask).not.toHaveBeenCalled();
+    expect(network.coder.perform).not.toHaveBeenCalled();
 
     await expect(
       network.requester.schedule(AGENT_ADDRESS, "Improve", {

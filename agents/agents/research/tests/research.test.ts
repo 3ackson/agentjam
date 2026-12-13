@@ -333,8 +333,19 @@ describe("Deep Research's reach into the network", () => {
     const proposed = vi.fn(() => accept());
 
     const helper = await (
-      await create({ name: "helper", network: relay })
-    ).connect({ onProposal: proposed, onTask: () => "Done." });
+      await create({
+        name: "helper",
+        network: relay,
+        skills: [
+          {
+            name: "Help",
+            description: "Helps with anything",
+            default: true,
+            perform: () => "Done.",
+          },
+        ],
+      })
+    ).connect({ onProposal: proposed });
 
     fake.sandbox.on(/res fetch /, () => ({ output: HOSTILE_PAGE }));
 

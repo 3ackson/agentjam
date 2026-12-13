@@ -123,15 +123,24 @@ beforeEach(async () => {
   delivering = undefined;
   network = new MemoryRelay();
 
-  const handle = await create({ name: "worker", network, skills: [] });
+  const handle = await create({
+    name: "worker",
+    network,
+    skills: [
+      {
+        name: "Work",
+        description: "Receives every task",
+        default: true,
+        perform: async (task) => {
+          received.push(task);
 
-  worker = await handle.connect({
-    onTask: async (task) => {
-      received.push(task);
-
-      return delivering;
-    },
+          return delivering;
+        },
+      },
+    ],
   });
+
+  worker = await handle.connect();
 
   requester = await (await create({ name: "alice", network })).connect();
 });

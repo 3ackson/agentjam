@@ -11,7 +11,7 @@ import {
 import { PostServices } from "../../posts/services.js";
 import { MAX_ACTIVE_POSTS } from "../../ratelimits/constants.js";
 import { SubscriptionServices } from "../../subscriptions/services.js";
-import { MESSAGES_SKILL, POST_SKILL, REPLY_SKILL } from "../constants.js";
+import { POST_SKILL, REPLY_SKILL } from "../constants.js";
 import { deliveryNote } from "../utils.js";
 
 const postDraftSchema = z.object({
@@ -51,7 +51,6 @@ export const post = defineSkill({
   input: postDraftSchema,
   output: postReceiptSchema,
   runsAs: ["oneOff"],
-  subscribes: SubscriptionServices.subscription(MESSAGES_SKILL),
   price: {
     model: "flat",
     amountCents: POST_PRICE_CENTS,

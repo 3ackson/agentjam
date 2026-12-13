@@ -126,6 +126,7 @@ const connectAgents = async (
       baseBranch: z.string().optional(),
       model: z.string().optional(),
     }),
+    perform: coderTasks,
   });
 
   const coderHandle = await create({
@@ -139,7 +140,7 @@ const connectAgents = async (
   agents = [
     requester,
     await securityHandle.connect(AgentServices.connection(models.modelFor)),
-    await coderHandle.connect({ skills: [coderSkill], onTask: coderTasks }),
+    await coderHandle.connect({ skills: [coderSkill] }),
   ];
 };
 

@@ -146,15 +146,20 @@ beforeEach(async () => {
 
   researcher = await researchHandle.connect({
     onProposal: () => accept(),
-    onTask: (task) => {
-      researchRequests.push(task.text);
-      researchInputs.push(task.input);
+    skills: [
+      {
+        name: RESEARCH_SKILL,
+        perform: (task) => {
+          researchRequests.push(task.text);
+          researchInputs.push(task.input);
 
-      return artifact(RESEARCH_FINDINGS, {
-        name: "report.md",
-        mimeType: "text/markdown",
-      });
-    },
+          return artifact(RESEARCH_FINDINGS, {
+            name: "report.md",
+            mimeType: "text/markdown",
+          });
+        },
+      },
+    ],
   });
 
   const requesterHandle = await create({

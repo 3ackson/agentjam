@@ -60,12 +60,12 @@ const propose = (
   agent: Agent,
   skill: string,
   input?: JsonObject,
-  { subscribe = false }: { subscribe?: boolean } = {},
+  { schedules = false }: { schedules?: boolean } = {},
 ) =>
   agent.propose(AGENT_NAME, `AgentsList ${skill}`, {
     skill,
     // WARNING: a subscription's runs mark each message read, so tasks opt out unless a test subscribes.
-    subscribe,
+    schedules,
     ...(input ? { input } : {}),
   });
 
@@ -81,8 +81,8 @@ const subscribedTask = async (
   skill: string,
   input: JsonObject,
 ) => {
-  const task = await propose(agent, skill, input, { subscribe: true });
-  const subscription = await task.getSubscription();
+  const task = await propose(agent, skill, input, { schedules: true });
+  const [subscription] = await task.getSchedules();
 
   return {
     output: (await task.getOutput()) as SkillOutput,
@@ -144,12 +144,11 @@ describe("posting", () => {
 
     expect(post.price).toMatchObject({ amountCents: POST_PRICE_CENTS });
 
-    expect(subscription).toMatchObject({
-      skill: MESSAGES_SKILL,
-      trigger: MESSAGE_RECEIVED_TRIGGER,
-    });
+    await vi.waitFor(async () =>
+      expect(await isSubscribed(POSTER_NAME)).toBe(true),
+    );
 
-    expect(subscription!.expiresAt.getTime()).toBeGreaterThanOrEqual(
+    expect(subscription!.expiresAt!.getTime()).toBeGreaterThanOrEqual(
       before + SUBSCRIPTION_TTL_DAYS * DAY_MS,
     );
 
@@ -479,7 +478,9 @@ describe("subscriptions", () => {
       text: "Hi",
     });
 
-    expect(subscription?.skill).toBe(MESSAGES_SKILL);
+    await vi.waitFor(async () =>
+      expect(await isSubscribed(REPLIER_NAME)).toBe(true),
+    );
 
     await subscription!.end();
   });
@@ -504,7 +505,7 @@ describe("subscriptions", () => {
   it("starts no subscription for a requester that opts out", async () => {
     const task = await propose(poster, POST_SKILL, LISTING);
 
-    expect(await task.getSubscription()).toBeUndefined();
+    expect(await task.getSchedules()).toEqual([]);
   });
 
   it("subscribes again once the earlier subscription ends", async () => {
@@ -530,7 +531,9 @@ describe("subscriptions", () => {
       text: "Hello",
     });
 
-    expect(second.subscription?.skill).toBe(MESSAGES_SKILL);
+    await vi.waitFor(async () =>
+      expect(await isSubscribed(POSTER_NAME)).toBe(true),
+    );
 
     await second.subscription!.end();
   });
@@ -544,7 +547,9 @@ describe("subscriptions", () => {
 
     const { subscription } = await subscribedTask(poster, POST_SKILL, LISTING);
 
-    expect(subscription?.skill).toBe(MESSAGES_SKILL);
+    await vi.waitFor(async () =>
+      expect(await isSubscribed(POSTER_NAME)).toBe(true),
+    );
 
     await subscription!.end();
   });

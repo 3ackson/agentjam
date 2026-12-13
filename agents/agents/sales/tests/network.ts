@@ -183,16 +183,21 @@ export const startNetwork = async (): Promise<SalesNetwork> => {
 
   const researcher = await researchHandle.connect({
     onProposal: () => accept(),
-    onTask: (task) => {
-      researchRequests.push(task.text);
-      researchInputs.push(task.input);
-      researchAttachments.push(task.attachments.map((file) => file.name));
+    skills: [
+      {
+        name: RESEARCH_SKILL,
+        perform: (task) => {
+          researchRequests.push(task.text);
+          researchInputs.push(task.input);
+          researchAttachments.push(task.attachments.map((file) => file.name));
 
-      return artifact(RESEARCH_FINDINGS, {
-        name: "report.md",
-        mimeType: "text/markdown",
-      });
-    },
+          return artifact(RESEARCH_FINDINGS, {
+            name: "report.md",
+            mimeType: "text/markdown",
+          });
+        },
+      },
+    ],
   });
 
   const mailHandle = await create({
@@ -204,52 +209,60 @@ export const startNetwork = async (): Promise<SalesNetwork> => {
 
   const mail = await mailHandle.connect({
     onProposal: () => accept(),
-    onTask: async (task) => {
-      const { allowSending } = MANAGE_INBOX.input.parse(task.input);
+    skills: [
+      {
+        name: MANAGE_INBOX.name,
+        perform: async (task) => {
+          const { allowSending } = MANAGE_INBOX.input.parse(task.input);
 
-      const files = Object.fromEntries(
-        await Promise.all(
-          task.attachments.map(async (file) => [file.name, await file.text()]),
-        ),
-      ) as Record<string, string>;
+          const files = Object.fromEntries(
+            await Promise.all(
+              task.attachments.map(async (file) => [
+                file.name,
+                await file.text(),
+              ]),
+            ),
+          ) as Record<string, string>;
 
-      mailRequests.push({ text: task.text, input: task.input, files });
+          mailRequests.push({ text: task.text, input: task.input, files });
 
-      const entries = prospectEntriesSchema.parse(
-        JSON.parse(files[PROSPECTS_ATTACHMENT_NAME] ?? "[]"),
-      );
+          const entries = prospectEntriesSchema.parse(
+            JSON.parse(files[PROSPECTS_ATTACHMENT_NAME] ?? "[]"),
+          );
 
-      if (entries.some(({ email }) => undeliverable.has(email)))
-        throw new Error("The mailbox refused the email");
+          if (entries.some(({ email }) => undeliverable.has(email)))
+            throw new Error("The mailbox refused the email");
 
-      const emails = entries
-        .filter(({ email }) => !unwritten.has(email))
-        .map(({ name, email, threadId }): FakeWrittenEmail => {
-          const number = written.length + 1;
+          const emails = entries
+            .filter(({ email }) => !unwritten.has(email))
+            .map(({ name, email, threadId }): FakeWrittenEmail => {
+              const number = written.length + 1;
 
-          const writtenEmail: FakeWrittenEmail = {
-            status: allowSending ? "sent" : "drafted",
-            ...(allowSending ? {} : { draftId: `draft-${number}` }),
-            threadId: threadId ?? `thread-${number}`,
-            subject: FAKE_SUBJECT,
-            recipients: [email],
-            body: `Hi ${name.split(" ")[0]},\n\nQueue routes tickets.\n\nCarol`,
-          };
+              const writtenEmail: FakeWrittenEmail = {
+                status: allowSending ? "sent" : "drafted",
+                ...(allowSending ? {} : { draftId: `draft-${number}` }),
+                threadId: threadId ?? `thread-${number}`,
+                subject: FAKE_SUBJECT,
+                recipients: [email],
+                body: `Hi ${name.split(" ")[0]},\n\nQueue routes tickets.\n\nCarol`,
+              };
 
-          written.push(writtenEmail);
+              written.push(writtenEmail);
 
-          return writtenEmail;
-        });
+              return writtenEmail;
+            });
 
-      await task.deliver(
-        artifact(JSON.stringify(emails), {
-          name: EMAILS_ARTIFACT_NAME,
-          mimeType: "application/json",
-        }),
-      );
+          await task.deliver(
+            artifact(JSON.stringify(emails), {
+              name: EMAILS_ARTIFACT_NAME,
+              mimeType: "application/json",
+            }),
+          );
 
-      return `Wrote ${emails.length} emails`;
-    },
+          return `Wrote ${emails.length} emails`;
+        },
+      },
+    ],
   });
 
   const requesterHandle = await create({

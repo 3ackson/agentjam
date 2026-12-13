@@ -95,7 +95,7 @@ let coder: Agent;
 const implementChange = async (input: JsonObject) => {
   const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
-    subscribe: false,
+    schedules: false,
     input,
   });
 
@@ -105,7 +105,7 @@ const implementChange = async (input: JsonObject) => {
 const openedBranch = async (skill = IMPLEMENT_CHANGE_SKILL_NAME) => {
   const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
     skill,
-    subscribe: false,
+    schedules: false,
     input: { repository: "acme/widgets" },
   });
 
@@ -120,7 +120,7 @@ const followUp = async (follows: string, input: JsonObject) => {
   const task = await requester.propose(AGENT_NAME, "Keep codes padded", {
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
     follows,
-    subscribe: false,
+    schedules: false,
     input,
   });
 
@@ -510,7 +510,7 @@ describe("Implement Change", () => {
   it("records which task's conversation opened a pull request, and not one that only pushed to it", async () => {
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
     });
 
@@ -566,14 +566,9 @@ describe("Implement Change", () => {
       },
     });
 
-    const subscription = await task.getSubscription();
+    const [schedule] = await task.getSchedules();
 
-    expect(subscription).toMatchObject({
-      skill: MONITOR_REVIEWS_SKILL_NAME,
-      trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
-    });
-
-    expect(subscription!.expiresAt.getTime() - Date.now()).toBeGreaterThan(
+    expect(schedule!.expiresAt!.getTime() - Date.now()).toBeGreaterThan(
       13 * 24 * 60 * 60 * 1000,
     );
 
@@ -589,6 +584,9 @@ describe("Implement Change", () => {
     await vi.waitFor(() =>
       expect(watch).toHaveBeenCalledWith(
         expect.objectContaining({
+          id: schedule!.id,
+          skill: MONITOR_REVIEWS_SKILL_NAME,
+          trigger: REVIEW_FEEDBACK_TRIGGER_NAME,
           config: expect.objectContaining({
             repository: "acme/widgets",
             pullRequest: 12,
@@ -610,7 +608,7 @@ describe("Implement Change", () => {
       input: { repository: "acme/widgets" },
     });
 
-    expect(await task.getSubscription()).toBeUndefined();
+    expect(await task.getSchedules()).toEqual([]);
 
     expect(textArtifact(await task.result(), "pull-request.md")).not.toContain(
       "schedule_task",
@@ -637,7 +635,7 @@ describe("Implement Change", () => {
   it("keeps pi's session under the task's id", async () => {
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
     });
 
@@ -664,7 +662,7 @@ describe("Implement Change", () => {
 
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets", continueFrom: "task_9" },
     });
 
@@ -831,7 +829,7 @@ describe("Implement Change's patch delivery", () => {
     expect(GitHubServices.createPullRequest).not.toHaveBeenCalled();
     expect(GitHubServices.addLabels).not.toHaveBeenCalled();
     expect(ConversationCommands.record).not.toHaveBeenCalled();
-    expect(await task.getSubscription()).toBeUndefined();
+    expect(await task.getSchedules()).toEqual([]);
 
     expect(
       files.map(({ name, mimeType, key }) => [name, mimeType, key]),
@@ -1053,7 +1051,7 @@ describe("Implement Change follow-ups", () => {
 
     const pushed = await requester.propose(AGENT_NAME, "Fix the conflicts", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets", pullRequest: 7 },
     });
 
@@ -1084,7 +1082,7 @@ describe("Implement Change follow-ups", () => {
 
     const opened = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets", thinkingLevel: "high" },
     });
 
@@ -1160,7 +1158,7 @@ describe("Implement Change's task directory", () => {
 
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
       attachments: [
         attachment("TypeError: reading 'trim'", { name: "trace.txt" }),
@@ -1215,7 +1213,7 @@ describe("Implement Change's task directory", () => {
 
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
       attachments: [attachment("movie", { name: "recording.mov" })],
     });
@@ -1231,7 +1229,7 @@ describe("Implement Change's task directory", () => {
   it("fails before starting a sandbox when the attached ledger isn't one", async () => {
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
       attachments: [attachment("{}", { name: "ledger.json" })],
     });

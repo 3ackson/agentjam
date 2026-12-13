@@ -112,7 +112,7 @@ const implementChange = async (
 ) => {
   const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
-    subscribe: false,
+    schedules: false,
     input: { repository: "acme/widgets" },
     attachments,
   });
@@ -527,7 +527,7 @@ describe("Implement Change's acceptance review", () => {
 
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       skill: IMPLEMENT_CHANGE_SKILL_NAME,
-      subscribe: false,
+      schedules: false,
       input: { repository: "acme/widgets" },
     });
 

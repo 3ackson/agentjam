@@ -993,7 +993,7 @@ describe("Implement Change's schedules", () => {
 
     const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
       ...proposal,
-      subscribe: false,
+      schedules: false,
     });
 
     await task.result();
