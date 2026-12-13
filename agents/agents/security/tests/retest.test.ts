@@ -414,6 +414,7 @@ const keptBundle = async () => {
       url: SITE_URL,
       instructions: INSTRUCTIONS,
       login: undefined,
+      fullCoverage: true,
     },
   );
 
@@ -495,6 +496,7 @@ describe("a retest run without a relay", () => {
         url: SITE_URL,
         instructions: INSTRUCTIONS,
         login: undefined,
+        fullCoverage: true,
       },
     );
 

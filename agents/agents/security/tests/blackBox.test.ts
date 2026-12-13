@@ -28,6 +28,7 @@ import {
 } from "../src/sandbox/constants.js";
 import { ScopeCommands } from "../src/scope/commands.js";
 import {
+  artifactText,
   attachedFile,
   bashStep,
   createMockModels,
@@ -182,6 +183,55 @@ describe("Black Box Test", () => {
     expect(artifacts.map((artifact) => artifact.name)).toEqual(ARTIFACT_NAMES);
   });
 
+  it("delivers a narrower request's report at its first finish, with the categories it didn't ask for stated as such", async () => {
+    const instructions = "Check that the session cookie is Secure and HttpOnly";
+
+    const coverage = gateReading().coverage.map((row) =>
+      row.id === "WSTG-SESS"
+        ? row
+        : { ...row, status: "unset" as const, note: "" },
+    );
+
+    const enclosure = stubAssessment({ readings: [gateReading({ coverage })] });
+
+    const task = await requester.propose(AGENT_NAME, instructions, {
+      skill: BLACK_BOX_SKILL_NAME,
+      input: { url: SITE_URL, instructions, fullCoverage: false },
+    });
+
+    const artifacts = await task.result();
+    const prompt = promptOf(models.director);
+
+    expect(artifacts.map(({ name }) => name)).toEqual(ARTIFACT_NAMES);
+    expect(models.director.doGenerateCalls).toHaveLength(1);
+    expect(enclosure.commands).toContain("sec report");
+    expect(enclosure.commands).not.toContain("sec report --force");
+
+    expect(artifactText(artifacts, "coverage-ledger.json")).toContain(
+      "didn't ask for",
+    );
+
+    expect(prompt).toContain("narrower than a full test");
+    expect(prompt).not.toContain("State every testing category's coverage");
+  });
+
+  it("tells the director of a full test to state every category's coverage", async () => {
+    const task = await requester.propose(AGENT_NAME, "Test my shop", {
+      skill: BLACK_BOX_SKILL_NAME,
+      input: { url: SITE_URL, instructions: INSTRUCTIONS, login: LOGIN },
+    });
+
+    await task.result();
+
+    expect(promptOf(models.director)).toContain(
+      "State every testing category's coverage",
+    );
+
+    expect(promptOf(models.director)).not.toContain(
+      "narrower than a full test",
+    );
+  });
+
   it("checks for a login on gpt-6-luna and tests on the model its input chose", async () => {
     const task = await requester.propose(AGENT_NAME, "Test my shop", {
       skill: BLACK_BOX_SKILL_NAME,
@@ -296,7 +346,12 @@ describe("Black Box Test", () => {
 });
 
 describe("the assessment in its sandbox", () => {
-  const plan = { url: SITE_URL, instructions: INSTRUCTIONS, login: LOGIN };
+  const plan = {
+    url: SITE_URL,
+    instructions: INSTRUCTIONS,
+    login: LOGIN,
+    fullCoverage: true,
+  };
 
   it("gives the director the toolbox and finish, and the skills to read", async () => {
     const enclosure = stubAssessment();

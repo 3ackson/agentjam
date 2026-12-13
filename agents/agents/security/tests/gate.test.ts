@@ -117,6 +117,7 @@ beforeEach(() => {
     gate: { refusals: 0, maxRefusals: MAX_FINISH_REFUSALS },
     verdicts: new Map(),
     ledger: [],
+    fullCoverage: true,
   };
 });
 
@@ -241,6 +242,60 @@ describe("the finish gate", () => {
     expect(run.ledger.find(({ id }) => id === "WSTG-ATHN")?.verdict).toBe(
       "fail",
     );
+  });
+
+  it("finishes a narrower request with categories left unstated, and records each as not part of it", async () => {
+    const coverage = gateReading().coverage.map((row) =>
+      row.id === "WSTG-SESS"
+        ? row
+        : { ...row, status: "unset" as const, note: "" },
+    );
+
+    readings = [gateReading({ coverage })];
+    run.fullCoverage = false;
+
+    const outcome = await GateServices.attempt(run, false);
+
+    expect(outcome).toEqual({ finished: true, forced: false, overridden: [] });
+
+    expect(
+      sandbox.commands.find((command) => command.startsWith("sec coverage")),
+    ).toMatch(
+      /^sec coverage set 'WSTG-INFO' not-covered --note .+ && .*sec coverage set 'WSTG-WASM' not-covered/,
+    );
+
+    expect(run.ledger.find(({ id }) => id === "WSTG-SESS")?.verdict).toBe(
+      "pass",
+    );
+
+    expect(run.ledger.find(({ id }) => id === "WSTG-INFO")).toMatchObject({
+      verdict: "fail",
+      note: expect.stringMatching(/^not-covered: .*didn't ask for/),
+    });
+  });
+
+  it("records nothing of a narrower request's coverage while its finish is refused", async () => {
+    const coverage = gateReading().coverage.map((row) => ({
+      ...row,
+      status: "unset" as const,
+      note: "",
+    }));
+
+    readings = [gateReading({ coverage, problems: ["summary.md is missing"] })];
+    run.fullCoverage = false;
+
+    const outcome = await GateServices.attempt(run, false);
+
+    expect(outcome).toMatchObject({
+      finished: false,
+      refusal: expect.stringContaining("summary.md is missing"),
+    });
+
+    expect(outcome).toMatchObject({
+      refusal: expect.not.stringContaining("Coverage Not Stated"),
+    });
+
+    expect(sandbox.commands.join("\n")).not.toContain("sec coverage");
   });
 
   it("refuses while the report can't be rendered", async () => {

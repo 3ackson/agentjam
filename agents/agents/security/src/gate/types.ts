@@ -93,4 +93,6 @@ export interface GateRun {
   verdicts: Map<string, LedgerFinding>;
   /** The coverage ledger as the last attempt read it, which is delivered beside the report. */
   ledger: LedgerRow[];
+  /** Whether the request asked for every category's coverage to be stated, as a full test does. */
+  fullCoverage: boolean;
 }

@@ -255,6 +255,7 @@ class Services {
         gate: { refusals: 0, maxRefusals: MAX_FINISH_REFUSALS },
         verdicts: new Map(),
         ledger: [],
+        fullCoverage: plan.fullCoverage,
       },
     };
 
@@ -292,8 +293,8 @@ class Services {
 
     const finish = tool({
       description:
-        "Hands in the assessment once its findings are recorded, every category's coverage is stated and " +
-        "summary.md is written. Every finding's script is run again and a reviewer judges each finding " +
+        "Hands in the assessment once its findings are recorded, the coverage the request asks for is stated " +
+        "and summary.md is written. Every finding's script is run again and a reviewer judges each finding " +
         "before the report is delivered, and the result says what to fix when the assessment isn't finished",
       inputSchema: finishInputSchema,
       execute: async () =>
@@ -428,7 +429,7 @@ class Services {
       section.subsection("Not Finished", (subsection) => {
         subsection.text(
           "You stopped without calling finish, so nothing has been delivered. Carry on with the test, or " +
-            "hand in what you have: state each category's coverage with sec coverage set, write " +
+            "hand in what you have: state the coverage the request asks for with sec coverage set, write " +
             "summary.md, and call finish.",
         );
       });
@@ -438,7 +439,7 @@ class Services {
   }
 
   private systemPrompt(
-    { changes }: BlackBoxTestPlan,
+    { changes, fullCoverage }: BlackBoxTestPlan,
     policy: ProxyPolicy,
     skills: Skill[],
     { clock, secrets }: { clock: Clock; secrets: string[] },
@@ -459,6 +460,13 @@ class Services {
           subsection.text(
             "This test was started by a pull request that was just merged into the website's repository. " +
               "Focus on the pages and behavior its changes affect, and on what those changes could have broken nearby.",
+          );
+        }
+
+        if (!fullCoverage) {
+          subsection.text(
+            "This request is narrower than a full test. Test what its instructions ask, and leave the " +
+              "testing categories they don't concern alone.",
           );
         }
       });
@@ -569,8 +577,12 @@ class Services {
                   "Reject one that turns out to be a false positive with sec finding drop",
               )
               .bullet(
-                "State every testing category's coverage with sec coverage set, write summary.md, check " +
-                  "the report with sec report --check, and call finish",
+                fullCoverage
+                  ? "State every testing category's coverage with sec coverage set, write summary.md, " +
+                      "check the report with sec report --check, and call finish"
+                  : "State the coverage of each testing category you tested with sec coverage set, write " +
+                      "summary.md, and call finish. Each category you leave unstated is recorded as not " +
+                      "part of this request when you finish, so sec report --check naming them is expected",
               );
           },
         );
@@ -581,9 +593,9 @@ class Services {
           "When you call finish, every finding's script is run again, and a reviewer who knows nothing of " +
             "how you worked is shown each finding beside its script, the script's output and the proxy's " +
             "record of the requests it made, and says whether it is real. finish is refused while a " +
-            "script no longer reproduces its finding, while the reviewer doesn't confirm a finding, while " +
-            "a category's coverage isn't stated, and while summary.md is missing. A finding that can't be " +
-            "shown again is left out of the report and listed as not confirmed.",
+            "script no longer reproduces its finding, while the reviewer doesn't confirm a finding, " +
+            `${fullCoverage ? "while a category's coverage isn't stated, " : ""}and while summary.md is ` +
+            "missing. A finding that can't be shown again is left out of the report and listed as not confirmed.",
         );
       });
 
@@ -623,7 +635,7 @@ class Services {
           `Aim to finish within ${Math.round(clock.targetMs / 60_000)} minutes, and the test stops at ` +
             `${Math.round(clock.ceilingMs / 60_000)}. The end of every tool result says how much is used. ` +
             "Past the target, record what you have shown rather than starting on something new. At the " +
-            "ceiling, state the categories you didn't reach as not-covered and call finish at once.",
+            `ceiling, ${fullCoverage ? "state the categories you didn't reach as not-covered and " : ""}call finish at once.`,
         );
       });
     });

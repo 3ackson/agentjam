@@ -96,6 +96,7 @@ export const testMergedPullRequests = defineSkill({
       instructions,
       login,
       secondLogin,
+      fullCoverage: true,
       changes,
       ...(deployment === undefined ? {} : { deployment }),
     });

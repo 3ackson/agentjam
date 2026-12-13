@@ -24,9 +24,13 @@ import {
   MAX_SHOWN_OUTPUT_CHARS,
   RECORD_TIMEOUT_MS,
   REVIEW_BATCH_SIZE,
+  UNASKED_NOTE,
+  UNASKED_STATUS,
+  UNSET_COVERAGE,
 } from "./constants.js";
 import {
   gateReadingSchema,
+  type CoverageRow,
   type Evidence,
   type GateRead,
   type GateReading,
@@ -54,10 +58,25 @@ class Services {
 
     run.ledger = coverageLedger(reading.coverage);
 
-    return FinishServices.attempt(run.gate, run.clock, outOfSteps, [
-      async () => this.unready(reading, run.ledger),
-      async () => this.unconfirmed(run, reading),
-    ]);
+    const outcome = await FinishServices.attempt(
+      run.gate,
+      run.clock,
+      outOfSteps,
+      [
+        async () => this.unready(reading),
+        {
+          run: async () => this.unstated(run.ledger),
+          appliesTo: () => run.fullCoverage,
+        },
+        async () => this.unconfirmed(run, reading),
+      ],
+    );
+
+    if (outcome.finished && !run.fullCoverage) {
+      await this.recordUnasked(run, reading.coverage);
+    }
+
+    return outcome;
   }
 
   private async read({
@@ -115,13 +134,10 @@ class Services {
     return renderer.render();
   }
 
-  private unready({ reruns, problems }: GateReading, ledger: LedgerRow[]) {
+  private unready({ reruns, problems }: GateReading) {
     const unreproduced = reruns.filter(({ reproduced }) => !reproduced);
-    const unstated = ledger.filter(({ verdict }) => verdict === "open");
 
-    if (
-      [unreproduced, unstated, problems].every(({ length }) => length === 0)
-    ) {
+    if (unreproduced.length === 0 && problems.length === 0) {
       return undefined;
     }
 
@@ -152,19 +168,6 @@ class Services {
         );
       }
 
-      if (unstated.length > 0) {
-        section.subsection("Coverage Not Stated", (subsection) => {
-          subsection.unorderedList(
-            "State each of these with sec coverage set, as covered, partial, not-covered or " +
-              "not-applicable, with a note saying what was tested or why it wasn't. Saying a category " +
-              "wasn't covered is fine, and saying nothing isn't",
-            (list) => {
-              ledgerLines(unstated).forEach((line) => list.bullet(line));
-            },
-          );
-        });
-      }
-
       if (problems.length > 0) {
         section.subsection("Report", (subsection) => {
           subsection.unorderedList(
@@ -178,6 +181,71 @@ class Services {
     });
 
     return renderer.render();
+  }
+
+  private unstated(ledger: LedgerRow[]) {
+    const open = ledger.filter(({ verdict }) => verdict === "open");
+
+    if (open.length === 0) {
+      return undefined;
+    }
+
+    const renderer = new MarkdownPromptRenderer();
+
+    renderer.section("finish refused", (section) => {
+      section
+        .subsection("Outcome", (subsection) => {
+          subsection.text(
+            "The assessment isn't finished. Fix what follows, then call finish again.",
+          );
+        })
+        .subsection("Coverage Not Stated", (subsection) => {
+          subsection.unorderedList(
+            "State each of these with sec coverage set, as covered, partial, not-covered or " +
+              "not-applicable, with a note saying what was tested or why it wasn't. Saying a category " +
+              "wasn't covered is fine, and saying nothing isn't",
+            (list) => {
+              ledgerLines(open).forEach((line) => list.bullet(line));
+            },
+          );
+        });
+    });
+
+    return renderer.render();
+  }
+
+  private async recordUnasked(run: GateRun, coverage: CoverageRow[]) {
+    const unasked = coverage.filter(({ status }) => status === UNSET_COVERAGE);
+
+    if (unasked.length === 0) return;
+
+    const script = unasked
+      .map(
+        ({ id }) =>
+          `sec coverage set ${shellQuote(id)} ${UNASKED_STATUS} --note ${shellQuote(UNASKED_NOTE)}`,
+      )
+      .join(" && ");
+
+    const { exitCode, output } = await workbench.run(
+      run.workspace,
+      script,
+      RECORD_TIMEOUT_MS,
+      run.signal,
+    );
+
+    if (exitCode !== 0) {
+      throw new Error(
+        `The categories the request didn't ask for couldn't be recorded: ${output}`,
+      );
+    }
+
+    run.ledger = coverageLedger(
+      coverage.map((row) =>
+        row.status === UNSET_COVERAGE
+          ? { ...row, status: UNASKED_STATUS, note: UNASKED_NOTE }
+          : row,
+      ),
+    );
   }
 
   private async unconfirmed(run: GateRun, { evidence }: GateReading) {

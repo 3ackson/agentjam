@@ -106,6 +106,8 @@ export interface BlackBoxTestPlan {
   login: Login | undefined;
   /** A second account that shouldn't see the first's data, for comparing what the two are shown. */
   secondLogin?: Login | undefined;
+  /** Whether the report states every category's coverage, as a full test's does, or only what a narrower request tested. */
+  fullCoverage: boolean;
   changes?: MergedChanges;
   deployment?: DeploymentOutcome;
   /** The API's schema the requester attached, whose endpoints `sec map` adds to the map. */

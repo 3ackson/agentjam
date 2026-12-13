@@ -37,4 +37,9 @@ export const COVERED_STATUSES: readonly string[] = [
   "not-applicable",
 ];
 
+export const UNASKED_STATUS = "not-covered";
+
+export const UNASKED_NOTE =
+  "The request didn't ask for this category, so it wasn't tested.";
+
 export const COVERAGE_LEDGER_NAME = "coverage-ledger.json";

@@ -378,6 +378,7 @@ describe("an API test whose schema the sandbox can't read", () => {
         url: API_URL,
         instructions: undefined,
         login: undefined,
+        fullCoverage: true,
         schema: {
           format: "openapi",
           file: "openapi.json",

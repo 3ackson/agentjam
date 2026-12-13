@@ -42,6 +42,15 @@ const blackBoxInputSchema = z.object({
         "endpoint that returns a bearer token",
     ),
   secondLogin: secondLoginSchema,
+  fullCoverage: z
+    .boolean()
+    .default(true)
+    .describe(
+      "Whether the test covers every category of the OWASP Web Security Testing Guide and the report " +
+        "states what was tested in each. Set it to false for a narrower request, such as one form, one " +
+        "header or one kind of weakness, so the test covers only what the instructions ask and the " +
+        "report lists the other categories as not part of the request",
+    ),
   ...modelChoiceSchema(undefined, "The model that tests the website").shape,
 });
 
@@ -132,7 +141,9 @@ export const blackBoxTest = defineSkill({
     return considerTest(loginCheckModel, proposal);
   },
   perform: async (task, { modelFor, agent }) => {
-    const { url, instructions, login, secondLogin, model } = task.input;
+    const { url, instructions, login, secondLogin, fullCoverage, model } =
+      task.input;
+
     const files = await UploadServices.chainFiles(task, agent);
     const found = await ApiSchemaServices.found(files);
 
@@ -141,6 +152,7 @@ export const blackBoxTest = defineSkill({
       instructions,
       login,
       secondLogin,
+      fullCoverage,
       schema: found?.schema,
       attachments: files.filter((file) => file !== found?.source),
     });
