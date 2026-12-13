@@ -1,3 +1,4 @@
+import { errorMessage } from "@agentjam/lib-errors";
 import { AgentDeclinedError } from "@agentjam/sdk";
 import {
   MAX_BODY_CHARACTERS,
@@ -19,6 +20,7 @@ import type {
   GraphUser,
   MailAccountAddresses,
   MailAdapter,
+  MailAttachment,
   MailChange,
   MailDraft,
   MailMatchPage,
@@ -118,10 +120,20 @@ const toAnswered = (message: GraphMessage): AnsweredEmail => ({
   to: graphAddresses(message.toRecipients),
 });
 
-const toGraphDraft = ({ to, subject, body }: MailDraft) => ({
+const toGraphDraft = ({ to, subject, body, html }: MailDraft) => ({
   subject,
-  body: { contentType: "text", content: body },
+  body:
+    html === undefined
+      ? { contentType: "text", content: body }
+      : { contentType: "html", content: html },
   toRecipients: graphRecipients(to),
+});
+
+const toGraphAttachment = ({ name, mimeType, content }: MailAttachment) => ({
+  "@odata.type": "#microsoft.graph.fileAttachment",
+  name,
+  contentType: mimeType,
+  contentBytes: Buffer.from(content).toString("base64"),
 });
 
 const toMessage = (message: GraphMessage): MailMessage => ({
@@ -262,30 +274,34 @@ export class OutlookAdapter implements MailAdapter {
   }
 
   public async createDraft(draft: MailDraft) {
-    if (draft.threadId === undefined) {
-      const { id } = await this.client.post<GraphMessage>(
-        "/me/messages",
-        toGraphDraft(draft),
-      );
+    const id = await this.createMessage(draft);
 
-      return id;
+    for (const attachment of draft.attachments ?? []) {
+      await this.attachFile(id, attachment);
     }
 
-    const answered = await this.answeredEmail(draft.threadId);
-    const { all } = await this.getAccountAddresses();
-
-    // WARNING: Graph's createReply files the draft in the conversation and sets its reply headers, which a
-    // message created on its own can't be given, so the reply is created empty and then filled in.
-    const { id } = await this.client.post<GraphMessage>(
-      `/me/messages/${answered.id}/createReply`,
-    );
-
-    await this.client.patch(
-      `/me/messages/${id}`,
-      toGraphDraft({ ...draft, ...addressedReply(draft, answered, all) }),
-    );
-
     return id;
+  }
+
+  private async attachFile(draftId: string, attachment: MailAttachment) {
+    try {
+      await this.client.post(
+        `/me/messages/${draftId}/attachments`,
+        toGraphAttachment(attachment),
+      );
+    } catch (error) {
+      await this.client
+        .post(`/me/messages/${draftId}/move`, {
+          destinationId: OUTLOOK_TRASH_FOLDER,
+        })
+        .catch((trashError: unknown) =>
+          console.warn("Trashing a draft missing a file failed:", trashError),
+        );
+
+      throw new AgentDeclinedError(
+        `Outlook refused to attach "${attachment.name}", so the draft was discarded: ${errorMessage(error)}`,
+      );
+    }
   }
 
   /** {@inheritDoc MailAdapter.readDraft} */
@@ -497,6 +513,33 @@ export class OutlookAdapter implements MailAdapter {
         },
       ),
     );
+  }
+
+  private async createMessage(draft: MailDraft) {
+    if (draft.threadId === undefined) {
+      const { id } = await this.client.post<GraphMessage>(
+        "/me/messages",
+        toGraphDraft(draft),
+      );
+
+      return id;
+    }
+
+    const answered = await this.answeredEmail(draft.threadId);
+    const { all } = await this.getAccountAddresses();
+
+    // WARNING: Graph's createReply files the draft in the conversation and sets its reply headers, which a
+    // message created on its own can't be given, so the reply is created empty and then filled in.
+    const { id } = await this.client.post<GraphMessage>(
+      `/me/messages/${answered.id}/createReply`,
+    );
+
+    await this.client.patch(
+      `/me/messages/${id}`,
+      toGraphDraft({ ...draft, ...addressedReply(draft, answered, all) }),
+    );
+
+    return id;
   }
 
   private async moveMessages(

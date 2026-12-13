@@ -87,9 +87,23 @@ export const composeDraft = ({
   to,
   subject,
   body,
+  html,
+  attachments = [],
   threading,
 }: ComposedDraft) =>
-  new MailComposer({ from, to, subject, text: body, ...threading })
+  new MailComposer({
+    from,
+    to,
+    subject,
+    text: body,
+    html,
+    attachments: attachments.map(({ name, mimeType, content }) => ({
+      filename: name,
+      contentType: mimeType,
+      content: Buffer.from(content),
+    })),
+    ...threading,
+  })
     .compile()
     .build();
 

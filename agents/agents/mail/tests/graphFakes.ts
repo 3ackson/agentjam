@@ -25,6 +25,8 @@ export interface FakeGraphMessage {
   internetMessageId: string;
   raw: Buffer;
   body?: string;
+  bodyType?: string;
+  attachments?: FakeGraphAttachment[];
   /** The subject and recipients a draft was given, which its raw message doesn't hold. */
   subject?: string;
   toRecipients?: FakeGraphRecipient[];
@@ -52,8 +54,15 @@ interface FakeGraphExtendedProperty {
 
 interface FakeGraphDraft {
   subject: string;
-  body: { content: string };
+  body: { contentType: string; content: string };
   toRecipients: FakeGraphRecipient[];
+}
+
+export interface FakeGraphAttachment {
+  "@odata.type": string;
+  name: string;
+  contentType: string;
+  contentBytes: string;
 }
 
 interface FakeGraphMessageChanges extends Partial<FakeGraphDraft> {
@@ -135,6 +144,8 @@ export class FakeGraphServer {
   public sent: FakeGraphMessage[] = [];
   public categories: { displayName: string; color: string }[] = [];
   public requests: FakeGraphRequest[] = [];
+  /** The names of the files the server refuses to attach to a draft. */
+  public refusedAttachments = new Set<string>();
   public rootUrl = "";
   private version = 0;
   private oldestVersion = 0;
@@ -163,6 +174,7 @@ export class FakeGraphServer {
     this.sent = [];
     this.categories = [];
     this.requests = [];
+    this.refusedAttachments = new Set();
     this.version = 0;
     this.oldestVersion = 0;
     this.nextId = 1;
@@ -314,6 +326,11 @@ export class FakeGraphServer {
 
       case "POST /me/messages/:id/send":
         return this.withMessage(id, (message) => this.send(message));
+
+      case "POST /me/messages/:id/attachments":
+        return this.withMessage(id, (message) =>
+          this.attach(message, body as FakeGraphAttachment),
+        );
 
       case "POST /me/messages/:id/move":
         return this.withMessage(id, (message) =>
@@ -502,9 +519,24 @@ export class FakeGraphServer {
       conversationId: `conv-draft-${this.nextId}`,
       raw: Buffer.from(`From: ${OWN_ADDRESS}\r\n\r\n`),
       body: body.content,
+      bodyType: body.contentType,
       subject,
       toRecipients,
     });
+  }
+
+  private attach(message: FakeGraphMessage, attachment: FakeGraphAttachment) {
+    if (!message.isDraft) {
+      return graphError(400, "ErrorInvalidRequest");
+    }
+
+    if (this.refusedAttachments.has(attachment.name)) {
+      return graphError(413, "ErrorRequestEntityTooLarge");
+    }
+
+    message.attachments = [...(message.attachments ?? []), attachment];
+
+    return Response.json(attachment, { status: 201 });
   }
 
   private addDraft(
@@ -561,7 +593,10 @@ export class FakeGraphServer {
     Object.assign(message, {
       ...(changes.categories && { categories: changes.categories }),
       ...(changes.isRead !== undefined && { isRead: changes.isRead }),
-      ...(changes.body && { body: changes.body.content }),
+      ...(changes.body && {
+        body: changes.body.content,
+        bodyType: changes.body.contentType,
+      }),
       ...(changes.subject !== undefined && { subject: changes.subject }),
       ...(changes.toRecipients && { toRecipients: changes.toRecipients }),
       properties: { ...message.properties, ...properties },

@@ -19,9 +19,12 @@ export type BulkToolName =
   | "previewBulkChange"
   | "applyBulkChange"
   | "undoBulkChange"
-  | "listBulkChanges";
+  | "listBulkChanges"
+  | "categorizeEmails";
 
-export type ComposeToolName = "saveDraft" | "sendEmail" | "sendDraft";
+export type SendToolName = "sendEmail" | "sendDraft";
+
+export type ComposeToolName = "saveDraft" | SendToolName;
 
 export type MailToolName = ThreadToolName | BulkToolName | ComposeToolName;
 
@@ -37,8 +40,14 @@ export type ReportToolName =
 
 export type GuideToolName = "readSkill";
 
+export type RequesterToolName = "askRequester";
+
 export type AssistantToolName =
-  MailToolName | AutoDraftToolName | ReportToolName | GuideToolName;
+  | MailToolName
+  | AutoDraftToolName
+  | ReportToolName
+  | GuideToolName
+  | RequesterToolName;
 
 /** The update a tool call shows while it runs, and the one it settles to once it returns. */
 export interface ToolProgress {

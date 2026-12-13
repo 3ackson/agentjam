@@ -191,8 +191,19 @@ export interface MailDraft {
   to: string[];
   /** Its subject. Left empty on a reply, it's the answered email's subject, after "Re: ". */
   subject: string;
+  /** Its plain text, which mail apps that show no HTML display. */
   body: string;
+  /** Its HTML body, which most mail apps display in place of `body`. */
+  html?: string | undefined;
+  attachments?: MailAttachment[] | undefined;
   threadId?: string | undefined;
+}
+
+/** A file attached to an email. */
+export interface MailAttachment {
+  name: string;
+  mimeType: string;
+  content: Uint8Array;
 }
 
 /** A draft as the mailbox holds it, read without its body before it's sent. */
@@ -221,7 +232,7 @@ export interface MailThreading {
 }
 
 /** A draft with every field settled, as it's written into a raw message. */
-export interface ComposedDraft {
+export interface ComposedDraft extends Pick<MailDraft, "html" | "attachments"> {
   from: string;
   to: string[];
   subject: string;
@@ -351,7 +362,8 @@ export interface MailAdapter {
    * it. A reply left without recipients goes to whoever the answered email asks replies to go to, and one
    * left without a subject keeps the thread's.
    * @return The draft's id.
-   * @throws {AgentDeclinedError} If the mailbox has no such thread or email, or the thread holds only drafts.
+   * @throws {AgentDeclinedError} If the mailbox has no such thread or email, the thread holds only drafts,
+   * or a file fails to attach, in which case the partial draft is moved to the trash.
    */
   createDraft(draft: MailDraft): Promise<string>;
 

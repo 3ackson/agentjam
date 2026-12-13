@@ -1,8 +1,8 @@
-import type { AssistantToolName, BulkToolName, ToolProgress } from "./types.js";
+import type { AssistantToolName, SendToolName, ToolProgress } from "./types.js";
 
 // INVARIANT: every tool here takes a query in the provider's own syntax, so a skill with any of them also
 // gets readSkill, to read how that syntax works.
-export const QUERY_TOOL_NAMES: AssistantToolName[] = [
+export const QUERY_TOOL_NAMES: Exclude<AssistantToolName, SendToolName>[] = [
   "countEmails",
   "listEmails",
   "readSkill",
@@ -22,14 +22,37 @@ export const TOOL_STREAM_PARTS = new Set([
 
 export const TEXT_FILE_EXTENSIONS = [".json", ".csv", ".md", ".txt"];
 
-export const SEND_TOOL_NAMES: AssistantToolName[] = ["sendEmail", "sendDraft"];
+export const SEND_TOOL_NAMES: SendToolName[] = ["sendEmail", "sendDraft"];
 
-export const BULK_CHANGE_TOOL_NAMES: BulkToolName[] = [
-  "previewBulkChange",
-  "applyBulkChange",
-  "undoBulkChange",
-  "listBulkChanges",
-];
+// INVARIANT: every tool the assistant has but SEND_TOOL_NAMES, so a skill that offers it holds back only sending.
+export const ASSISTANT_TOOL_NAMES: Exclude<AssistantToolName, SendToolName>[] =
+  [
+    "searchEmails",
+    "readThread",
+    "listLabels",
+    "trashThreads",
+    "addLabels",
+    "removeLabels",
+    "archiveThreads",
+    "markThreadsRead",
+    ...QUERY_TOOL_NAMES,
+    "previewBulkChange",
+    "applyBulkChange",
+    "undoBulkChange",
+    "listBulkChanges",
+    "categorizeEmails",
+    "saveDraft",
+    "listAutoDraftRules",
+    "addAutoDraftRule",
+    "updateAutoDraftRule",
+    "removeAutoDraftRule",
+    "disableAutoDrafts",
+    "findUnanswered",
+    "listSubscriptions",
+    "extractInvoices",
+    "extractEvents",
+    "askRequester",
+  ];
 
 export const TOOL_PROGRESS = new Map<string, ToolProgress>([
   ["readSkill", { working: "Reading a guide", done: "Read a guide" }],
@@ -77,6 +100,13 @@ export const TOOL_PROGRESS = new Map<string, ToolProgress>([
   [
     "undoBulkChange",
     { working: "Undoing a bulk change", done: "Undid a bulk change" },
+  ],
+  [
+    "categorizeEmails",
+    {
+      working: "Sorting emails into categories",
+      done: "Sorted emails into categories",
+    },
   ],
   [
     "searchEmails",

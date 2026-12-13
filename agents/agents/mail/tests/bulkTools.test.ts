@@ -30,6 +30,35 @@ import {
   toolCallStep,
 } from "./modelFakes.js";
 
+const mocks = vi.hoisted(() => ({ categoryKeywords: [] as string[] }));
+
+vi.mock("@ai-sdk/openai", async () => {
+  const { Experimental_DecisionMockModelV4 } = await import("ai/test");
+
+  const decisionModel = new Experimental_DecisionMockModelV4({
+    supportedQuestionTypes: ["boolean"],
+    doDecide: async ({ state, questions }) => {
+      const email = JSON.stringify(state);
+
+      const answers = Object.keys(questions).map((id, index) => [
+        id,
+        {
+          type: "boolean",
+          probability: email.includes(mocks.categoryKeywords[index]!) ? 1 : 0,
+        },
+      ]);
+
+      return {
+        answers: Object.fromEntries(answers),
+        usage: { inputTokens: 1000, outputTokens: 2 },
+        warnings: [],
+      };
+    },
+  });
+
+  return { openai: { decisionModel: () => decisionModel } };
+});
+
 vi.mock("ioredis", async () => ({
   Redis: (await import("./fakes.js")).OfflineRedis,
 }));
@@ -81,6 +110,22 @@ const previewStep = (action: string) => () =>
 
 const planStep = (toolName: string) => (prompt: string) =>
   toolCallStep({ toolName, input: { planId: lastPlanId(prompt) } });
+
+const categorizeStep =
+  (...categories: object[]) =>
+  () =>
+    toolCallStep({
+      toolName: "categorizeEmails",
+      input: { query: "in:inbox", categories },
+    });
+
+const labeledCount = (name: string) => {
+  const label = gmailServer.labels.find((candidate) => candidate.name === name);
+
+  return gmailServer.messages.filter(
+    ({ labelIds }) => label !== undefined && labelIds.includes(label.id),
+  ).length;
+};
 
 const trashedCount = () =>
   gmailServer.messages.filter(({ labelIds }) => labelIds.includes("TRASH"))
@@ -335,5 +380,64 @@ describe("bulk tools", () => {
     expect(BULK_CHANGE_TOOLS.some((name) => offered?.includes(name))).toBe(
       false,
     );
+  });
+});
+
+describe("categorizing in bulk", () => {
+  const NEWSLETTERS = {
+    label: "Newsletters",
+    description: "Newsletters about checkout",
+  };
+
+  const PERSONAL = { label: "Personal", description: "Email from friends" };
+
+  it("dry-runs one plan per category from what each email says, and labels nothing", async () => {
+    mocks.categoryKeywords = ["checkout", "alice@example.com"];
+
+    await connectMail(
+      scriptedModel(categorizeStep(NEWSLETTERS, PERSONAL), () =>
+        answerStep("5 newsletters and 1 personal email"),
+      ),
+    );
+
+    await run(MANAGE_INBOX_SKILL, "Label my inbox by category");
+
+    expect(promptOfCall(1)).toContain('"classified":6');
+    expect(promptOfCall(1)).toContain('"label":"Newsletters","matched":5');
+    expect(promptOfCall(1)).toContain('"label":"Personal","matched":1');
+    expect(await BulkPlanModel.countDocuments()).toBe(2);
+    expect(labeledCount("Newsletters")).toBe(0);
+  });
+
+  it("labels exactly the emails a category matched once its plan is applied", async () => {
+    mocks.categoryKeywords = ["checkout"];
+
+    await connectMail(
+      scriptedModel(
+        categorizeStep(NEWSLETTERS),
+        planStep("applyBulkChange"),
+        () => answerStep("Labeled 5 newsletters"),
+      ),
+    );
+
+    await run(MANAGE_INBOX_SKILL, "Label last month's newsletters");
+
+    expect(promptOfCall(2)).toContain('"changed":5');
+    expect(labeledCount("Newsletters")).toBe(5);
+  });
+
+  it("makes no plan for a category nothing matched", async () => {
+    mocks.categoryKeywords = ["no email says this"];
+
+    await connectMail(
+      scriptedModel(categorizeStep(NEWSLETTERS), () =>
+        answerStep("Nothing fits"),
+      ),
+    );
+
+    await run(MANAGE_INBOX_SKILL, "Label my newsletters");
+
+    expect(promptOfCall(1)).toContain('"label":"Newsletters","matched":0');
+    expect(await BulkPlanModel.countDocuments()).toBe(0);
   });
 });

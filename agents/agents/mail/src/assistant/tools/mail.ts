@@ -5,7 +5,13 @@ import { z } from "zod";
 import { BULK_LIST_SIZE, MAX_BULK_MESSAGES } from "../../bulk/constants.js";
 import { BulkServices } from "../../bulk/services.js";
 import type { BulkContext, BulkOwner } from "../../bulk/types.js";
-import { MAX_SENT_PER_TASK } from "../../compose/constants.js";
+import { MAX_CATEGORIZED_MESSAGES } from "../../categorize/constants.js";
+import { CategorizeServices } from "../../categorize/services.js";
+import { categoriesSchema } from "../../categorize/types.js";
+import {
+  MAX_ATTACHED_BYTES,
+  MAX_SENT_PER_TASK,
+} from "../../compose/constants.js";
 import { ComposeServices } from "../../compose/services.js";
 import { draftFieldsSchema } from "../../compose/types.js";
 import {
@@ -228,6 +234,14 @@ export const mailTools = (
             )
             .bullet('"body": the email\'s text, as plain text')
             .bullet(
+              'Optionally "html": the same text as HTML, when it needs formatting plain text can\'t hold, such as ' +
+                "links, lists or bold text. Most mail apps show it in place of the plain text",
+            )
+            .bullet(
+              'Optionally "attachments": the names of files attached to the request to attach to the email, ' +
+                `${MAX_ATTACHED_BYTES / 1024 / 1024} MB at most together`,
+            )
+            .bullet(
               'Optionally "threadId": the id of the thread the draft replies in, as searchEmails gives it. ' +
                 "Without it the draft is a new email",
             );
@@ -335,6 +349,36 @@ export const mailTools = (
           "change, status and counts, to find the plan a request to apply or undo refers to",
       );
     });
+  });
+
+  const categorizeEmailsRenderer = new MarkdownPromptRenderer();
+
+  categorizeEmailsRenderer.section("categorizeEmails", (toolSection) => {
+    toolSection
+      .subsection("Description", (subsection) => {
+        subsection.text(
+          "Sorts every email matching a query into categories, judging each email's sender, subject and text " +
+            "against each category's description, and changes nothing. An email can fit several categories or " +
+            "none. For each category it returns how many emails fit, the newest and oldest of them, and the id " +
+            "of a plan that adds the category's label to exactly those emails when applyBulkChange applies it",
+        );
+      })
+      .subsection("Input", (subsection) => {
+        subsection.unorderedList("The input is an object with", (fields) => {
+          fields
+            .bullet(`"query": a search in ${querySyntax(option)}`)
+            .bullet(
+              '"categories": the categories, each with a "label" to add and a "description" of the emails ' +
+                "that belong under it",
+            );
+        });
+      })
+      .subsection("Limits", (subsection) => {
+        subsection.text(
+          `It reads the newest ${MAX_CATEGORIZED_MESSAGES} matches at most, reports "capped" when more ` +
+            "match, and skips drafts",
+        );
+      });
   });
 
   return {
@@ -491,6 +535,18 @@ export const mailTools = (
       inputSchema: z.object({}),
       execute: async () =>
         answering(async () => BulkServices.recent(await bulkContext())),
+    }),
+    categorizeEmails: tool({
+      description: categorizeEmailsRenderer.render(),
+      inputSchema: bulkSearchSchema.extend({ categories: categoriesSchema }),
+      execute: async ({ categories, ...search }) =>
+        answering(async () =>
+          CategorizeServices.categorizeMatches(
+            { ...(await bulkContext()), task },
+            searchOf(search),
+            categories,
+          ),
+        ),
     }),
   };
 };

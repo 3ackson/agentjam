@@ -1,11 +1,13 @@
 import { AgentDeclinedError, artifact, type IncomingTask } from "@agentjam/sdk";
-import type { MailAdapter } from "../mail/types.js";
+import type { MailAdapter, MailAttachment } from "../mail/types.js";
 import {
+  DEFAULT_ATTACHMENT_TYPE,
   EMAILS_ARTIFACT_KEY,
   EMAILS_ARTIFACT_NAME,
+  MAX_ATTACHED_BYTES,
   MAX_SENT_PER_TASK,
 } from "./constants.js";
-import type { DraftFields, WrittenEmail } from "./types.js";
+import type { DraftFields, WrittenContent, WrittenEmail } from "./types.js";
 import { oneLine } from "./utils.js";
 
 class Services {
@@ -25,7 +27,7 @@ class Services {
     fields: DraftFields,
   ) {
     const { id, ...draft } = await adapter.readDraft(
-      await this.save(adapter, fields),
+      await this.save(task, adapter, fields),
     );
 
     return this.record(task, id, {
@@ -33,6 +35,7 @@ class Services {
       draftId: id,
       ...draft,
       body: fields.body,
+      attachments: fields.attachments,
     });
   }
 
@@ -48,12 +51,10 @@ class Services {
     }
 
     return this.sending(task, async () =>
-      this.sendSaved(
-        task,
-        adapter,
-        await this.save(adapter, fields),
-        fields.body,
-      ),
+      this.sendSaved(task, adapter, await this.save(task, adapter, fields), {
+        body: fields.body,
+        attachments: fields.attachments,
+      }),
     );
   }
 
@@ -67,18 +68,68 @@ class Services {
     );
   }
 
-  private save(
+  private async save(
+    task: IncomingTask,
     adapter: MailAdapter,
-    { to, subject, body, threadId }: DraftFields,
+    { to, subject, body, html, attachments = [], threadId }: DraftFields,
   ) {
+    const files = await this.attachedFiles(task, attachments);
+
     // INVARIANT: every email the agent writes is saved as a draft first, here or in the auto-draft watcher,
     // and only sendSaved sends one.
     return adapter.createDraft({
       to,
       subject: oneLine(subject),
       body,
+      html,
+      attachments: files,
       threadId,
     });
+  }
+
+  private async attachedFiles(
+    task: IncomingTask,
+    names: string[],
+  ): Promise<MailAttachment[]> {
+    const available = task.attachments.map(({ name }) => name);
+
+    const files = [...new Set(names)].map((name) => {
+      const file = task.attachments.find(
+        (attachment) => attachment.name === name,
+      );
+
+      if (file === undefined) {
+        throw new AgentDeclinedError(
+          available.length === 0
+            ? `The request has no attached files, so "${name}" can't be attached`
+            : `No file named "${name}" is attached to the request. Its files are: ${available.join(", ")}`,
+        );
+      }
+
+      return file;
+    });
+
+    this.assertAttachable(files.map(({ size = 0 }) => size));
+
+    const contents = await Promise.all(files.map((file) => file.bytes()));
+
+    this.assertAttachable(contents.map(({ byteLength }) => byteLength));
+
+    return files.map(({ name, mimeType = DEFAULT_ATTACHMENT_TYPE }, index) => ({
+      name,
+      mimeType,
+      content: contents[index]!,
+    }));
+  }
+
+  private assertAttachable(sizes: number[]) {
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+
+    if (total > MAX_ATTACHED_BYTES) {
+      throw new AgentDeclinedError(
+        `The files are too large to attach: an email's attachments hold at most ${MAX_ATTACHED_BYTES / 1024 / 1024} MB together`,
+      );
+    }
   }
 
   private async sending(
@@ -110,7 +161,7 @@ class Services {
     task: IncomingTask,
     adapter: MailAdapter,
     draftId: string,
-    body?: string,
+    content?: WrittenContent,
   ) {
     const { id, ...draft } = await adapter.readDraft(draftId);
 
@@ -127,10 +178,14 @@ class Services {
     await this.commitOnce(task);
     await adapter.sendDraft(id);
 
+    const { body, attachments } =
+      content ?? this.written.get(task)?.get(id) ?? {};
+
     return this.record(task, id, {
       status: "sent",
       ...draft,
-      body: body ?? this.written.get(task)?.get(id)?.body,
+      body,
+      attachments,
     });
   }
 

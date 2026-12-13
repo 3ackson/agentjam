@@ -16,6 +16,19 @@ export const draftFieldsSchema = z.object({
       "The subject line. Leave it empty on a reply to keep the thread's subject",
     ),
   body: z.string().describe("The email's body, as plain text"),
+  html: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The same body as HTML, for formatting plain text can't hold, such as links, lists or bold text",
+    ),
+  attachments: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      "The names of the files attached to the request to attach to the email, as the request names them",
+    ),
   threadId: z
     .string()
     .min(1)
@@ -39,4 +52,9 @@ export interface WrittenEmail {
   recipients: string[];
   /** The body, when the task wrote it. */
   body?: string | undefined;
+  /** The names of the request's files the task attached to it. */
+  attachments?: string[] | undefined;
 }
+
+/** What a task wrote into an email, which the mailbox's copy is listed with. */
+export type WrittenContent = Pick<WrittenEmail, "body" | "attachments">;

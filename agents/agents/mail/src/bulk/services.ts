@@ -75,29 +75,43 @@ class Services {
     };
   }
 
-  /**
-   * Dry-runs a plan: finds every message its search matches and stores them as the plan, changing nothing.
-   *
-   * Postcondition: the mailbox is untouched, and no label is created. When a message matched, the plan is
-   * stored for its owner with the matches' ids, ready for `apply`.
-   *
-   * @param context The mailbox, the plan's owner, and the changes the task's skill may make.
-   * @param search The search choosing the messages, in the provider's own syntax.
-   * @param change The change to make to each match.
-   * @return How many messages and threads matched, the newest and oldest of them, and the plan's id.
-   * @throws {AgentDeclinedError} If the skill may not make the change, or it removes a label the mailbox lacks.
-   */
   public async preview(
     context: BulkContext,
     search: MailSearch,
     change: MailChange,
   ): Promise<BulkPreview> {
-    const { adapter, owner, signal } = context;
+    this.assertAllowed(context, change);
+
+    const found = await this.matches(context.adapter, search, context.signal);
+
+    return this.previewMatches(context, search, change, found);
+  }
+
+  /**
+   * Dry-runs a plan: stores the messages found for its search as the plan, changing nothing. `preview` finds
+   * every match, and a caller that keeps only some of them, such as the ones a category fits, passes those.
+   *
+   * Postcondition: the mailbox is untouched, and no label is created. When a message matched, the plan is
+   * stored for its owner with the matches' ids, ready for `apply`.
+   *
+   * @param context The mailbox, the plan's owner, and the changes the task's skill may make.
+   * @param search The search the messages were found with, in the provider's own syntax.
+   * @param change The change to make to each match.
+   * @param found The messages the plan covers, and whether the search matched more than it does.
+   * @return How many messages and threads matched, the newest and oldest of them, and the plan's id.
+   * @throws {AgentDeclinedError} If the skill may not make the change, or it removes a label the mailbox lacks.
+   */
+  public async previewMatches(
+    context: BulkContext,
+    search: MailSearch,
+    change: MailChange,
+    { matches, capped }: BulkMatches,
+  ): Promise<BulkPreview> {
+    const { adapter, owner } = context;
 
     this.assertAllowed(context, change);
 
     const createsLabels = await this.missingLabels(adapter, change);
-    const { matches, capped } = await this.matches(adapter, search, signal);
     const ids = matches.map(({ id }) => id);
 
     const [newest, oldest] = await Promise.all([
@@ -308,6 +322,20 @@ class Services {
     return states;
   }
 
+  public assertAllowed(
+    { allowedActions }: Pick<BulkContext, "allowedActions">,
+    { action }: Pick<MailChange, "action">,
+  ) {
+    if (!allowedActions.includes(action)) {
+      throw new AgentDeclinedError(
+        `This skill can't "${action}" emails in bulk. ` +
+          (allowedActions.length === 0
+            ? "It only reads the mailbox"
+            : `Its bulk changes are: ${allowedActions.join(", ")}`),
+      );
+    }
+  }
+
   private async changeLogged(
     adapter: MailAdapter,
     { planId, change }: BulkPlanRecord,
@@ -343,20 +371,6 @@ class Services {
     this.assertAllowed(context, plan.change);
 
     return plan;
-  }
-
-  private assertAllowed(
-    { allowedActions }: BulkContext,
-    { action }: MailChange,
-  ) {
-    if (!allowedActions.includes(action)) {
-      throw new AgentDeclinedError(
-        `This skill can't "${action}" emails in bulk. ` +
-          (allowedActions.length === 0
-            ? "It only reads the mailbox"
-            : `Its bulk changes are: ${allowedActions.join(", ")}`),
-      );
-    }
   }
 
   private async missingLabels(adapter: MailAdapter, change: MailChange) {

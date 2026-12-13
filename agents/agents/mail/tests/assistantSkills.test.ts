@@ -24,6 +24,8 @@ import {
   MANAGE_INBOX_SKILL,
 } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
+import { WatchCommands } from "../src/autoDraft/commands.js";
+import { MailboxWatchModel } from "../src/autoDraft/models.js";
 import { BulkPlanModel } from "../src/bulk/models.js";
 import { database } from "../src/database/models.js";
 import { gmailServer, headerOf, OWN_ADDRESS } from "./fakes.js";
@@ -82,6 +84,7 @@ const SKILL_TOOLS = [
       "markThreadsRead",
       "trashThreads",
       ...QUERY_TOOLS,
+      "findUnanswered",
       "listSubscriptions",
       "extractInvoices",
       "extractEvents",
@@ -90,6 +93,13 @@ const SKILL_TOOLS = [
       "applyBulkChange",
       "undoBulkChange",
       "listBulkChanges",
+      "categorizeEmails",
+      "listAutoDraftRules",
+      "addAutoDraftRule",
+      "updateAutoDraftRule",
+      "removeAutoDraftRule",
+      "disableAutoDrafts",
+      "askRequester",
     ],
   ],
 ] as const;
@@ -396,6 +406,43 @@ describe("Follow-up Reminders", () => {
 
     expect(gmailServer.drafts).toEqual([]);
     expect(writes()).toEqual([]);
+  });
+});
+
+describe("Manage Inbox's standing requests", () => {
+  beforeEach(() => MailboxWatchModel.deleteMany({}));
+
+  it("sets up an auto-draft rule as part of a one-off request", async () => {
+    await connectMail(
+      scriptedModel(
+        () =>
+          toolCallStep({
+            toolName: "addAutoDraftRule",
+            input: {
+              filter: "Questions about lunch",
+              instructions: "Say yes to Fridays",
+            },
+          }),
+        () => answerStep("Lunch questions now get a drafted reply"),
+      ),
+    );
+
+    await run(
+      MANAGE_INBOX_SKILL,
+      "Archive the newsletters, and from now on draft replies to lunch invites",
+    );
+
+    const watch = await WatchCommands.findMailbox({
+      provider: "gmail",
+      emailAddress: OWN_ADDRESS,
+    });
+
+    expect(watch?.rules).toEqual([
+      expect.objectContaining({
+        filter: "Questions about lunch",
+        instructions: "Say yes to Fridays",
+      }),
+    ]);
   });
 });
 

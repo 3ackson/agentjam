@@ -11,6 +11,7 @@ import { defineSkill } from "../types.js";
 import {
   accountChoice,
   constructMailPrice,
+  followUpGuidelines,
   timetableScheduling,
 } from "../utils.js";
 
@@ -55,18 +56,7 @@ export const followUpReminders = defineSkill({
         "saveDraft",
       ],
       guidelines: [
-        "Find the conversations still waiting for an answer with findUnanswered, over the user's " +
-          "sent email. Unless the request names a period, check the email sent in the last 30 days, " +
-          "and report what has waited 3 days or more",
-        "Leave out what needs no answer: an email of the user's that closes a conversation, such " +
-          "as a thank-you, and email to an address nobody reads, such as a no-reply address. Read " +
-          "a thread with readThread when its subject doesn't settle it",
-        "Answer with each conversation's recipient and subject, how many days it has waited, and " +
-          "what the user asked for, longest waiting first",
-        "Save a follow-up as a draft only when the request asks for drafts. Read the thread " +
-          "first, write it as the reply-drafting guide says, and save it with saveDraft under " +
-          'the thread\'s "threadId", leaving "to" and "subject" empty so it goes to the people ' +
-          "the user's email went to. Save one draft a thread",
+        ...followUpGuidelines(),
         "Nothing is sent. Finish with the drafts you saved, and that the user reviews and sends them",
       ],
       dated: true,

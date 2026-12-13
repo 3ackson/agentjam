@@ -22,8 +22,10 @@ import {
 import { z } from "zod";
 import { AGENT_NAME, MANAGE_INBOX_SKILL } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
+import { MAX_ATTACHED_BYTES } from "../src/compose/constants.js";
 import { gmailMailbox, outlookMailbox } from "./bulkFakes.js";
 import { gmailServer, headerOf, OWN_ADDRESS } from "./fakes.js";
+import { graphServer } from "./graphFakes.js";
 import { answerStep, scriptedModel, toolCallStep } from "./modelFakes.js";
 
 vi.mock("ioredis", async () => ({
@@ -57,6 +59,20 @@ const LUNCH = {
   to: ["amy@example.com"],
   subject: "Lunch on Friday",
   body: "Are you free at noon?",
+};
+
+const HTML = "<p>Are you free at <b>noon</b>?</p>";
+
+const QUOTE = {
+  name: "quote.pdf",
+  mimeType: "application/pdf",
+  content: new TextEncoder().encode("%PDF"),
+};
+
+const NOTES = {
+  name: "notes.txt",
+  mimeType: "text/plain",
+  content: new TextEncoder().encode("Agenda"),
 };
 
 const manageInbox = () =>
@@ -252,6 +268,36 @@ describe.each([gmailMailbox, outlookMailbox])(
       expect(mailbox.drafts()).toEqual(draftsBefore);
     });
 
+    it("saves an HTML body", async () => {
+      const draftId = await adapter().createDraft({ ...LUNCH, html: HTML });
+
+      expect(await mailbox.composed(draftId)).toEqual({
+        html: HTML,
+        attachments: [],
+      });
+    });
+
+    it("attaches files to a new email and to a reply", async () => {
+      const threadId = mailbox.threadOf(await mailbox.deliver(BUG_REPORT));
+
+      const newEmail = await adapter().createDraft({
+        ...LUNCH,
+        attachments: [QUOTE],
+      });
+
+      const reply = await adapter().createDraft({
+        ...REPLY,
+        threadId,
+        attachments: [QUOTE],
+      });
+
+      for (const draftId of [newEmail, reply]) {
+        expect((await mailbox.composed(draftId)).attachments).toEqual([
+          { name: "quote.pdf", mimeType: "application/pdf", content: "%PDF" },
+        ]);
+      }
+    });
+
     it("asks the provider to save drafts, and never to send", async () => {
       const threadId = mailbox.threadOf(await mailbox.deliver(BUG_REPORT));
 
@@ -276,6 +322,44 @@ describe.each([gmailMailbox, outlookMailbox])(
     });
   },
 );
+
+describe("a file Outlook refuses to attach", () => {
+  beforeAll(() => outlookMailbox.start());
+  afterAll(() => outlookMailbox.stop());
+  beforeEach(() => outlookMailbox.reset("Receipts"));
+
+  it("trashes the draft it was attached to and refuses with Outlook's error, for a new email and a reply", async () => {
+    const threadId = outlookMailbox.threadOf(
+      await outlookMailbox.deliver(BUG_REPORT),
+    );
+
+    graphServer.refusedAttachments.add(QUOTE.name);
+
+    const refusals = await Promise.all(
+      [LUNCH, { ...REPLY, threadId }].map((draft) =>
+        outlookMailbox
+          .adapter()
+          .createDraft({ ...draft, attachments: [NOTES, QUOTE] })
+          .catch((error: unknown) => error),
+      ),
+    );
+
+    const trashed = Object.values(outlookMailbox.states()).filter(
+      ({ place }) => place === "trash",
+    );
+
+    for (const refusal of refusals) {
+      expect(refusal).toBeInstanceOf(AgentDeclinedError);
+
+      expect((refusal as Error).message).toMatch(
+        /Outlook refused to attach "quote\.pdf".*status 413/,
+      );
+    }
+
+    expect(outlookMailbox.drafts()).toEqual([]);
+    expect(trashed).toHaveLength(2);
+  });
+});
 
 describe("writing in Manage Inbox", () => {
   let network: MemoryRelay;
@@ -450,6 +534,68 @@ describe("writing in Manage Inbox", () => {
     );
 
     expect(promptOf(model)).not.toContain("its `allowSending` input is off");
+  });
+
+  it("attaches the request's files an email names, and writes the HTML body it's given", async () => {
+    const artifacts = await manage(
+      "Send Amy the quote",
+      saving({ ...LUNCH, html: HTML, attachments: ["quote.pdf"] }),
+      {
+        attachments: [
+          attachment("%PDF", {
+            name: "quote.pdf",
+            mimeType: "application/pdf",
+          }),
+        ],
+      },
+    );
+
+    const [draft] = gmailMailbox.drafts();
+
+    expect(await gmailMailbox.composed(draft!.id)).toEqual({
+      html: HTML,
+      attachments: [
+        { name: "quote.pdf", mimeType: "application/pdf", content: "%PDF" },
+      ],
+    });
+
+    expect(latestEmails(artifacts)).toEqual([
+      expect.objectContaining({ body: LUNCH.body, attachments: ["quote.pdf"] }),
+    ]);
+  });
+
+  it("refuses to attach a file the request didn't attach, saving nothing", async () => {
+    const artifacts = await manage(
+      "Send Amy the quote",
+      saving({ ...LUNCH, attachments: ["quote.pdf"] }),
+      { attachments: [attachment("Keep it short.", { name: "style.md" })] },
+    );
+
+    expect(answerOf(artifacts)).toMatchObject({
+      text: expect.stringContaining(
+        'No file named "quote.pdf" is attached to the request. Its files are: style.md',
+      ),
+    });
+
+    expect(gmailMailbox.drafts()).toEqual([]);
+  });
+
+  it("refuses attachments too large for one email, saving nothing", async () => {
+    const artifacts = await manage(
+      "Send Amy the scans",
+      saving({ ...LUNCH, attachments: ["scan.pdf"] }),
+      {
+        attachments: [
+          attachment("x".repeat(MAX_ATTACHED_BYTES + 1), { name: "scan.pdf" }),
+        ],
+      },
+    );
+
+    expect(answerOf(artifacts)).toMatchObject({
+      text: expect.stringContaining("too large to attach"),
+    });
+
+    expect(gmailMailbox.drafts()).toEqual([]);
   });
 
   it("puts the request's text attachments in the prompt as untrusted data, and names the others", async () => {

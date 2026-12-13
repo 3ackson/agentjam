@@ -7,7 +7,11 @@ import {
   MAIL_SKILL_HOLD_CENTS,
 } from "../constants.js";
 import { defineSkill } from "../types.js";
-import { accountChoice, constructMailPrice } from "../utils.js";
+import {
+  accountChoice,
+  autoDraftRuleGuidelines,
+  constructMailPrice,
+} from "../utils.js";
 
 const description = () => {
   const renderer = new MarkdownPromptRenderer();
@@ -44,12 +48,6 @@ export const autoDraftReplies = defineSkill({
         "removeAutoDraftRule",
         "disableAutoDrafts",
       ],
-      guidelines: [
-        "List the current rules first, and change an existing rule rather than adding a near-duplicate",
-        "Separate each request into a filter, describing which emails get a reply, and instructions, describing how to write replies",
-        "Each email gets at most one draft, from the first rule in the list whose filter matches",
-        "Replies are only ever saved as drafts for the user to review, never sent",
-        "Finish by stating the rules now in effect, in the order they're tried",
-      ],
+      guidelines: autoDraftRuleGuidelines(),
     }),
 });

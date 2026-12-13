@@ -1,23 +1,34 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { computeUsageCostCents } from "@agentjam/lib-costs";
+import { mapWithConcurrency } from "@agentjam/lib-utils";
 import { artifact, type IncomingTask } from "@agentjam/sdk";
 import { openai } from "@ai-sdk/openai";
 import { experimental_decide as decide } from "ai";
 import { CATEGORIZE_EMAILS_SKILL, DECISION_MODEL } from "../agent/constants.js";
+import { BULK_CHUNK_SIZE } from "../bulk/constants.js";
+import { BulkServices } from "../bulk/services.js";
 import { emailConnection } from "../connections/constants.js";
 import type { EmailEventData } from "../events/types.js";
 import { createMailAdapter } from "../mail/commands.js";
+import type { MailMessage, MailSearch } from "../mail/types.js";
+import { chunksOf } from "../mail/utils.js";
 import {
+  CATEGORIZE_CONCURRENCY,
   CATEGORY_PROBABILITY_THRESHOLD,
   EMAIL_ARTIFACT_KEY,
   EMAIL_ARTIFACT_MIME_TYPE,
   EMAIL_ARTIFACT_NAME,
+  MAX_CATEGORIZED_MESSAGES,
   MAX_CLASSIFIED_BODY_CHARACTERS,
 } from "./constants.js";
 import {
   categorizedEmailSchema,
+  type CategorizeContext,
+  type CategorizeOutcome,
   type CategorizeTask,
   type Category,
+  type CategoryPlan,
+  type ClassifiedEmail,
 } from "./types.js";
 import {
   categorizedEmail,
@@ -61,9 +72,89 @@ class Services {
     return describeLabeling(labels, isLabeled);
   }
 
+  /**
+   * Classifies every email a search matches into the categories, and dry-runs one plan per category that adds
+   * its label to exactly the emails it matched, for `BulkServices.apply` to make.
+   *
+   * Postcondition: the mailbox is untouched, and each email's decision has been billed to the task. A plan is
+   * stored for each category that matched an email.
+   *
+   * @param context The task, the mailbox, the plans' owner and the changes the task's skill may make.
+   * @param search The search choosing the emails, in the provider's own syntax.
+   * @param categories The categories to sort the emails into.
+   * @return How many emails were classified or failed, and each category's dry run.
+   * @throws {AgentDeclinedError} If the task's skill may not add labels in bulk.
+   */
+  public async categorizeMatches(
+    context: CategorizeContext,
+    search: MailSearch,
+    categories: Category[],
+  ): Promise<CategorizeOutcome> {
+    const { adapter, task, signal } = context;
+    const emails: MailMessage[] = [];
+
+    BulkServices.assertAllowed(context, { action: "addLabels" });
+
+    const { matches, capped } = await BulkServices.matches(
+      adapter,
+      search,
+      signal,
+    );
+
+    const ids = matches.slice(0, MAX_CATEGORIZED_MESSAGES).map(({ id }) => id);
+
+    for (const chunk of chunksOf(ids, BULK_CHUNK_SIZE)) {
+      signal.throwIfAborted();
+      emails.push(...(await adapter.readMessages(chunk)));
+    }
+
+    const readable = emails.filter(({ draft }) => !draft);
+
+    const decisions = await task.step(
+      `Categorizing ${readable.length} emails`,
+      () =>
+        mapWithConcurrency(readable, CATEGORIZE_CONCURRENCY, (email) =>
+          this.classifyMatch(context, email, categories),
+        ),
+      { done: `Categorized ${readable.length} emails` },
+    );
+
+    const plans: CategoryPlan[] = [];
+
+    for (const { label } of categories) {
+      const labeled = readable.filter((_, index) =>
+        decisions[index]?.includes(label),
+      );
+
+      plans.push(
+        labeled.length === 0
+          ? { label, matched: 0 }
+          : {
+              label,
+              ...(await BulkServices.previewMatches(
+                context,
+                search,
+                { action: "addLabels", labels: [label] },
+                { matches: labeled, capped: false },
+              )),
+            },
+      );
+    }
+
+    const failed = decisions.filter((labels) => labels === undefined).length;
+
+    return {
+      matched: matches.length,
+      capped: capped || ids.length < matches.length,
+      classified: decisions.length - failed,
+      failed,
+      categories: plans,
+    };
+  }
+
   public async classify(
     task: Pick<IncomingTask, "incrementCost">,
-    email: EmailEventData,
+    email: ClassifiedEmail,
     categories: Category[],
   ) {
     const { answers, usage } = await decide({
@@ -94,6 +185,25 @@ class Services {
           CATEGORY_PROBABILITY_THRESHOLD,
       )
       .map(({ label }) => label);
+  }
+
+  private async classifyMatch(
+    { task, signal }: CategorizeContext,
+    { from, to, subject, date, body }: MailMessage,
+    categories: Category[],
+  ) {
+    try {
+      return await this.classify(
+        task,
+        { from, to, subject, date, bodyText: body },
+        categories,
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      console.warn("Categorizing an email failed:", error);
+
+      return undefined;
+    }
   }
 
   private labelEmail(

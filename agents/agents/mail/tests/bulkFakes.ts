@@ -1,3 +1,4 @@
+import { simpleParser } from "mailparser";
 import { GmailAdapter } from "../src/mail/adapters/gmail.js";
 import { OutlookAdapter } from "../src/mail/adapters/outlook.js";
 import type { MailAdapter, MailProvider } from "../src/mail/types.js";
@@ -33,6 +34,12 @@ export interface FakeDraft {
   to: string[];
   subject: string;
   body: string;
+}
+
+/** What a draft's body is made of, past the plain text `FakeDraft` holds. */
+export interface FakeComposed {
+  html: string | undefined;
+  attachments: { name: string; mimeType: string; content: string }[];
 }
 
 export interface FakeMessageState {
@@ -87,6 +94,13 @@ export interface FakeBulkMailbox {
    * @return The drafts, each with the id the server gave it.
    */
   drafts(): FakeDraft[];
+  /**
+   * Reads a saved draft's HTML body and attachments.
+   *
+   * @param draftId The id the server gave the draft.
+   * @return The draft's HTML, when it has any, and each attachment's name, MIME type and text.
+   */
+  composed(draftId: string): Promise<FakeComposed>;
   /**
    * Lists the drafts the server was asked to send.
    *
@@ -175,6 +189,19 @@ export const gmailMailbox: FakeBulkMailbox = {
     gmailServer.messages.find(({ id }) => id === messageId)!.threadId,
   drafts: () =>
     gmailServer.drafts.map(({ id, message }) => gmailEmail(id, message)),
+  composed: async (draftId) => {
+    const draft = gmailServer.drafts.find(({ id }) => id === draftId)!;
+    const { html, attachments } = await simpleParser(draft.message.raw);
+
+    return {
+      html: html || undefined,
+      attachments: attachments.map(({ filename, contentType, content }) => ({
+        name: filename ?? "",
+        mimeType: contentType,
+        content: content.toString(),
+      })),
+    };
+  },
   sent: () =>
     gmailServer.sent.map((message) => gmailEmail(message.id, message)),
   states: () =>
@@ -283,6 +310,20 @@ export const outlookMailbox: FakeBulkMailbox = {
   threadOf: (messageId) =>
     graphServer.messages.find(({ id }) => id === messageId)!.conversationId,
   drafts: () => graphServer.drafts.map(graphEmail),
+  composed: async (draftId) => {
+    const draft = graphServer.drafts.find(({ id }) => id === draftId)!;
+
+    return {
+      html: draft.bodyType === "html" ? draft.body : undefined,
+      attachments: (draft.attachments ?? []).map(
+        ({ name, contentType, contentBytes }) => ({
+          name,
+          mimeType: contentType,
+          content: Buffer.from(contentBytes, "base64").toString(),
+        }),
+      ),
+    };
+  },
   sent: () => graphServer.sent.map(graphEmail),
   states: () =>
     Object.fromEntries(

@@ -1,6 +1,7 @@
 import type { IncomingTask } from "@agentjam/sdk";
 import { z } from "zod";
 import { accountInputSchema } from "../auth/types.js";
+import type { BulkContext, BulkPreview } from "../bulk/types.js";
 import { emailEventDataSchema, type EmailEventData } from "../events/types.js";
 import { GMAIL_SYSTEM_LABEL_NAMES } from "../mail/constants.js";
 import { MAX_CATEGORIES, MAX_LABEL_CHARACTERS } from "./constants.js";
@@ -24,21 +25,48 @@ export const categorySchema = z.object({
     .describe("Which emails belong in the category"),
 });
 
+export const categoriesSchema = z
+  .array(categorySchema)
+  .min(1)
+  .max(MAX_CATEGORIES)
+  .refine(
+    (categories) =>
+      new Set(categories.map(({ label }) => label.toLowerCase())).size ===
+      categories.length,
+    "Give each category its own label",
+  )
+  .describe("The categories to sort emails into, each with its own label");
+
 export const categorizeInputSchema = accountInputSchema.extend({
-  categories: z
-    .array(categorySchema)
-    .min(1)
-    .max(MAX_CATEGORIES)
-    .refine(
-      (categories) =>
-        new Set(categories.map(({ label }) => label.toLowerCase())).size ===
-        categories.length,
-      "Give each category its own label",
-    )
-    .describe("The categories to sort emails into, each with its own label"),
+  categories: categoriesSchema,
 });
 
 export type Category = z.infer<typeof categorySchema>;
+
+/** What a category is judged on: an email's headers and its plain text. */
+export type ClassifiedEmail = Pick<
+  EmailEventData,
+  "from" | "to" | "subject" | "date" | "bodyText"
+>;
+
+/** What categorizing a search's matches runs with: the task it bills, and the mailbox its plans are for. */
+export interface CategorizeContext extends BulkContext {
+  task: Pick<IncomingTask, "step" | "incrementCost">;
+}
+
+/** One category's dry run, adding its label to the emails it matched, with no plan when none did. */
+export type CategoryPlan = { label: string } & (BulkPreview | { matched: 0 });
+
+export interface CategorizeOutcome {
+  /** How many emails the search matched. */
+  matched: number;
+  /** Whether more emails matched than were classified. */
+  capped: boolean;
+  classified: number;
+  /** The emails whose classification failed, which no plan holds. */
+  failed: number;
+  categories: CategoryPlan[];
+}
 
 export type CategorizeInput = z.infer<typeof categorizeInputSchema>;
 

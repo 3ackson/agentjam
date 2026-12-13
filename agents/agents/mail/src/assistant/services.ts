@@ -21,6 +21,7 @@ import {
 import { autoDraftTools } from "./tools/autoDraft.js";
 import { mailTools } from "./tools/mail.js";
 import { reportTools } from "./tools/reports.js";
+import { requesterTools } from "./tools/requester.js";
 import type { AssistantBrief } from "./types.js";
 import { isTextFile, withoutToolCalls } from "./utils.js";
 
@@ -65,6 +66,7 @@ class Services {
       ...mailTools(task, adapter, credentials, bulkActions),
       ...autoDraftTools(task, adapter, credentials),
       ...reportTools(task, adapter, credentials, model),
+      ...requesterTools(task),
       readSkill: GuideServices.readTool(guides),
     };
 
