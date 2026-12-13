@@ -185,9 +185,13 @@ export const researcherModel = (
   });
 };
 
-export const classifierModel = (kinds: string[]) =>
+export const classifierModel = (kinds: string[], reports: boolean[] = []) =>
   new MockLanguageModelV4({
-    doGenerate: async () => jsonStep({ kind: kinds.shift() ?? "research" }),
+    doGenerate: async () =>
+      jsonStep({
+        kind: kinds.shift() ?? "research",
+        report: reports.shift() ?? true,
+      }),
   });
 
 export const reviewerModel = (reviews: ReturnType<typeof reviewStep>[]) =>

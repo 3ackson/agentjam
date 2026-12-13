@@ -14,7 +14,7 @@ import { tool } from "ai";
 import { ResearchCommands } from "../research/commands.js";
 import type { ResearchContext } from "../research/types.js";
 import { citationProblems } from "../research/utils.js";
-import { MAX_SEARCHES } from "../sandbox/constants.js";
+import { SearchServices } from "../searches/services.js";
 import { ToolboxServices } from "../toolbox/services.js";
 import {
   MAX_NOTES_REFUSALS,
@@ -77,16 +77,19 @@ class Services {
         instructions: this.instructions(order, skills),
         prompt: this.prompt(order, asked, request),
         tools: {
-          ...ToolboxServices.tools({
-            workspace,
-            signal: task.signal,
-            clock,
-            steps,
-            skills,
-            read: [],
-            scope: notesDir(order.id),
-            closingTool: "submitNotes",
-          }),
+          ...SearchServices.meterBash(
+            ToolboxServices.tools({
+              workspace,
+              signal: task.signal,
+              clock,
+              steps,
+              skills,
+              read: [],
+              scope: notesDir(order.id),
+              closingTool: "submitNotes",
+            }),
+            context,
+          ),
           submitNotes: tool({
             description:
               "Hands your notes in. Their citations are checked first, and whatever doesn't hold comes back to you to fix.",
@@ -247,8 +250,8 @@ class Services {
               commands
                 .bullet(
                   'res search "<query>" [--num N] [--domain site] [--since YYYY-MM-DD] [--category news]: search the ' +
-                    `web and save each result's text as a source. The task has ${MAX_SEARCHES} searches in all, shared ` +
-                    "by every researcher, and each one prints how many are left, so make each one count",
+                    "web and save each result's text as a source. Each search is paid from the task's budget, which every " +
+                    "researcher shares, so make each one count",
                 )
                 .bullet(
                   "res fetch <url> [--browser]: save a page or a PDF in full. --browser loads a page that builds itself with scripts",

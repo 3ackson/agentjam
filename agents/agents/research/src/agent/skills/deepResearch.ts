@@ -79,7 +79,9 @@ const description = () => {
           "Returns a report in Markdown whose every claim is a footnote quoting the source it rests on, checked " +
             "against the saved sources and reviewed before delivery. Where a question couldn't be answered or a " +
             `claim couldn't be supported, the report says so at its end. ${PROJECT_PACK_NAME} comes with it, ` +
-            "holding the sources, notes, scripts and report. Ask in the task's text for a chart to receive it as a file too.",
+            "holding the sources, notes, scripts and report. Ask in the task's text for a chart to receive it as a file too. " +
+            "A task that asks only for files, such as a spreadsheet of what was found or a set of downloaded " +
+            "documents, gets them without a report.",
         );
       })
       .subsection("Follow-ups", (subsection) => {

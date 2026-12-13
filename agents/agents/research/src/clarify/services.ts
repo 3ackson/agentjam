@@ -9,20 +9,15 @@ import { ASK_TIMEOUT_MS, MAX_ANSWER_CHARS, NO_ANSWER } from "./constants.js";
 import { clarification, clarifiedBrief } from "./utils.js";
 
 class Services {
-  public offered({ context, earlier }: Pick<Session, "context" | "earlier">) {
-    // INVARIANT: only a task that starts from nothing may ask, since a schedule's run has nobody
-    // waiting to answer, and a task that goes on from an earlier project or conversation starts with
-    // text that came from the web in front of its director.
-    return (
-      context.task.scheduleId === undefined &&
-      earlier === undefined &&
-      context.restored === undefined
-    );
+  public offered({ context }: Pick<Session, "context">) {
+    // INVARIANT: a schedule's run never asks, since nobody waits to answer it. Any other task may,
+    // since its question goes only to its own requester, however much web text its director has read.
+    return context.task.scheduleId === undefined;
   }
 
   /**
-   * Asks the requester one question about a brief that can be read in more than one way, and waits
-   * for the answer with the sandbox paused and the task's clock stopped.
+   * Asks the requester one question about a brief that can be read in more than one way, at any point
+   * of the research, and waits for the answer with the sandbox paused and the task's clock stopped.
    *
    * Precondition: `offered(session)` holds.
    *
@@ -34,17 +29,11 @@ class Services {
    * @return What the director is told: the answer and the ledger as it now stands, or why no question was sent.
    */
   public async ask(session: Session, question: string): Promise<string> {
-    const { context, director } = session;
+    const { context } = session;
     const { task, workspace, clock } = context;
 
     if (session.asked)
       return "You have asked your one question. Go on, and say in the report which reading of the brief you took.";
-
-    // INVARIANT: the question is worded before the director has seen any tool's result, so nothing
-    // read from the web or from a file can put words in it.
-    if (director.steps.used > 1) {
-      return "ask only works as the first thing you do, before anything is read. Go on with the most likely reading of the brief, and say in the report which reading you took.";
-    }
 
     session.asked = true;
 

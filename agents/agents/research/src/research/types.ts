@@ -17,6 +17,7 @@ import type { Deliverable, ResearchKind } from "../kinds/types.js";
 import { offerSchema } from "../offers/types.js";
 import type { ResearcherOutcome } from "../researcher/types.js";
 import type { ReviewRound } from "../review/types.js";
+import type { SearchTally } from "../searches/types.js";
 import { MAX_DELIVERED_FILES, MAX_LEDGER_ROWS } from "./constants.js";
 
 export const planSchema = z.object({
@@ -70,6 +71,8 @@ export type Concession = FinishInput["unmet"][number];
 export interface ResearchContext {
   task: IncomingTask;
   kind: ResearchKind;
+  // INVARIANT: false only when the requester asked for files alone, so the finish gate requires no report.md and checks no citations.
+  report: boolean;
   // INVARIANT: set only when the requester asked for a file beside the report, which the finish gate then requires.
   format: Deliverable | undefined;
   // INVARIANT: set only for a digest with an earlier run to report changes since.
@@ -84,6 +87,7 @@ export interface ResearchContext {
   // INVARIANT: set only when the director goes on from the earlier task's conversation, which holds what it read on the web.
   restored: RestoredConversation | undefined;
   clock: Clock;
+  searches: SearchTally;
   skills: Skill[];
 }
 

@@ -27,7 +27,15 @@ export const kindChoiceSchema = z.object({
     "literature",
     "comparison",
   ] satisfies ReportKind[]),
+  report: z
+    .boolean()
+    .describe(
+      "Whether the requester wants something written for them to read. False only when they ask for files alone",
+    ),
 });
+
+/** What a task is for, and whether its requester asked for a report or for files alone. */
+export type KindChoice = z.infer<typeof kindChoiceSchema>;
 
 /** What the model that chooses a task's kind is given, and what its calls are billed to. */
 export interface KindRequest {

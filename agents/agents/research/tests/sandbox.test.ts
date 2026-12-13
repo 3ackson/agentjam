@@ -1,10 +1,12 @@
-import { TemplateServices } from "@agentjam/lib-harness";
+import { budgetFor, TemplateServices } from "@agentjam/lib-harness";
+import { SUPPORTED_MODELS } from "@agentjam/lib-models";
 import { stubSandbox, testBuiltTag } from "@agentjam/lib-testing";
 import { Secret } from "e2b";
 import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { RESEARCH_BUDGET } from "../src/research/constants.js";
 import { SandboxCommands } from "../src/sandbox/commands.js";
 import {
   MAX_SEARCHES,
@@ -13,6 +15,7 @@ import {
   SANDBOX_ENVS,
   SANDBOX_MEMORY_MIB,
   SANDBOX_VCPUS,
+  SEARCH_CENTS,
   SEARCH_HOST,
   SEARCH_KEY_HEADER,
   SEARCH_KEY_SECRET,
@@ -126,6 +129,16 @@ describe("the searches a research sandbox is billed for", () => {
 
     expect(SANDBOX_ENVS.RES_MAX_SEARCHES).toBe(String(MAX_SEARCHES));
     expect(await SandboxCommands.searches(workspace)).toBe(0);
+  });
+
+  it("allows as many searches as the dearest model's budget pays for, so the clock is what stops a task's searching", () => {
+    const affordable = SUPPORTED_MODELS.map((model) => {
+      const { maxCents, graceCents } = budgetFor(RESEARCH_BUDGET, model);
+
+      return (maxCents + graceCents) / SEARCH_CENTS;
+    });
+
+    expect(MAX_SEARCHES).toBe(Math.floor(Math.max(...affordable)));
   });
 });
 

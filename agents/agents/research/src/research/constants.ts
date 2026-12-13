@@ -24,9 +24,9 @@ export const DIRECTOR_LOG_FILE = "log/director.json";
 
 // WARNING: on gpt-6-luna a task must cost less than the 90 cents the skill holds up front
 // (`DEEP_RESEARCH_HOLD_CENTS`), so a requester who authorized no more is never asked for more.
-// Models may spend 55, the calls in flight when that is reached and the last review add a few, the
-// task's searches cost at most 14 (`MAX_SEARCHES` at `SEARCH_CENTS`), and the sandbox costs under half
-// a cent a minute, which stays under the hold. Raise one only with the other.
+// Models and searches together may spend 55, the calls and searches in flight when that is reached and
+// the last review add a few, and the sandbox costs under half a cent a minute, which stays under the
+// hold. Raise one only with the other.
 // On a dearer model the 55 scales with its prices, and the relay grows the hold as the cost does.
 export const RESEARCH_BUDGET: Budget = {
   targetMs: 10 * 60_000,
@@ -52,6 +52,9 @@ export const MAX_DELIVERED_FILES = 6;
 export const COMMAND_TIMEOUT_MS = 3 * 60_000;
 
 export const TIME_UP = "Time is up. Call finish now with what you have.";
+
+export const NO_REPORT =
+  "No report was asked for, so the files come without one.";
 
 export const DEFAULT_FILE_TYPE = "application/octet-stream";
 

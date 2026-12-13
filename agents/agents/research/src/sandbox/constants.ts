@@ -1,5 +1,7 @@
-import type { WorkspaceLayout } from "@agentjam/lib-harness";
+import { budgetFor, type WorkspaceLayout } from "@agentjam/lib-harness";
+import { SUPPORTED_MODELS } from "@agentjam/lib-models";
 import { fileURLToPath } from "node:url";
+import { RESEARCH_BUDGET } from "../research/constants.js";
 
 // INVARIANT: these match HOME and PROJECT in template/res/common.py.
 export const WORKSPACE_DIR = "/home/user/research";
@@ -26,10 +28,17 @@ export const SEARCH_LOG_FILE = `${WORKSPACE_DIR}/usage/searches.jsonl`;
 // and MAX_RESULTS in template/res/search.py), which Exa charges this much for. Change it only with them.
 export const SEARCH_CENTS = 0.7;
 
-// WARNING: a task is billed for at most this many searches, which `res search` refuses to go
-// beyond, so that searching can't take a task past what its skill holds up front. Raise it only
-// with the hold, or by lowering RESEARCH_BUDGET's cents to match.
-export const MAX_SEARCHES = 20;
+// INVARIANT: no task's budget pays for more searches than this, the dearest model's, so `res search`
+// refuses only past it and each task's searches are stopped by its own clock, which they're spent on.
+export const MAX_SEARCHES = Math.floor(
+  Math.max(
+    ...SUPPORTED_MODELS.map((model) => {
+      const { maxCents, graceCents } = budgetFor(RESEARCH_BUDGET, model);
+
+      return (maxCents + graceCents) / SEARCH_CENTS;
+    }),
+  ),
+);
 
 // INVARIANT: package.json lists template/ in its files, so the deployed agent ships it beside dist/.
 export const TEMPLATE_DIR = fileURLToPath(
