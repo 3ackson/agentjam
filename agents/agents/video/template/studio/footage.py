@@ -2,8 +2,8 @@
 
 `ingest` normalizes the upload, finds its shots, words and faces with editing/analyze.py, or takes
 them from the project it's about to be unpacked with, and starts matting the speaker in the background. `ingest_canvas` starts from a
-blank, silent canvas instead. `cut` keeps only some spans of the source, re-timing the
-words and faces to match, and `words` prints what is said and when. Until `cut` runs, the base is
+blank, silent canvas instead. `cut` keeps only some spans of the source, with the voice `vid voice`
+kept if there is one, re-timing the words and faces to match, and `words` prints what is said and when. Until `cut` runs, the base is
 the whole source.
 """
 
@@ -32,6 +32,7 @@ from common import (
     on_frame,
     read_json,
     run,
+    voice_track,
     write_json,
 )
 
@@ -201,7 +202,7 @@ def parse_keep(text, duration):
         match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*", part)
 
         if not match:
-            fail(f'"{part}" isn\'t a span. Write spans of the source as START-END in seconds, such as 0-12.4,15.1-80')
+            fail(f'"{part}" isn\'t a span. Write spans as START-END in seconds, such as 0-12.4,15.1-80')
 
         start, end = on_frame(float(match.group(1))), on_frame(min(float(match.group(2)), duration))
 
@@ -216,27 +217,34 @@ def parse_keep(text, duration):
     return spans
 
 
+def audio_span(stream, start, end, label, gain=0):
+    """Cuts a span of a sound at its level, with a few milliseconds of fade at each end so joined spans never click."""
+
+    fade_out = max(0.0, end - start - JOIN_FADE_SECONDS)
+
+    return (
+        f"[{stream}]volume={gain}dB,atrim=start={start}:end={end},asetpts=PTS-STARTPTS,"
+        f"afade=t=in:d={JOIN_FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={JOIN_FADE_SECONDS}[{label}]"
+    )
+
+
 def rebuild(keep):
-    """Rebuilds the base from spans of the source, re-timing its words and faces to match."""
+    """Rebuilds the base from spans of the source and its voice, re-timing its words and faces to match."""
 
     analysis = read_json(ANALYSIS)
+    voice, gain = voice_track()
     pieces = []
 
     for index, (start, end) in enumerate(keep):
-        fade_out = max(0.0, end - start - JOIN_FADE_SECONDS)
-
         pieces.append(f"[0:v]trim=start={start}:end={end},setpts=PTS-STARTPTS[v{index}]")
-        pieces.append(
-            f"[0:a]atrim=start={start}:end={end},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:d={JOIN_FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={JOIN_FADE_SECONDS}[a{index}]"
-        )
+        pieces.append(audio_span("1:a", start, end, f"a{index}", gain))
 
     joined = "".join(f"[v{index}][a{index}]" for index in range(len(keep)))
     graph = ";".join([*pieces, f"{joined}concat=n={len(keep)}:v=1:a=1[v][a]"])
     cut_file = EDIT / "base-cut.mp4"
 
     ffmpeg(
-        "-i", SOURCE, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+        "-i", SOURCE, "-i", voice, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", str(CUT_CRF), "-g", str(FPS), "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", cut_file,
     )

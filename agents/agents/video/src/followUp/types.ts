@@ -2,6 +2,7 @@ import type { Attachment } from "@agentjam/sdk";
 import { z } from "zod";
 import { CHECKPOINT_LEVELS } from "../checkpoint/constants.js";
 import {
+  DEFAULT_CANVAS_SECONDS,
   MAX_EDIT_INPUT_SECONDS,
   MAX_EDIT_INSTRUCTIONS_CHARS,
 } from "../editing/constants.js";
@@ -42,7 +43,8 @@ export const editInputSchema = z.object({
     .describe(
       "Makes the video from nothing instead of editing footage: a blank, silent canvas of this length and shape, " +
         "every frame of which is built. Videos attached with it are references, not footage. A follow-up keeps " +
-        "the earlier canvas",
+        "the earlier canvas. With nothing attached to edit, the video is made on a 16:9 canvas as long as " +
+        `maxDurationSeconds, or ${DEFAULT_CANVAS_SECONDS} seconds`,
     ),
   ...modelChoiceSchema.shape,
 });

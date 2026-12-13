@@ -1,8 +1,8 @@
 """Joins the base and the rendered shots into the finished video, and measures it.
 
 `assemble` plays the base, replaces each full shot's span with its render, lays the overlay shots'
-transparent renders on top, mixes any extra audio the timeline lists under the base's own, and
-masters the loudness. The result is exactly as long as the base, so speech never drifts. When
+transparent renders on top, mixes any extra audio the timeline lists under the voice (the base's
+own sound, or the track `vid voice` keeps), and masters the loudness. The result is exactly as long as the base, so speech never drifts. When
 clips.json lists clips, it also cuts each of them from the result (see clips.py), and they are what
 is delivered. It records what the video was made from in out/assembly.json, so a later look can tell
 which shots have changed.
@@ -20,6 +20,7 @@ import sys
 import time
 
 import clips
+import voice
 from common import (
     BASE,
     FPS,
@@ -129,10 +130,11 @@ def extra_audio():
 
 
 def audio_graph(inputs):
-    """Adds the timeline's extra audio to the inputs, and builds the filters mixing it under the base's own."""
+    """Adds the voice and the timeline's extra audio to the inputs, and builds the filters mixing the extras under the voice."""
 
     extras = extra_audio()
-    steps, mixed = [], ["0:a"]
+    steps, spoken = voice.voice_input(inputs)
+    mixed = [spoken]
 
     for extra in extras:
         path = PROJECT / extra["file"]
@@ -149,7 +151,7 @@ def audio_graph(inputs):
         mixed.append(f"extra{index}")
 
     if len(mixed) == 1:
-        return steps, "0:a"
+        return steps, f"[{spoken}]"
 
     steps.append("".join(f"[{name}]" for name in mixed) + f"amix=inputs={len(mixed)}:normalize=0:duration=first[mixed]")
 
@@ -159,6 +161,20 @@ def audio_graph(inputs):
 def master(joined, output):
     run([sys.executable, HOME / "quality/master_audio.py", joined, output, TARGET_LUFS, TRUE_PEAK_DBTP], cwd=HOME)
     joined.unlink()
+
+
+def export_voice(output):
+    """Writes the voice as the video plays it over the base, mastered to the video's loudness, for an edit that delivers its sound alone."""
+
+    inputs = ["-i", BASE]
+    steps, spoken = voice.voice_input(inputs)
+    raw = OUT / "voice-raw.wav"
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg(*inputs, "-filter_complex", ";".join(steps), "-map", f"[{spoken}]", "-c:a", "pcm_f32le", raw)
+    master(raw, output)
+    print(f"Wrote {relative(output)}: the voice over the base's {base_info()['duration']:.2f}s, at {TARGET_LUFS} LUFS.")
 
 
 def cut_clips(plan, placed, joined, info, encode):
@@ -185,9 +201,10 @@ def shot_record(shot):
 
 
 def footage_hash(info, plan):
-    """Hashes the cut, the sound over it and the clips, which every verdict on the video depends on."""
+    """Hashes the cut, the voice and the sound over it, and the clips, which every verdict on the video depends on."""
 
-    made_from = [info["keep"], extra_audio(), *([clips.identity(plan)] if plan else [])]
+    spoken = voice.identity()
+    made_from = [info["keep"], extra_audio(), *([clips.identity(plan)] if plan else []), *([spoken] if spoken else [])]
 
     return hashlib.sha1(json.dumps(made_from, sort_keys=True).encode()).hexdigest()
 

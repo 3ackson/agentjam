@@ -1,5 +1,10 @@
 import { errorMessage } from "@agentjam/lib-errors";
-import { resolvedPath, skillFiles, withoutImages } from "@agentjam/lib-harness";
+import {
+  resolvedPath,
+  skillFiles,
+  withoutImages,
+  WorkspaceCommands,
+} from "@agentjam/lib-harness";
 import type { Attachment, IncomingTask } from "@agentjam/sdk";
 import type { ModelMessage } from "ai";
 import { posix } from "node:path";
@@ -10,6 +15,7 @@ import { REFERENCE_UPLOAD_LIMITS } from "../editing/constants.js";
 import type { SourceFootage } from "../editing/types.js";
 import type { NarrationClip } from "../narration/types.js";
 import { SandboxCommands } from "../sandbox/commands.js";
+import { OUTPUTS_DIR } from "../sandbox/constants.js";
 import { SandboxServices } from "../sandbox/services.js";
 import type { Workspace } from "../sandbox/types.js";
 import { workspacePath } from "../sandbox/utils.js";
@@ -399,6 +405,10 @@ class Commands {
 
   public exists({ sandbox }: Workspace, path: string) {
     return SandboxCommands.exists(sandbox, workspacePath(path));
+  }
+
+  public listOutputs({ sandbox }: Workspace) {
+    return WorkspaceCommands.listFiles(sandbox, OUTPUTS_DIR);
   }
 
   public text(

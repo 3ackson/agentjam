@@ -8,7 +8,12 @@ import {
   type TaskRecap,
 } from "@agentjam/sdk";
 import { MAKE_SKILL } from "../agent/constants.js";
-import type { Canvas, SourceFootage } from "../editing/types.js";
+import { DEFAULT_CANVAS_SECONDS } from "../editing/constants.js";
+import {
+  canvasSchema,
+  type Canvas,
+  type SourceFootage,
+} from "../editing/types.js";
 import {
   editableFile,
   editDocuments,
@@ -20,6 +25,14 @@ import { EDIT_PROJECT_FILE, EDITED_FILE } from "../studio/constants.js";
 import type { EarlierProject, EditInput, EditRequest } from "./types.js";
 
 class Services {
+  /**
+   * Says why a task has nothing it can be made from, or nothing when it does. An `EDIT_PROJECT_FILE`
+   * sent to a new task needs its video or a canvas, since neither its name nor its manifest says
+   * which it was made on.
+   *
+   * @param proposal The proposed task, with its input, attachments and the task it follows up on.
+   * @return The reason to decline, or undefined when the task has something to be made from.
+   */
   public findSourceProblem({
     input,
     attachments,
@@ -39,15 +52,28 @@ class Services {
 
     if (input.canvas !== undefined || attached || delivered) return undefined;
 
+    if (
+      !previous &&
+      attachments.some(({ name }) => name === EDIT_PROJECT_FILE)
+    ) {
+      return (
+        `${EDIT_PROJECT_FILE} needs the video it was edited from attached with it, or canvas set when it was ` +
+        "made on a canvas, whose size and length it keeps"
+      );
+    }
+
+    if (!previous) return undefined;
+
     return (
-      `Attach a video or an explainer's ${PROJECT_FILE} to edit, follow up on a task that delivered one, ` +
-      "or set canvas to make a video from nothing"
+      `The task this follows up on delivered no video or ${PROJECT_FILE} to edit. Attach one, or set canvas ` +
+      "to make a video from nothing"
     );
   }
 
   /**
    * Works out what an edit task edits. A project file attached to the task wins, then a video, unless
-   * the task sets a canvas, which the edit is built over instead. Otherwise, a follow-up edits the
+   * the task sets a canvas, which the edit is built over instead. A task that follows up on nothing
+   * and attaches nothing to edit is built over a default canvas. Otherwise, a follow-up edits the
    * explainer project the earlier task delivered, or changes the earlier task's edit: the
    * `EDIT_PROJECT_FILE` that edit delivered, on the video or canvas it was made on, reading only the
    * files attached to the follow-up, since the earlier ones are already in the project. A project
@@ -76,11 +102,19 @@ class Services {
       added: attachments,
     };
 
+    // INVARIANT: `findSourceProblem` refuses a task that follows up on nothing and sends an
+    // `EDIT_PROJECT_FILE` without its video or a canvas, so only a task with nothing to edit gets this.
+    const blank = previous
+      ? undefined
+      : canvasSchema.parse({
+          durationSeconds: input.maxDurationSeconds ?? DEFAULT_CANVAS_SECONDS,
+        });
+
     // INVARIANT: `findSourceProblem` refuses a canvas sent with a project to remake.
     if (attached?.kind === "project") return attached;
 
     if ((attached !== undefined && canvas === undefined) || !previous)
-      return this.studioRequest(attachments, canvas, earlier);
+      return this.studioRequest(attachments, canvas, blank, earlier);
 
     const project =
       canvas === undefined
@@ -96,10 +130,10 @@ class Services {
 
     const recappedProject = findRecappedFile(previous, EDIT_PROJECT_FILE);
 
-    if (earlier) return this.studioRequest(files, canvas, earlier);
+    if (earlier) return this.studioRequest(files, canvas, blank, earlier);
 
     if (recappedProject) {
-      return this.studioRequest(files, canvas, {
+      return this.studioRequest(files, canvas, blank, {
         project: recappedProject,
         follows: {
           taskId: previous.id,
@@ -115,15 +149,16 @@ class Services {
       );
     }
 
-    return this.studioRequest(files, canvas);
+    return this.studioRequest(files, canvas, blank);
   }
 
   private studioRequest(
     files: Attachment[],
     canvas: Canvas | undefined,
+    blank: Canvas | undefined,
     earlier?: EarlierProject,
   ): EditRequest | undefined {
-    const footage = this.findFootage(files, canvas);
+    const footage = this.findFootage(files, canvas, blank);
 
     if (!footage) return undefined;
 
@@ -145,14 +180,16 @@ class Services {
   private findFootage(
     files: Attachment[],
     canvas: Canvas | undefined,
+    blank: Canvas | undefined,
   ): SourceFootage | undefined {
     if (canvas) return { kind: "canvas", canvas };
 
     const editable = editableFile(files);
 
-    return editable?.kind === "video"
-      ? { kind: "video", video: editable.file }
-      : undefined;
+    if (editable?.kind === "video")
+      return { kind: "video", video: editable.file };
+
+    return blank && { kind: "canvas", canvas: blank };
   }
 
   private async chainAttachments(

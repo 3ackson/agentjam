@@ -6,7 +6,7 @@ What HyperFrames and `vid check` hold a page to. A page that breaks one of these
 
 - The root element carries `data-composition-id` (the shot's id), `data-start="0"`, `data-duration`, `data-width` and `data-height`, as `vid new` wrote them. `vid check` compares them with the shot.
 - The page links `studio/fonts.css` and `tokens.css`, and loads scripts only from `studio/` and from files beside it.
-- No URLs. The sandbox is offline, so `http://` and `https://` anywhere in the page fail the check (SVG's `xmlns` is exempt). Images, data and scripts are files beside the page.
+- No URLs. A page loads nothing from the network, so every render is the same: `http://` and `https://` anywhere in the page fail the check (SVG's `xmlns` is exempt). Images, data and scripts are files beside the page, downloaded there first when they come from the web.
 - Every file the page names in `src` or `href` exists beside it.
 
 ## Footage

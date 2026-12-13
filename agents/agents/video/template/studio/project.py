@@ -1,7 +1,7 @@
 """Packs the project into one file, and unpacks one onto footage, so an edit can be picked up later.
 
 A pack holds what the editor made: the tokens, the storyboard, the ledger, the notes, the timeline
-and its media, the captions, the record of what the finished video was assembled from, and every
+and its media, the voice `vid voice` left, the captions, the record of what the finished video was assembled from, and every
 shot's page and render, with the cut the edit is built on and the analysis of the footage. It leaves
 out what `vid` derives from the footage again: plates, cutouts, mattes and frame sheets. `ingest`
 reuses the analysis, and `unpack` lays a pack over the footage, applies its cut, and leaves each
@@ -26,7 +26,7 @@ DERIVED_SHOT_DIRS = {"snaps", "layer", ".hyperframes"}
 # INVARIANT: these are the links `derive` in shot.py makes in a shot's directory.
 SHOT_LINKS = {"studio", "kit.js", "tokens.css"}
 
-STORED_SUFFIXES = {".mp4", ".webm", ".mov", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".m4a"}
+STORED_SUFFIXES = {".mp4", ".webm", ".mov", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".m4a", ".flac"}
 MAX_UNPACKED_BYTES = 8 * 1024**3
 MAX_UNPACKED_FILES = 20000
 SOURCE_SLACK_SECONDS = 0.2

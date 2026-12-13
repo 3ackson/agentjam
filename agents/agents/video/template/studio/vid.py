@@ -1,6 +1,6 @@
 """vid: the studio's command line, for what an edit needs beyond ffmpeg and a text editor.
 
-It prepares footage (ingest, cut, words), makes shots and what they layer (new, matte, plate),
+It prepares footage (ingest, cut, words) and its voice (voice), makes shots and what they layer (new, matte, plate),
 looks at them without rendering (check, probe, snap, strip), finishes the film (render, assemble,
 captions, gate), and keeps the project for later (pack, unpack). Run `vid <command> --help` for a
 command's options.
@@ -17,6 +17,7 @@ import matte
 import plate
 import project
 import shot
+import voice
 from common import BASE, OUT, PROJECT, fail, main, probe, relative, studio_fonts
 from sheet import MAX_FRAMES, spread, strip
 
@@ -58,6 +59,17 @@ def parse():
         (["--from"], {"dest": "start", "type": float, "default": 0.0}),
         (["--to"], {"dest": "end", "type": float}),
         (["--find"], {"help": "print only where this phrase is said"}),
+    )
+    command(
+        commands, "voice", "Clean or replace the speaker's voice over spans of the base, which the cut and the assembly then play.",
+        (["--spans"], {"help": 'spans of the base in seconds, such as "3.2-4.1,9-9.6"; the whole base by default'}),
+        (["--declip"], {"action": "store_true", "help": "restore the peaks the recording clipped; slow, so only over the spans --clipped lists"}),
+        (["--denoise"], {"type": float, "nargs": "?", "const": voice.DEFAULT_DENOISE_DB, "metavar": "DB", "help": "reduce steady background noise by this many dB"}),
+        (["--filter"], {"dest": "chain", "help": "any ffmpeg audio filter chain, such as arnndn=m=/tmp/model.rnnn"}),
+        (["--replace"], {"type": Path, "help": "an audio file aligned with the base, played instead of the voice over the spans"}),
+        (["--clipped"], {"action": "store_true", "help": "list the spans where the voice reaches full scale, changing nothing"}),
+        (["--export"], {"type": Path, "help": "write the voice as the video plays it, mastered, to this file, changing nothing"}),
+        (["--reset"], {"action": "store_true", "help": "go back to the voice as it was recorded"}),
     )
     command(
         commands, "new", "Make a shot over a span of the base from a starter composition.",
@@ -180,6 +192,14 @@ def dispatch():
             footage.cut(arguments.keep or fail("Pass --keep or --reset"))
         case "words":
             footage.print_words(arguments.start, arguments.end, arguments.find)
+        case "voice" if arguments.reset:
+            voice.reset()
+        case "voice" if arguments.clipped:
+            voice.find_clipped()
+        case "voice" if arguments.export:
+            assemble.export_voice(arguments.export)
+        case "voice":
+            voice.process(arguments.spans, arguments.declip, arguments.denoise, arguments.chain, arguments.replace)
         case "new":
             shot.new(
                 arguments.id, arguments.start, arguments.end, arguments.starter, arguments.overlay, arguments.force, arguments.keep_page, arguments.clip

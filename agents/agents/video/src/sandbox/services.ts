@@ -1,6 +1,7 @@
 import {
   KEPT_FOR_MS,
   TemplateServices,
+  webNetwork,
   Workbench,
   WorkspaceCommands,
   type BilledTask,
@@ -25,6 +26,7 @@ import {
   TEMPLATE_DIR,
   TRANSCRIBE_TIMEOUT_MS,
   UNTAGGED_KEPT_METADATA,
+  WEB_SANDBOX_TAGS,
   WORKSPACE_LAYOUT,
 } from "./constants.js";
 import { sandboxTemplate } from "./template.js";
@@ -70,8 +72,8 @@ const helperFiles = () =>
     })),
   );
 
-// INVARIANT: no credential is passed in `envs` and no task opens a sandbox with network options, so
-// the sandbox stays offline and holds no keys.
+// INVARIANT: no credential is passed in `envs`, so a sandbox holds no keys, and only an edit's sandbox,
+// tagged `WEB_SANDBOX_TAGS`, reaches the web, so a follow-up never adopts one kept offline.
 const workbench = new Workbench({
   template: sandboxTemplate(),
   layout: WORKSPACE_LAYOUT,
@@ -95,7 +97,10 @@ class Services {
   }
 
   public forTask(task: SandboxTask, adopts: string | false) {
-    return workbench.forTask(task, undefined, { adopts });
+    return workbench.forTask(task, webNetwork(), {
+      adopts,
+      tags: WEB_SANDBOX_TAGS,
+    });
   }
 
   public release(

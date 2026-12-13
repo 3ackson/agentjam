@@ -26,6 +26,7 @@ export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"];
 export const IMAGE_EXTENSION = /\.(png|jpe?g|webp)$/i;
 
 export const CANVAS_ASPECTS = ["16:9", "9:16", "1:1"] as const;
+export const DEFAULT_CANVAS_SECONDS = 30;
 
 export const CANVAS_SIZES: Record<
   CanvasAspect,

@@ -126,6 +126,12 @@ export const briefSchema = z.object({
     .describe(
       "Everything the requester asks to be shown or done, in the order it is written",
     ),
+  wantsVideo: z
+    .boolean()
+    .describe(
+      "Whether the requester wants the edited video back. False only when they ask for nothing but other files, " +
+        "such as the cleaned-up audio, a GIF, a still or captions",
+    ),
 });
 
 export type Brief = z.infer<typeof briefSchema>;
@@ -136,6 +142,13 @@ export type Direction = Brief["directions"][number];
 
 /** What a later request changes of a ledger: the brief of what it adds, and the rows it withdraws. */
 export const amendmentSchema = briefSchema.extend({
+  wantsVideo: z
+    .boolean()
+    .nullable()
+    .describe(
+      "True when the requester now asks for the edited video back, false when they now ask for only other " +
+        "files in its place, and null when they say nothing of what they want back",
+    ),
   retired: z
     .array(z.string())
     .describe(
@@ -209,6 +222,7 @@ export const ledgerSchema = z.object({
   theme: themeSchema,
   lines: z.array(spokenLineTakesSchema),
   rows: z.array(ledgerRowSchema),
+  wantsVideo: z.boolean().default(true),
 });
 
 export type Ledger = z.infer<typeof ledgerSchema>;

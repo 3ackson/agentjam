@@ -1,10 +1,22 @@
-"""What the Python tests share: the path to the studio scripts under test, and footage described as `base.json` holds it."""
+"""What the Python tests share: the studio scripts under test, a workspace of their own, and footage described as `base.json` holds it.
 
+The workspace is a fresh directory the studio scripts take as their home, laid out as the sandbox's
+with the quality scripts beside them, so tests that write footage never touch a real one.
+"""
+
+import atexit
+import os
 import pathlib
+import shutil
 import sys
+import tempfile
 
 AGENT = pathlib.Path(__file__).resolve().parents[2]
+HOME = pathlib.Path(tempfile.mkdtemp())
 
+os.environ["VID_HOME"] = str(HOME)
+atexit.register(shutil.rmtree, HOME, ignore_errors=True)
+(HOME / "quality").symlink_to(AGENT / "template" / "quality")
 sys.path.insert(0, str(AGENT / "template" / "studio"))
 
 FPS = 30

@@ -1153,15 +1153,58 @@ describe("make-video", () => {
     mimeType: "video/webm",
   };
 
-  it("declines an edit with nothing to edit and no canvas to make a video on", async () => {
-    const proposal = requester.propose(AGENT_NAME, "Edit my video", {
-      skill: MAKE_SKILL,
-      input: { instructions: "Make it shorter" },
-    });
+  it("makes a video on a 16:9 canvas as long as the edit may run when nothing is attached to edit", async () => {
+    const studio = stubStudioEdit();
 
-    await expect(proposal).rejects.toThrow(
-      /set canvas to make a video from nothing/,
+    await (await proposeEdit({ instructions: "Animate our logo" })).result();
+
+    await (
+      await proposeEdit({
+        instructions: "Animate our logo",
+        maxDurationSeconds: 45,
+      })
+    ).result();
+
+    expect(studio.mock.calls.map(([source]) => source.footage)).toEqual([
+      { kind: "canvas", canvas: { durationSeconds: 30, aspect: "16:9" } },
+      { kind: "canvas", canvas: { durationSeconds: 45, aspect: "16:9" } },
+    ]);
+  });
+
+  it("declines an edit project sent without the video it was edited from or a canvas", async () => {
+    await expect(
+      proposeEdit({ instructions: "Slow it down" }, editProject()),
+    ).rejects.toThrow(
+      /edit-project.zip needs the video it was edited from attached with it, or canvas set/,
     );
+  });
+
+  it("lays an edit project over the canvas set with it", async () => {
+    const studio = stubStudioEdit();
+
+    await (
+      await proposeEdit(
+        { instructions: "Slow it down", canvas: { durationSeconds: 20 } },
+        editProject(),
+      )
+    ).result();
+
+    const [source] = studio.mock.calls[0]!;
+
+    expect(source.footage).toMatchObject({ kind: "canvas" });
+    expect(source.project?.name).toBe("edit-project.zip");
+  });
+
+  it("declines a follow-up of a task that delivered nothing to edit", async () => {
+    const studio = stubStudioEdit();
+
+    const earlier = await earlierEdit(studio, [], () =>
+      proposeEdit({ instructions: "Cut the retakes" }, sourceVideo),
+    );
+
+    await expect(
+      proposeFollowUp(earlier, { instructions: "Now add captions" }),
+    ).rejects.toThrow(/delivered no video or project.json to edit/);
   });
 
   it("declines a canvas sent with an explainer's project to remake", async () => {

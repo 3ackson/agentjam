@@ -4,7 +4,7 @@ faces samples the video FACE_FPS times a second and returns the largest face in 
 [{"t", "x", "y", "w", "h"}], its box in fractions of the frame, smoothed over FACE_SMOOTH_SECONDS.
 Samples without a face are left out.
 
-The face model is baked into the template, since the sandbox is offline.
+The face model is baked into the template, so reading footage never waits on a download.
 """
 
 import json

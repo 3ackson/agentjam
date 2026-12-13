@@ -72,6 +72,7 @@ export const STUDIO_BRIEF: Brief = {
       together: true,
     },
   ],
+  wantsVideo: true,
 };
 
 export const CLEAN_GATE: Gate = {
@@ -522,7 +523,8 @@ export const directorModel = (steps: LanguageModelV4GenerateResult[]) =>
 export const STUDIO_PAGE =
   '<div id="root" data-composition-id="stone-age"><h1>Stuck in the Stone Age</h1></div>';
 
-export const briefStep = () => textStep(JSON.stringify(STUDIO_BRIEF));
+export const briefStep = (brief = STUDIO_BRIEF) =>
+  textStep(JSON.stringify(brief));
 
 export const bash = (command: string) =>
   toolCallStep("bash", { command, timeoutSeconds: null });

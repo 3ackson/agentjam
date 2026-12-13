@@ -135,7 +135,10 @@ def contract(shot, directory):
             problems.append(f"The page loads {source}, which doesn't exist beside it.{hint}")
 
     if re.search(r"https?://", re.sub(r"xmlns(:\w+)?=\"[^\"]*\"", "", page)):
-        problems.append("The page refers to a URL, and the sandbox is offline: use the files under studio/ instead.")
+        problems.append(
+            "The page refers to a URL, and a page loads nothing from the network so every render is the same: "
+            "download the file beside the page and load the copy, or use the files under studio/."
+        )
 
     for stylesheet in ("tokens.css", "studio/fonts.css"):
         if f'href="{stylesheet}"' not in page:

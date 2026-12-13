@@ -26,6 +26,7 @@ SHOTS = PROJECT / "shots"
 OUT = PROJECT / "out"
 TOKENS = PROJECT / "tokens.css"
 TIMELINE = PROJECT / "timeline.json"
+VOICE_TRACK = PROJECT / "voice.flac"
 SKILLS = HOME / "skills"
 
 EDIT = HOME / "edit"
@@ -38,6 +39,10 @@ MATTES = EDIT / "matte"
 FPS = 30
 SAMPLE_RATE = 48_000
 SHOT_ID = r"[a-z0-9][a-z0-9-]{0,39}"
+
+# INVARIANT: VOICE_TRACK holds the voice this many dB down, so peaks a declip restores above full scale
+# survive its integer samples, and every reader turns it back up.
+VOICE_HEADROOM_DB = 12
 
 # INVARIANT: a pack holds the analysis of its footage under this name, outside the project it unpacks into.
 PACKED_ANALYSIS = "edit-analysis.json"
@@ -153,6 +158,12 @@ def timestamp(seconds):
     whole, fraction = divmod(milliseconds, 1000)
 
     return f"{whole // 3600:02d}:{whole % 3600 // 60:02d}:{whole % 60:02d},{fraction:03d}"
+
+
+def voice_track():
+    """The speaker's voice over the whole source, and the gain in dB that plays it at its level: `vid voice`'s track, or the source's own sound."""
+
+    return (VOICE_TRACK, VOICE_HEADROOM_DB) if VOICE_TRACK.exists() else (SOURCE, 0)
 
 
 def base_info():

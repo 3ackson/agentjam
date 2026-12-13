@@ -9,6 +9,8 @@ export const SANDBOX_TIMEOUT_MS = 55 * 60_000;
 
 export const UNTAGGED_KEPT_METADATA = { keepable: "true" };
 
+export const WEB_SANDBOX_TAGS = { network: "web" };
+
 export const WORKSPACE_DIR = "/home/user/video";
 
 export const OUTPUTS_DIR = `${WORKSPACE_DIR}/outputs`;
@@ -55,6 +57,7 @@ export const HELPER_FILES = [
   "studio/check.py",
   "studio/assemble.py",
   "studio/clips.py",
+  "studio/voice.py",
   "studio/vid.py",
 ];
 

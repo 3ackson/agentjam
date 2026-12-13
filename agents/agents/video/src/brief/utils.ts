@@ -253,6 +253,7 @@ export const toLedger = (
       rows: brief.directions
         .slice(0, MAX_DIRECTIONS)
         .map((direction, index) => openRow(direction, index + 1)),
+      wantsVideo: brief.wantsVideo,
     },
     footage,
   );
@@ -304,6 +305,7 @@ export const amendLedger = (
         ? lineTakes(amendment.lines, footage)
         : ledger.lines,
     rows: [...placedRows(kept, footage), ...placedRows(added, footage)],
+    wantsVideo: amendment.wantsVideo ?? ledger.wantsVideo,
   };
 };
 
@@ -444,8 +446,14 @@ export const themeLines = ({ colors, fonts, pace, tone }: Theme) => [
   ...(tone ? [`Tone: ${tone}`] : []),
 ];
 
-export const briefJson = ({ instructions, theme, lines, rows }: Ledger) =>
-  `${JSON.stringify({ instructions, theme, lines, directions: rows }, null, 1)}\n`;
+export const briefJson = ({
+  instructions,
+  theme,
+  lines,
+  rows,
+  wantsVideo,
+}: Ledger) =>
+  `${JSON.stringify({ instructions, theme, lines, directions: rows, wantsVideo }, null, 1)}\n`;
 
 export const ledgerFromJson = (text: string): Ledger | undefined => {
   try {

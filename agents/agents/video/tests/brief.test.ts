@@ -121,6 +121,7 @@ const BRIEF: Brief = {
     direction("captions throughout", { kind: "video" }),
     direction("when I say 'ship it', confetti", { quote: "ship it" }),
   ],
+  wantsVideo: true,
 };
 
 const AMENDMENT: Amendment = {
@@ -136,6 +137,7 @@ const AMENDMENT: Amendment = {
       "AgentJam",
     ]),
   ],
+  wantsVideo: null,
   retired: ["d3"],
 };
 
@@ -384,10 +386,47 @@ describe("requirement ledger", () => {
       theme: { colors: [], fonts: [], pace: null, tone: null },
       lines: [],
       directions: [],
+      wantsVideo: null,
       retired: [],
     };
 
     expect(amendLedger(ledger, approval, footage())).toEqual(ledger);
+  });
+
+  it("records whether the requester wants a video back, until a later request says otherwise", () => {
+    const files = toLedger(
+      "Just send the cleaned-up audio",
+      { ...BRIEF, wantsVideo: false },
+      footage(),
+    );
+
+    const video = amendLedger(
+      files,
+      { ...AMENDMENT, wantsVideo: true },
+      footage(),
+    );
+
+    expect(files.wantsVideo).toBe(false);
+    expect(amendLedger(files, AMENDMENT, footage()).wantsVideo).toBe(false);
+    expect(video.wantsVideo).toBe(true);
+    expect(ledgerFromJson(briefJson(files))?.wantsVideo).toBe(false);
+  });
+
+  it("reads a project's brief written before it recorded what was wanted back as wanting a video", () => {
+    const { instructions, theme, lines, rows } = toLedger(
+      "Edit it",
+      BRIEF,
+      footage(),
+    );
+
+    const older = JSON.stringify({
+      instructions,
+      theme,
+      lines,
+      directions: rows,
+    });
+
+    expect(ledgerFromJson(older)?.wantsVideo).toBe(true);
   });
 
   it("reads a ledger back from a project's brief, and refuses a file that isn't one", () => {
@@ -507,6 +546,7 @@ describe("BriefServices", () => {
     expect(sent).toContain("Does this plan look right?");
     expect(sent).toContain("Drop the logo, end on AgentJam instead");
     expect(sent).toContain("the earlier directions it withdraws");
+    expect(sent).toContain("The requester asked for the edited video back.");
   });
 
   it("tells the model a canvas has no spoken words to anchor directions to, when reading and amending", async () => {

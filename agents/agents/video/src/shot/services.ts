@@ -286,7 +286,8 @@ class Services {
                     "plain div and animate the wrapper",
                 )
                 .bullet(
-                  "Load nothing from the network. The sandbox is offline, and a page that asks for a URL fails its check",
+                  "Load nothing from the network, so every render is the same. A page that asks for a URL fails its " +
+                    "check: download what it needs beside it and load the copy",
                 )
                 .bullet(
                   "Set every colour and font from tokens.css, with black and white besides. Make a lighter or darker " +

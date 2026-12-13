@@ -1,14 +1,18 @@
 """Normalizes a video's loudness with ffmpeg's two-pass loudnorm, copying its video stream as is.
 
+An output that isn't an MP4 is written as sound alone, in the format its name says.
+
 Usage: python quality/master_audio.py <input> <output> <target LUFS> <true peak dBTP>
 """
 
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 LOUDNESS_RANGE = 11
 SAMPLE_RATE = 48_000
+VIDEO_ENCODING = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
 
 
 def measure(path, target, peak):
@@ -35,12 +39,10 @@ def master(source, destination, target, peak):
         f":offset={stats['target_offset']}"
     )
 
+    encoding = VIDEO_ENCODING if Path(destination).suffix == ".mp4" else ["-vn"]
+
     subprocess.run(
-        [
-            "ffmpeg", "-loglevel", "error", "-y", "-i", source,
-            "-c:v", "copy", "-af", loudnorm, "-ar", str(SAMPLE_RATE), "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart", destination,
-        ],
+        ["ffmpeg", "-loglevel", "error", "-y", "-i", source, "-af", loudnorm, "-ar", str(SAMPLE_RATE), *encoding, destination],
         check=True,
     )
 

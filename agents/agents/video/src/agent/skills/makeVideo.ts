@@ -45,12 +45,12 @@ const description = () => {
               .bullet(
                 `Any MP4, MOV, WebM or MKV video up to ${MAX_EDIT_INPUT_SECONDS / 60} minutes and ` +
                   `${MAX_EDIT_INPUT_BYTES / 1024 ** 3} GB, attached, such as footage of someone speaking, to cut its ` +
-                  "retakes and dead air and add motion graphics timed to what is said: titles, text behind the " +
+                  "retakes and dead air, clean up or replace its voice, and add motion graphics timed to what is said: titles, text behind the " +
                   "speaker, lower-thirds, callouts, diagrams, captions and new narration",
               )
               .bullet(
-                "A blank canvas, set in the input with its length and shape, to make a video from nothing, such as " +
-                  "an animation of a product's interface, a diagram or a title sequence, with narration if asked",
+                "A blank canvas, set in the input with its length and shape, or 16:9 when nothing is attached, to " +
+                  "make a video from nothing, such as an animation of an interface, a diagram or a title sequence",
               );
           },
         );
@@ -75,7 +75,8 @@ const description = () => {
         subsection.text(
           "Ask for clips, such as a vertical teaser and a square recap, to have the edit delivered as clips cut " +
             "from it instead of one video, each in its own shape with the speaker kept in frame, its own graphics, " +
-            "sound and captions.",
+            "sound and captions. Ask for only other files, such as the cleaned-up voice as a WAV, a GIF or " +
+            "captions, to have those delivered without a video.",
         );
 
         subsection.text(
@@ -123,8 +124,8 @@ export const makeVideo = defineSkill({
     const request = await FollowUpServices.editRequest(task, agent);
     const context = { models: modelsFor(input.model), task };
 
-    // INVARIANT: `consider` admits a task that follows up on nothing only with a canvas, project or
-    // video, which `editRequest` returns, so only a follow-up can have nothing to edit.
+    // INVARIANT: `editRequest` builds a task that follows up on nothing over a canvas when it has no
+    // project or video, so only a follow-up can have nothing to edit.
     if (!request) {
       throw new Error(
         `The task it follows up on has no ${PROJECT_FILE} or video to edit, or the platform left it out of the ` +

@@ -261,6 +261,16 @@ class Services {
               "the directions taken out. Leave the lines empty when no document holds the speaker's words.",
           );
         })
+        .subsection("What They Want Back", (subsection) => {
+          subsection.text(
+            amending
+              ? "wantsVideo is null unless they now say what they want back: true when they now ask for the edited " +
+                  "video, and false when they now ask for only other files in its place."
+              : "Most requesters want the edited video back. wantsVideo is false only when they ask for nothing " +
+                  "but other files, such as the cleaned-up audio, a GIF, a still or captions, and true when they " +
+                  "ask for those beside the video. The directions still hold what they ask to be done.",
+          );
+        })
         .subsection("Output", (subsection) => {
           subsection.text(
             this.format(objectOutput, amending ? amendmentSchema : briefSchema),
@@ -310,6 +320,13 @@ class Services {
           subsection.unorderedList("The requester asked for", (list) => {
             theme.forEach((line) => list.bullet(line));
           });
+        })
+        .subsection("Earlier Deliverable", (subsection) => {
+          subsection.text(
+            ledger.wantsVideo
+              ? "The requester asked for the edited video back."
+              : "The requester asked for files other than a video, and no video back.",
+          );
         });
 
       if (question !== undefined) {

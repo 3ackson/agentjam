@@ -8,7 +8,7 @@ import {
 } from "@agentjam/lib-harness";
 import { constructFakeStep, testBuiltTag } from "@agentjam/lib-testing";
 import type { IncomingTask } from "@agentjam/sdk";
-import { Sandbox, Template, type SandboxInfo } from "e2b";
+import { Sandbox, Template, type SandboxInfo, type SandboxOpts } from "e2b";
 import { access, readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SandboxCommands } from "../src/sandbox/commands.js";
@@ -29,6 +29,7 @@ import {
   TEMPLATE_DIR,
   TRUE_PEAK_DBTP,
   UNTAGGED_KEPT_METADATA,
+  WEB_SANDBOX_TAGS,
   WORKSPACE_DIR,
 } from "../src/sandbox/constants.js";
 import { SandboxServices } from "../src/sandbox/services.js";
@@ -77,22 +78,49 @@ afterEach(() => {
 });
 
 describe("the video workbench", () => {
-  it("opens a chain's sandbox offline from the tagged template, to pause at its timeout", async () => {
+  it("opens a chain's sandbox on the open web from the tagged template, tagged as such, to pause at its timeout", async () => {
     stubWorkspaceCommands();
 
     const create = vi.spyOn(Sandbox, "create").mockResolvedValue(fakeSandbox());
 
     await SandboxServices.forTask(chainedTask("task"), false);
 
+    const options = create.mock.calls[0]![1] as SandboxOpts;
+    const { allowOut, denyOut } = options.network!;
+    const selectors = { allTraffic: "0.0.0.0/0", rules: new Map() };
+
+    const select = (selector: typeof allowOut) =>
+      typeof selector === "function" ? selector(selectors) : selector;
+
     expect(create).toHaveBeenCalledWith(
       await templateName(),
       expect.objectContaining({
         timeoutMs: SANDBOX_TIMEOUT_MS,
         envs: COMMAND_ENVS,
-        allowInternetAccess: false,
-        metadata: expect.objectContaining({ taskId: "task", chain: "chain" }),
+        metadata: expect.objectContaining({
+          taskId: "task",
+          chain: "chain",
+          ...WEB_SANDBOX_TAGS,
+        }),
         lifecycle: { onTimeout: "pause", autoResume: false },
       }),
+    );
+
+    expect(select(allowOut)).toEqual(["*"]);
+    expect(select(denyOut)).toEqual(["0.0.0.0/0"]);
+    expect(options).not.toHaveProperty("allowInternetAccess");
+  });
+
+  it("opens an explainer's sandbox offline", async () => {
+    stubWorkspaceCommands();
+
+    const create = vi.spyOn(Sandbox, "create").mockResolvedValue(fakeSandbox());
+
+    await SandboxServices.open("task");
+
+    expect(create).toHaveBeenCalledWith(
+      await templateName(),
+      expect.objectContaining({ allowInternetAccess: false }),
     );
   });
 
@@ -115,7 +143,7 @@ describe("the video workbench", () => {
   it("lets a follow-up take over a sandbox kept for days, within the week video keeps them", async () => {
     stubWorkspaceCommands();
 
-    vi.spyOn(WorkspaceCommands, "list").mockResolvedValue([
+    const list = vi.spyOn(WorkspaceCommands, "list").mockResolvedValue([
       {
         sandboxId: "first",
         metadata: {},
@@ -142,6 +170,10 @@ describe("the video workbench", () => {
     expect(origin).toBe("adopted");
     expect(workspace.sandbox.sandboxId).toBe("first");
     expect(emptyDir).toHaveBeenCalledWith(workspace.sandbox, OUTPUTS_DIR);
+
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({ chain: "chain", ...WEB_SANDBOX_TAGS }),
+    );
   });
 
   it("shuts down the kept sandboxes past their week, including those kept before they carried a workbench tag", async () => {
