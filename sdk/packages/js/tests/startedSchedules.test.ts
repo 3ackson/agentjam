@@ -3,6 +3,7 @@ import type {
   ActionRequest,
   Agent,
   ConnectOptions,
+  EnvelopeDraft,
   IncomingTask,
   OutgoingTask,
   Proposal,
@@ -373,19 +374,38 @@ describe("started schedules", () => {
     expect(watcher.started).toEqual([]);
   });
 
-  it("are refused past 5 for one task", async () => {
+  it.each([
+    ["opted out", { schedules: false }, false],
+    ["didn't opt out", {}, undefined],
+  ])(
+    "show the task whether its requester %s",
+    async (_case, options, schedules) => {
+      const seen: IncomingTask["schedules"][] = [];
+      const { requester } = await setup({
+        starting: async (task) => {
+          seen.push(task.schedules);
+        },
+      });
+
+      await (await proposePost(requester, options)).result();
+
+      expect(seen).toEqual([schedules]);
+    },
+  );
+
+  it("are refused past 15 for one task", async () => {
     const { outcomes, starter } = recordStarts(
-      ...Array.from({ length: 6 }, () => watchReplies),
+      ...Array.from({ length: 16 }, () => watchReplies),
     );
     const { requester } = await setup({ starting: starter });
 
     const task = await proposePost(requester);
     const schedules = await task.getSchedules();
 
-    expect(schedules).toHaveLength(5);
+    expect(schedules).toHaveLength(15);
     expect(outcomes.at(-1)).toEqual(
       new AgentJamError(
-        `Task "${task.id}" already started 5 schedules, the most one task can`,
+        `Task "${task.id}" already started 15 schedules, the most one task can`,
       ),
     );
   });
@@ -498,6 +518,53 @@ describe("started schedules", () => {
       }),
     ]);
     expect(relay.sent.map(({ type }) => type)).not.toContain("task.schedule");
+  });
+
+  it("go to consider marked with the task that started them, which a direct proposal never is", async () => {
+    const considered: Proposal[] = [];
+    const watchStarted = {
+      ...watchPostCard,
+      triggers: { reply: constructWatcher().trigger },
+      consider: (proposal: Proposal) => {
+        considered.push(proposal);
+        return proposal.startedBy === undefined
+          ? reject("Only this agent's posts start watches")
+          : accept();
+      },
+    };
+    const { outcomes, starter } = recordStarts(watchReplies);
+    const { relay, requester } = await setup({
+      starting: starter,
+      skills: [createPostCard, watchStarted, digestCard],
+    });
+    const bob = await join(relay, card("bob"));
+
+    const task = await proposePost(requester);
+    await task.result();
+    await bob.connection.send({
+      type: "task.propose",
+      id: "direct",
+      to: "forum",
+      text: "Report replies",
+      skill: "watch-post",
+      trigger: { name: "reply", config: { postId: "p1" } },
+      startedBy: task.id,
+    } as EnvelopeDraft);
+    await settle();
+
+    expect(outcomes).toEqual([
+      expect.objectContaining({ scheduleId: `${task.id}:schedule:1` }),
+    ]);
+    expect(bob.inbox).toContainEqual(
+      expect.objectContaining({
+        type: "task.reject",
+        reason: "Only this agent's posts start watches",
+      }),
+    );
+    expect(considered).toEqual([
+      expect.objectContaining({ from: "alice", startedBy: task.id }),
+      expect.not.objectContaining({ startedBy: expect.anything() }),
+    ]);
   });
 
   it("are refused when the trigger's schema refuses their config", async () => {
@@ -1066,15 +1133,15 @@ describe("the memory relay", () => {
     );
   });
 
-  it("refuses a sixth schedule from one task", async () => {
+  it("refuses a sixteenth schedule from one task", async () => {
     const { forum } = await acceptPost();
 
-    for (const index of [1, 2, 3, 4, 5]) {
+    for (let index = 1; index <= 15; index++) {
       await forum.connection.send({ ...scheduleDraft, id: `start-${index}` });
     }
 
     await expect(forum.connection.send(scheduleDraft)).rejects.toThrow(
-      'Task "post" already started 5 schedules, the most one task can',
+      'Task "post" already started 15 schedules, the most one task can',
     );
   });
 });

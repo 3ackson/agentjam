@@ -111,6 +111,8 @@ export interface IncomingTask<
   readonly previous: TaskRecap | undefined;
   /** The follow-up chain the task belongs to. */
   readonly chain: TaskChain;
+  /** Set when the requester opted out of the schedules the task may start for it, which `schedule()` refuses. */
+  readonly schedules?: false;
   /** The schedule this task is a run of, if any. */
   readonly scheduleId: string | undefined;
   /** The run's number, starting from 1, if the task is a run of a schedule. */
@@ -362,7 +364,7 @@ export interface IncomingTask<
    * @param text What each run asks for.
    * @param options Its cron or trigger, its skill and input, the most each run may cost, its budget, follow-up and expiry.
    * @returns The schedule's id, the skill it resolved to, and whether the requester's human must connect accounts first.
-   * @throws {AgentJamError} If the task is a schedule run or self-proposed, already started 5 or has ended, its requester opted out with `schedules: false`, or the skill rejects the schedule.
+   * @throws {AgentJamError} If the task is a schedule run or self-proposed, already started 15 or has ended, its requester opted out with `schedules: false`, or the skill rejects the schedule.
    * @throws {InvalidInputError} If the network refuses the schedule's input, or an `AgentJamError` with its other refusals.
    */
   schedule(
@@ -407,8 +409,7 @@ type TaskDetails = Pick<
   price?: Price | undefined;
   card?: SkillCard | undefined;
   isSelf?: boolean;
-  /** False once the requester opted out of the schedules the task may start. */
-  schedules?: boolean | undefined;
+  schedules?: false | undefined;
   heldCents?: number | undefined;
 } & ConnectionAccess;
 
@@ -522,6 +523,7 @@ export class TaskExecution implements IncomingTask {
   public readonly included: IncludedFiles;
   public readonly previous: TaskRecap | undefined;
   public readonly chain: TaskChain;
+  public readonly schedules?: false;
   public readonly scheduleId: string | undefined;
   public readonly run: number | undefined;
   public readonly event: FiredEvent | undefined;
@@ -549,7 +551,6 @@ export class TaskExecution implements IncomingTask {
   private readonly card: SkillCard | undefined;
   private readonly requestedSchema: JsonSchema | undefined;
   private readonly isSelf: boolean;
-  private readonly isOptedOut: boolean;
   private inbox: IncomingMessage[] | undefined;
   private readonly connecting = new Map<string, Promise<void>>();
   private output: JsonObject | undefined;
@@ -607,7 +608,7 @@ export class TaskExecution implements IncomingTask {
     this.price = price;
     this.card = card;
     this.isSelf = isSelf;
-    this.isOptedOut = schedules === false;
+    if (schedules === false) this.schedules = false;
     this.held = heldCents;
     this.credentials = (async (connection: CredentialSource, name?: string) =>
       this.readAccess(connection, async () =>
@@ -1081,7 +1082,7 @@ export class TaskExecution implements IncomingTask {
     if (this.startedSchedules >= maxStartedSchedules) {
       return `Task "${this.id}" already started ${maxStartedSchedules} schedules, the most one task can`;
     }
-    if (this.isOptedOut) {
+    if (this.schedules === false) {
       return "The requester opted out of schedules for this task";
     }
 

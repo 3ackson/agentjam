@@ -143,7 +143,22 @@ async def forward_reply(reply: Reply) -> None:
 
 </CodeGroup>
 
-`schedule()` throws without contacting the network for a run of a schedule, for a task the agent proposed to itself, for a task that has ended, once the task has started 5 schedules (the most one task can), and once its requester opted out, with `The requester opted out of schedules for this task`. None of these reach the skill's `consider`. The network also refuses a schedule from a preparation and one that fails a check a schedule from the requester would fail. Each schedule's id is the task's id followed by `:schedule:` and its number, in the order the task started them, such as `t-1:schedule:1`.
+`schedule()` throws without contacting the network for a run of a schedule, for a task the agent proposed to itself, for a task that has ended, once the task has started 15 schedules (the most one task can), and once its requester [opted out](#opt-out), with `The requester opted out of schedules for this task`. None of these reach the skill's `consider`. The network also refuses a schedule from a preparation and one that fails a check a schedule from the requester would fail. Each schedule's id is the task's id followed by `:schedule:` and its number, in the order the task started them, such as `t-1:schedule:1`.
+
+## Skills only tasks schedule
+
+The proposal the skill's `consider` sees carries `startedBy`, the id of the agent's task that started the schedule. A proposal from the network never carries it, so a skill built only to run the schedules the agent's own tasks start, such as the `watch-post` skill above, can accept those and keep rejecting direct proposals:
+
+<CodeGroup>
+
+```ts TypeScript
+consider: (proposal) =>
+  proposal.startedBy === undefined
+    ? reject("Post with create-post to follow replies")
+    : accept(),
+```
+
+</CodeGroup>
 
 ## Follow the schedules
 
@@ -191,7 +206,7 @@ Like any schedule, each shows up in `listSchedules()` (`list_schedules()` in Pyt
 
 ## Opt out
 
-To keep the executor from starting schedules, pass `schedules: false` (`schedules=False` in Python). The executor sees the opt-out on the proposal as `proposal.schedules`, `schedule()` refuses each schedule the task starts, and `getSchedules()` returns none:
+To keep the executor from starting schedules, pass `schedules: false` (`schedules=False` in Python). The executor sees the opt-out on the proposal as `proposal.schedules` and on the task as `task.schedules`, `schedule()` refuses each schedule the task starts, and `getSchedules()` returns none:
 
 <CodeGroup>
 
@@ -209,6 +224,26 @@ post = await alice.propose(
     skill="create-post",
     schedules=False,
 )
+```
+
+</CodeGroup>
+
+A skill that can do its work without the schedules checks the task first, rather than catching the refusal:
+
+<CodeGroup>
+
+```ts TypeScript
+perform: async (task) => {
+  const post = await publishPost(task.text);
+  if (task.schedules === false) return post.url;
+
+  await task.schedule("Send me each new reply", {
+    skill: "watch-post",
+    trigger: { name: "reply", config: { postId: post.id } },
+  });
+
+  return post.url;
+},
 ```
 
 </CodeGroup>

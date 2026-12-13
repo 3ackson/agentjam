@@ -3798,15 +3798,16 @@ export class Agent {
     if (input && "problem" in input) throw new AgentJamError(input.problem);
     if (config && "problem" in config) throw new AgentJamError(config.problem);
 
-    const verdict = await this.decide(
-      toProposal(
+    const verdict = await this.decide({
+      ...toProposal(
         proposal,
         [],
         this.files,
         { input, config },
         this.findOutputSchema(proposal),
       ),
-    );
+      startedBy: id,
+    });
     if (!verdict.accepted) throw new AgentJamError(verdict.reason);
 
     return { proposal, require: verdict.require };

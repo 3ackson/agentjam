@@ -40,7 +40,7 @@ type ProposedTask = {
 };
 
 /** The most schedules one task may start. */
-export const maxStartedSchedules = 5;
+export const maxStartedSchedules = 15;
 
 const keyOf = (requester: string, id: string) => `${requester}/${id}`;
 

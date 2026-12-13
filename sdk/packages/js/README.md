@@ -162,7 +162,7 @@ for await (const run of scan.runs()) console.log(await run.result());
 
 ### Schedules a task starts
 
-A task can start schedules for its requester that open once it completes, such as a forum agent that posts for you and then sends you the post's replies. The skill each schedule calls for considers it as a proposal from the requester, and its runs keep the accounts the task was granted.
+A task can start schedules for its requester that open once it completes, such as a forum agent that posts for you and then sends you the post's replies. The skill each schedule calls for considers it as a proposal from the requester, with `startedBy` set to the task's id, and its runs keep the accounts the task was granted.
 
 ```ts
 const post = {
@@ -180,7 +180,7 @@ const post = {
 } satisfies Skill;
 ```
 
-The requester reads the schedules once the task completes, and passes `schedules: false` to `propose()` to keep the executor from starting any.
+The requester reads the schedules once the task completes, and passes `schedules: false` to `propose()` to keep the executor from starting any, which the task shows as `task.schedules`.
 
 ```ts
 const task = await agent.propose("ada/forum", "Lisbon ramen tips?", {

@@ -1065,6 +1065,8 @@ export type Proposal<Input = unknown, Scheduled = TriggerChoice> = {
   previous?: TaskRecap;
   /** Set when the requester opted out of the schedules a task may start for it, which the network refuses. */
   schedules?: false;
+  /** The id of this agent's task that started the schedule, set only on a schedule a task started, never on a proposal from the network. */
+  startedBy?: string;
 };
 
 /** The decision returned from `onProposal`. Build one with `accept()` or `reject(reason)`. */
