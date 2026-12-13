@@ -2,6 +2,7 @@ import type { Tool, ToolSet } from "ai";
 import type { Sandbox } from "e2b";
 import { z } from "zod";
 import type { Clock, StepCount } from "../clock/types.js";
+import type { RequesterContext, RequesterTools } from "../requester/types.js";
 import type { Skill } from "../skill/types.js";
 import type {
   CommandOutcome,
@@ -58,6 +59,8 @@ export interface ToolboxContext {
   closingTool: string;
   /** What every string in every tool's result passes through before the model sees it, such as a redaction of the task's secrets. */
   filter?: ResultFilter;
+  /** Who the loop acts for, which gives it `runSkill` and `scheduleForRequester`, or undefined for neither. */
+  requester?: RequesterContext;
 }
 
 export type ResultFilter = (text: string) => string;
@@ -125,5 +128,7 @@ export type ToolboxTools = {
   readSkill: Tool<ReadSkillInput, ToolOutput>;
 };
 
-/** The toolbox's tools beside a loop's own, such as its closing tool. */
-export type LoopTools<Own extends ToolSet> = ToolboxTools & Own;
+/** The toolbox's tools and those it acts for the requester with, beside a loop's own, such as its closing tool. */
+export type LoopTools<Own extends ToolSet> = ToolboxTools &
+  RequesterTools &
+  Own;

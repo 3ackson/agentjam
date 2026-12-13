@@ -1,7 +1,16 @@
+import { AgentJamError, setStructuredOutput } from "@agentjam/sdk";
 import type { Clock } from "../clock/types.js";
 import { timeIsUp } from "../clock/utils.js";
-import type { FinishCheck, FinishGate, FinishOutcome } from "./types.js";
-import { appliedRuns, refusalsNote } from "./utils.js";
+import { DraftServices } from "../draft/services.js";
+import { DraftError } from "../draft/types.js";
+import type {
+  FinishCheck,
+  FinishGate,
+  FinishOutcome,
+  OutputCheck,
+  ScopedFinishCheck,
+} from "./types.js";
+import { appliedRuns, outputProblem, refusalsNote } from "./utils.js";
 
 class Services {
   public async attempt(
@@ -33,6 +42,37 @@ class Services {
     }
 
     return { finished: true, forced, overridden };
+  }
+
+  public outputCheck({
+    task,
+    model,
+    clock,
+    answer,
+  }: OutputCheck): ScopedFinishCheck {
+    const structured = DraftServices.structuredModel({ model, task, clock });
+
+    return {
+      appliesTo: () => task.outputSchema !== undefined,
+      run: async (forced) => {
+        try {
+          await setStructuredOutput(task, answer, structured);
+        } catch (error) {
+          const unfilled =
+            error instanceof DraftError || error instanceof AgentJamError;
+
+          // INVARIANT: a task with an output schema can't complete without its output, so work delivered as it
+          // stands fails the task rather than going out without one.
+          if (forced || !unfilled || task.outputSchema === undefined) {
+            throw error;
+          }
+
+          return outputProblem(error.message, task.outputSchema);
+        }
+
+        return undefined;
+      },
+    };
   }
 }
 

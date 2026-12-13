@@ -29,3 +29,13 @@ export interface DraftRequest<Value> {
   /** The task's clock, which the model calls' cost is counted against, when the task has one. */
   clock: Clock | undefined;
 }
+
+/** The model a task's requested output is drafted with, and the task and clock its calls are billed to. */
+export interface StructuredDraft {
+  model: LanguageModel;
+  task: BilledTask;
+  clock: Clock | undefined;
+}
+
+/** No draft of an object matched its schema and had no problems, which the message says. */
+export class DraftError extends Error {}

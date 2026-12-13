@@ -44,9 +44,15 @@ export type {
   DirectorSession,
   WorkerJob,
 } from "./crew/types.js";
-export { DRAFT_NAME } from "./draft/constants.js";
+export { DRAFT_NAME, MAX_OUTPUT_DRAFTS } from "./draft/constants.js";
 export { DraftServices } from "./draft/services.js";
-export type { DraftOutput, DraftRequest, ObjectDraft } from "./draft/types.js";
+export { DraftError } from "./draft/types.js";
+export type {
+  DraftOutput,
+  DraftRequest,
+  ObjectDraft,
+  StructuredDraft,
+} from "./draft/types.js";
 export { objectFromText, outputNote } from "./draft/utils.js";
 export { FinishServices } from "./finish/services.js";
 export type {
@@ -54,9 +60,10 @@ export type {
   FinishGate,
   FinishOutcome,
   FinishRun,
+  OutputCheck,
   ScopedFinishCheck,
 } from "./finish/types.js";
-export { appliedRuns, refusalsNote } from "./finish/utils.js";
+export { appliedRuns, outputProblem, refusalsNote } from "./finish/utils.js";
 export { ACCEPTANCE_FILE, LEDGER_FILE, VERDICTS } from "./ledger/constants.js";
 export {
   acceptanceSchema,
@@ -107,6 +114,18 @@ export {
   outputsGuide,
   outputsUpdate,
 } from "./outputs/utils.js";
+export {
+  REQUESTER_TOOL_NAMES,
+  SCHEDULED_RUN_MODES,
+} from "./requester/constants.js";
+export { RequesterServices } from "./requester/services.js";
+export type {
+  RequesterContext,
+  RequesterGuard,
+  RequesterTools,
+  SchedulableSkill,
+} from "./requester/types.js";
+export { schedulesNote } from "./requester/utils.js";
 export { MAX_REMARKS, REVIEW_NAME, REVIEW_NOUN } from "./review/constants.js";
 export { ReviewServices } from "./review/services.js";
 export { reviewSchema } from "./review/types.js";

@@ -1,4 +1,9 @@
-import { reject, type Proposal } from "@agentjam/sdk";
+import {
+  responder as cardResponder,
+  reject,
+  type Proposal,
+} from "@agentjam/sdk";
+import { generateText, type LanguageModel } from "ai";
 import { z } from "zod";
 import {
   DATA_RETAINING_MODELS,
@@ -33,3 +38,18 @@ export const modelGate = ({ input }: Proposal) => {
     ? reject(unavailableModelMessage(choice.data.model))
     : undefined;
 };
+
+export const responder = (model: LanguageModel, notes?: string) =>
+  cardResponder({
+    model: async ({ system, prompt }, signal) => {
+      const { text } = await generateText({
+        model,
+        instructions: system,
+        prompt,
+        abortSignal: signal,
+      });
+
+      return text;
+    },
+    notes,
+  });

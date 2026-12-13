@@ -1,9 +1,16 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { ModelServices } from "@agentjam/lib-models";
+import type { StructuredModel } from "@agentjam/sdk";
 import { generateText, Output, type ModelMessage } from "ai";
+import { z } from "zod";
 import { spend } from "../clock/utils.js";
-import { DRAFT_NAME } from "./constants.js";
-import type { DraftRequest } from "./types.js";
-import { objectFromText } from "./utils.js";
+import { DRAFT_NAME, MAX_OUTPUT_DRAFTS } from "./constants.js";
+import {
+  DraftError,
+  type DraftRequest,
+  type StructuredDraft,
+} from "./types.js";
+import { objectFromText, outputNote } from "./utils.js";
 
 class Services {
   /**
@@ -14,7 +21,7 @@ class Services {
    *
    * @param request The model, what the object must match, and what the model is told and shown.
    * @return The first draft that matches the schema and has no problems.
-   * @throws {Error} If no draft does.
+   * @throws {DraftError} If no draft does.
    */
   public async object<Value>(request: DraftRequest<Value>): Promise<Value> {
     const {
@@ -56,7 +63,7 @@ class Services {
       if (value !== undefined && wrong.length === 0) return value;
 
       if (draft === maxDrafts) {
-        throw new Error(
+        throw new DraftError(
           `The ${noun} couldn't be read after ${maxDrafts} drafts: ${wrong.join("; ")}`,
         );
       }
@@ -66,6 +73,32 @@ class Services {
         content: this.revision(noun, wrong),
       });
     }
+  }
+
+  public structuredModel({
+    model,
+    task,
+    clock,
+  }: StructuredDraft): StructuredModel {
+    const output = ModelServices.objectOutput(model);
+
+    return ({ system, prompt, schema: requested, name }, signal) => {
+      const schema = z.fromJSONSchema(requested);
+
+      return this.object({
+        model,
+        output,
+        schema,
+        noun: name,
+        instructions: `${system}\n\n${outputNote(output, schema, name)}`,
+        prompt,
+        maxDrafts: MAX_OUTPUT_DRAFTS,
+        problems: () => [],
+        signal,
+        task,
+        clock,
+      });
+    };
   }
 
   private revision(noun: string, wrong: string[]) {

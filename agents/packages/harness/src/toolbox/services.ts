@@ -2,6 +2,8 @@ import { truncate } from "@agentjam/lib-utils";
 import { tool, type ToolSet } from "ai";
 import { posix } from "node:path";
 import { clockNote, timeIsUp } from "../clock/utils.js";
+import { RequesterServices } from "../requester/services.js";
+import type { RequesterTools } from "../requester/types.js";
 import {
   DEFAULT_SHELL_SECONDS,
   MAX_IMAGE_BYTES,
@@ -46,7 +48,11 @@ export class Toolbox {
     own?: Own,
   ): LoopTools<Own> {
     // INVARIANT: what the model writes runs only in the task's sandbox, never on the host.
-    const tools = { ...this.sandboxTools(context), ...own } as LoopTools<Own>;
+    const tools = {
+      ...this.sandboxTools(context),
+      ...this.requesterTools(context),
+      ...own,
+    } as LoopTools<Own>;
 
     // INVARIANT: when the context has a `filter`, no result of these tools, the loop's own included, reaches
     // the model without passing through it.
@@ -98,6 +104,16 @@ export class Toolbox {
         toModelOutput: ({ output }) => toModelContent(output),
       }),
     };
+  }
+
+  private requesterTools(context: ToolboxContext): RequesterTools {
+    const { requester } = context;
+
+    if (requester === undefined) return {};
+
+    return RequesterServices.tools(requester, (work) =>
+      this.guarded(context, work),
+    );
   }
 
   private async guarded(

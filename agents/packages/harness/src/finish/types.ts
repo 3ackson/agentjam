@@ -1,3 +1,7 @@
+import type { IncomingTask } from "@agentjam/sdk";
+import type { LanguageModel } from "ai";
+import type { Clock } from "../clock/types.js";
+
 /** How often a task's finish has been refused, and how often it may be before the work is delivered as it stands. */
 export interface FinishGate {
   refusals: number;
@@ -23,6 +27,16 @@ export interface ScopedFinishCheck {
 
 /** One thing checked of the work before it is delivered, on every request or only on the requests it applies to. */
 export type FinishCheck = FinishRun | ScopedFinishCheck;
+
+/** The work a task hands in, and what turns it into the output its requester asked for. */
+export interface OutputCheck {
+  task: IncomingTask;
+  /** The model that fills the output from the work, whose calls are billed to the task and its clock. */
+  model: LanguageModel;
+  clock: Clock | undefined;
+  /** The work as it is handed in, which every value of the output is taken from. */
+  answer: string;
+}
 
 export type FinishOutcome =
   | { finished: true; forced: boolean; overridden: string[] }
