@@ -1065,9 +1065,11 @@ class Proposal(Generic[InputT]):
     attachments: list[Attachment] = field(default_factory=list)
     follows: str | None = None
     previous: TaskRecap | None = None
-    schedules: bool = True
-    """False when the requester opted out of the schedules a one-off task starts for it with `schedule()`, which the
-    network then refuses."""
+    schedules: Literal[False] | None = None
+    """Set when the requester opted out of the schedules a task may start for it, which the network refuses."""
+    started_by: str | None = None
+    """The id of this agent's task that started the schedule, set only on a schedule a task started, never on a
+    proposal from the network."""
     output_schema: JsonSchema | None = None
     """The JSON Schema the task's output must match: the requester's, or else the skill's own."""
 

@@ -8,6 +8,7 @@ from agentjam._agent_judging import ProposalJudge
 from agentjam._agent_support import VerdictEnvelope
 from agentjam._errors import AgentJamError
 from agentjam._protocol import (
+    MAX_STARTED_SCHEDULES,
     AcceptEnvelope,
     ErrorEnvelope,
     ProposeEnvelope,
@@ -19,9 +20,6 @@ from agentjam._protocol import (
 )
 from agentjam._requests import Requester, construct_reply_error
 from agentjam._types import ConnectionHolder, ProposalAction, StartedSchedule
-
-MAX_STARTED = 5
-"""The most schedules one task may start for its requester."""
 
 
 @dataclass(frozen=True)
@@ -108,9 +106,9 @@ class TaskScheduler:
     async def schedule(self, draft: ScheduleTaskDraft) -> StartedSchedule:
         """Judges and starts a schedule the task opens, raising why this agent or the relay refused it."""
         async with self._lock:
-            if len(self.opened) >= MAX_STARTED:
+            if len(self.opened) >= MAX_STARTED_SCHEDULES:
                 raise AgentJamError(
-                    f'Task "{self._task.id}" already started {MAX_STARTED} schedules'
+                    f'Task "{self._task.id}" already started {MAX_STARTED_SCHEDULES} schedules'
                 )
 
             id = f"{self._task.id}:schedule:{len(self.opened) + 1}"
@@ -119,7 +117,7 @@ class TaskScheduler:
                     draft, id, self._task.to, self._task.principal
                 )
             )
-            judgment = await self._judge.judge(proposal)
+            judgment = await self._judge.judge(proposal, started_by=self._task.id)
             actions = read_actions(judgment.verdict)
             assert proposal.skill is not None, (
                 f"Schedule {id} was accepted without a skill to run"

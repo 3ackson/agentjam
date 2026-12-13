@@ -14,7 +14,7 @@ from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanage
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
-from typing import Any, Protocol, TypeAlias, cast, overload
+from typing import Any, Literal, Protocol, TypeAlias, cast, overload
 
 import httpx
 from pydantic_core import to_jsonable_python
@@ -213,6 +213,11 @@ class IncomingTask(Protocol[InputT_co]):
     @property
     def schedule_id(self) -> str | None:
         """The schedule this task is a run of, if any."""
+        ...
+
+    @property
+    def schedules(self) -> Literal[False] | None:
+        """Set when the requester opted out of the schedules the task may start for it, which `schedule()` refuses."""
         ...
 
     @property
@@ -630,7 +635,7 @@ class IncomingTask(Protocol[InputT_co]):
         Returns:
             The schedule, which starts once the task completes.
         Raises:
-            AgentJamError: If the task is a schedule run, a preparation or self-proposed, already started 5, has ended,
+            AgentJamError: If the task is a schedule run, a preparation or self-proposed, already started 15, has ended,
                 or its requester opted out of schedules, if not exactly one of `cron` and `trigger` is set, or if this
                 agent or the relay refuses the schedule, saying why.
             InvalidInputError: If `input` doesn't match the skill's input schema, or `output_schema` isn't a JSON Schema
@@ -839,6 +844,10 @@ class TaskExecution:
     @property
     def resumed(self) -> bool:
         return self.attempt > 1
+
+    @property
+    def schedules(self) -> Literal[False] | None:
+        return False if self._is_opted_out else None
 
     @property
     def handed_over(self) -> bool:

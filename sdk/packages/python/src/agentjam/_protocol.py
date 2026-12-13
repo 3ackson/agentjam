@@ -520,6 +520,10 @@ class ReattachDraft(Routed):
     task_id: str
 
 
+MAX_STARTED_SCHEDULES = 15
+"""The most schedules one task may start for its requester."""
+
+
 class ScheduleTaskDraft(Routed):
     """Asks the relay to start a schedule for the task's requester, `to`, once the task completes."""
 

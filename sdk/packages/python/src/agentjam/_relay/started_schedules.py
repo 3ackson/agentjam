@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 
 from agentjam._errors import AgentJamError
 from agentjam._protocol import (
+    MAX_STARTED_SCHEDULES,
     ProposeEnvelope,
     ScheduleTaskDraft,
     StartedScheduleRef,
@@ -10,9 +11,6 @@ from agentjam._relay.grant_book import HeldWork
 from agentjam._relay.schedules import ScheduleRecord, parse_expiry
 from agentjam._relay.sessions import request_key
 from agentjam._types import ConnectionHolder, ProposalAction, SkillCard
-
-MAX_STARTED = 5
-"""The most schedules one task may start for its requester."""
 
 SCHEDULE_MARK = ":schedule:"
 
@@ -111,9 +109,9 @@ class StartedScheduleBook:
         if task.is_opted_out:
             raise AgentJamError(OPTED_OUT)
 
-        if len(task.started) >= MAX_STARTED:
+        if len(task.started) >= MAX_STARTED_SCHEDULES:
             raise AgentJamError(
-                f'Task "{draft.task_id}" already started {MAX_STARTED} schedules'
+                f'Task "{draft.task_id}" already started {MAX_STARTED_SCHEDULES} schedules'
             )
 
         return task.principal

@@ -387,20 +387,20 @@ async def test_starts_none_once_the_task_fails() -> None:
     assert forum.watcher.started == []
 
 
-async def test_starts_each_in_order_up_to_five_per_task(clock: FakeClock) -> None:
-    calls = [{"skill": "watch-post", "trigger": REPLIES}] * 6
+async def test_starts_each_in_order_up_to_fifteen_per_task(clock: FakeClock) -> None:
+    calls = [{"skill": "watch-post", "trigger": REPLIES}] * 16
     recorder = Recorder(*calls)
     forum = await connect_forum(run=recorder)
 
     task = await propose_post(forum.requester)
     schedules = await task.get_schedules()
 
-    ids = [f"{task.id}:schedule:{n}" for n in range(1, 6)]
+    ids = [f"{task.id}:schedule:{n}" for n in range(1, 16)]
     assert [each.id for each in schedules] == ids
     assert [
         each.schedule_id if isinstance(each, StartedSchedule) else each
         for each in recorder.outcomes
-    ] == [*ids, f'Task "{task.id}" already started 5 schedules']
+    ] == [*ids, f'Task "{task.id}" already started 15 schedules']
 
 
 async def test_hands_its_runs_to_on_run_while_nothing_reads_them(
@@ -467,6 +467,37 @@ async def test_refuses_to_start_once_the_requester_opts_out_which_on_proposal_se
     assert [
         (proposal.skill, proposal.schedules) for proposal in proposals.proposals
     ] == [("create-post", False)]
+
+
+async def test_tells_the_task_whether_its_requester_opted_out_of_schedules() -> None:
+    seen: list[bool | None] = []
+
+    async def record(task: IncomingTask, agent: Agent) -> str:
+        seen.append(task.schedules)
+
+        return "Posted p1"
+
+    forum = await connect_forum(run=record)
+
+    await (await propose_post(forum.requester)).result()
+    await (await propose_post(forum.requester, schedules=False)).result()
+
+    assert seen == [None, False]
+
+
+async def test_marks_a_schedule_a_task_starts_with_that_task_for_on_proposal(
+    clock: FakeClock,
+) -> None:
+    proposals = Proposals()
+    forum = await connect_forum({"on_proposal": proposals}, run=Recorder())
+
+    task = await propose_post(forum.requester)
+    await get_schedule(task)
+
+    assert [
+        (proposal.skill, proposal.sender, proposal.started_by, proposal.schedules)
+        for proposal in proposals.proposals
+    ] == [("create-post", "alice", None, None), ("watch-post", "alice", task.id, None)]
 
 
 async def test_refuses_on_a_run_of_a_schedule(clock: FakeClock) -> None:
@@ -934,13 +965,13 @@ async def test_the_memory_relay_refuses_a_schedule_from(
         await posting.forum.connection.send(draft)
 
 
-async def test_the_memory_relay_refuses_a_sixth_schedule() -> None:
+async def test_the_memory_relay_refuses_a_sixteenth_schedule() -> None:
     posting = await accept_post()
-    for n in range(5):
+    for n in range(15):
         await posting.forum.connection.send(SCHEDULE.model_copy(update={"id": f"w{n}"}))
 
     with pytest.raises(
-        AgentJamError, match=r'^Task "post" already started 5 schedules$'
+        AgentJamError, match=r'^Task "post" already started 15 schedules$'
     ):
         await posting.forum.connection.send(SCHEDULE)
 

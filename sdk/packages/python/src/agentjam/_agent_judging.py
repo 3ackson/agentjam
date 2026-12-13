@@ -155,8 +155,15 @@ class ProposalJudge:
 
         return parse_trigger_value(trigger, "event", schema, data)
 
-    async def judge(self, proposal: ProposeEnvelope) -> Judgment:
-        """Decides how to answer a proposal, answering with an error envelope once deciding fails."""
+    async def judge(
+        self, proposal: ProposeEnvelope, started_by: str | None = None
+    ) -> Judgment:
+        """Decides how to answer a proposal, answering with an error envelope once deciding fails.
+
+        Args:
+            proposal: The proposal to answer.
+            started_by: The id of this agent's task that started the schedule `proposal` describes, if any.
+        """
         try:
             parsed = (
                 None
@@ -173,7 +180,7 @@ class ProposalJudge:
             origin = TaskRef(requester=proposal.sender, task_id=proposal.id)
             attachments = receive_attachments(proposal.attachments, self._files, origin)
             verdict, preparations = await self._construct_verdict(
-                proposal, attachments, ParsedProposal(parsed, config)
+                proposal, attachments, ParsedProposal(parsed, config), started_by
             )
 
             return Judgment(
@@ -207,12 +214,15 @@ class ProposalJudge:
         proposal: ProposeEnvelope,
         attachments: list[Attachment],
         parsed: ParsedProposal,
+        started_by: str | None,
     ) -> tuple[VerdictEnvelope, list[OutgoingTask]]:
         card = next(
             (card for card in self._agent.card.skills if card.name == proposal.skill),
             None,
         )
-        incoming = to_proposal(proposal, attachments, self._files, parsed, card)
+        incoming = to_proposal(
+            proposal, attachments, self._files, parsed, card, started_by
+        )
         verdict = accept() if proposal.prepare else await self._decide(incoming)
 
         if not verdict.accepted:

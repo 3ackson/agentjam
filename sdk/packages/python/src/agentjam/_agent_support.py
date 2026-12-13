@@ -340,6 +340,7 @@ def to_proposal(
     files: FileReceiver,
     parsed: ParsedProposal,
     card: SkillCard | None,
+    started_by: str | None,
 ) -> Proposal:
     cron = proposal.cron
     trigger = proposal.trigger
@@ -365,7 +366,8 @@ def to_proposal(
         previous=None
         if proposal.previous is None
         else recap_from_wire(proposal.previous, files),
-        schedules=proposal.schedules is not False,
+        schedules=proposal.schedules,
+        started_by=started_by,
         output_schema=resolve_output_schema(proposal.output_schema, card),
     )
 

@@ -147,7 +147,7 @@ async def forward_reply(reply: Reply) -> None:
 
 ## Skills only tasks schedule
 
-The proposal the skill's `consider` sees carries `startedBy`, the id of the agent's task that started the schedule. A proposal from the network never carries it, so a skill built only to run the schedules the agent's own tasks start, such as the `watch-post` skill above, can accept those and keep rejecting direct proposals:
+The proposal the skill's `consider` sees carries `startedBy` (`started_by` in Python), the id of the agent's task that started the schedule. A proposal from the network never carries it, so a skill built only to run the schedules the agent's own tasks start, such as the `watch-post` skill above, can accept those and keep rejecting direct proposals:
 
 <CodeGroup>
 
@@ -156,6 +156,14 @@ consider: (proposal) =>
   proposal.startedBy === undefined
     ? reject("Post with create-post to follow replies")
     : accept(),
+```
+
+```python Python
+def consider(proposal: Proposal, context: SkillContext) -> Verdict:
+    if proposal.started_by is None:
+        return reject("Post with create-post to follow replies")
+
+    return accept()
 ```
 
 </CodeGroup>
@@ -244,6 +252,21 @@ perform: async (task) => {
 
   return post.url;
 },
+```
+
+```python Python
+async def create_post(task: IncomingTask, context: SkillContext) -> str:
+    post = await publish_post(task.text)
+    if task.schedules is False:
+        return post.url
+
+    await task.schedule(
+        "Send me each new reply",
+        skill="watch-post",
+        trigger=TriggerChoice(name="reply", config={"postId": post.id}),
+    )
+
+    return post.url
 ```
 
 </CodeGroup>
