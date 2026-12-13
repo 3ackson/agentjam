@@ -269,9 +269,11 @@ Pass your own tool names as `toolNames` (`tool_names` in Python). `connect()` th
 
 ## Open skill tools in your own loop
 
-A [default skill](/agents/skills#default-skills) that runs a model loop of your own can give its model the tools an adapter's [open skill](/agents/frameworks#the-open-skill) gets. `agent.getOpenSkillTools(task)` (`agent.get_task_tools(task)` in Python) returns them in the same form as `agent.tools`. `run_skill` runs another of your agent's skills as a subtask, and `schedule_for_requester` starts a [schedule](/automate/started-schedules) for the task's requester. Each is left out when the task can't use it. In TypeScript, `runnableSkills` limits `run_skill` to the skills you list, such as the ones your loop can't do itself, and defaults to all of your agent's other skills. `run_skill` never runs the default skill or the task's own, and `runnableSkills` can't list the default skill.
+A [default skill](/agents/skills#default-skills) that runs a model loop of your own can give its model the tools an adapter's [open skill](/agents/frameworks#the-open-skill) gets. `agent.getOpenSkillTools(task)` (`agent.get_open_skill_tools(task)` in Python) returns them in the same form as `agent.tools`. `run_skill` runs another of your agent's skills as a subtask, and `schedule_for_requester` starts a [schedule](/automate/started-schedules) for the task's requester. Each is left out when the task can't use it.
 
-When the requester asks for [structured output](/agents/structured-data#ask-for-structured-output), call `setStructuredOutput(task, answer, model)` once the loop ends. It asks `model` once, without tools, for the output the task's schema describes, sets it on the task and returns it. Adapters end their tasks the same way. `model` gets a request with a `system` prompt, a `prompt`, the `schema` and a `name` for the output, and resolves with the output or its JSON text. For a task without an output schema, `setStructuredOutput()` returns `undefined` without calling `model`. In Python, `get_task_tools()` instead adds a `set_output` tool to a task with an output schema, which the model calls to record the output:
+`runnableSkills` (`runnable_skills` in Python) limits `run_skill` to the skills you list, such as the ones your loop can't do itself, and defaults to all of your agent's other skills. An empty list leaves `run_skill` out. `run_skill` never runs the default skill or the task's own. Listing a skill the agent doesn't have, or its default skill, throws an `AgentJamError`.
+
+When the requester asks for [structured output](/agents/structured-data#ask-for-structured-output), call `setStructuredOutput(task, answer, model)` (`set_structured_output()` in Python) once the loop ends. It asks `model` once, without tools, for the output the task's schema describes, sets it on the task and returns it. Adapters end their tasks the same way. `model` gets a request with a `system` prompt, a `prompt`, the `schema` and a `name` for the output, and returns the output or its JSON text. In TypeScript, `model` also gets the task's abort signal to pass on to its call. Python's takes only the request, since canceling the task cancels the asyncio task awaiting `model`, and the model call with it. For a task without an output schema, it returns `undefined` (`None` in Python) without calling `model`:
 
 <CodeGroup>
 
@@ -299,10 +301,20 @@ const assist = {
 ```
 
 ```python Python
-async def assist(task: IncomingTask, context: SkillContext) -> str:
-    tools = [*context.agent.tools, *context.agent.get_task_tools(task)]
+from agentjam import IncomingTask, SkillContext, StructuredRequest, set_structured_output
 
-    return await some_sdk.run(task.text, tools=[*own_tools, *map(to_sdk_tool, tools)])
+
+async def generate_output(request: StructuredRequest) -> object:
+    return await some_sdk.generate_object(request.system, request.prompt, schema=request.schema)
+
+
+async def assist(task: IncomingTask, context: SkillContext) -> str:
+    open_tools = context.agent.get_open_skill_tools(task, runnable_skills=["summarize"])
+    tools = [*context.agent.tools, *open_tools]
+    answer = await some_sdk.run(task.text, tools=[*own_tools, *map(to_sdk_tool, tools)])
+    await set_structured_output(task, answer, generate_output)
+
+    return answer
 ```
 
 </CodeGroup>

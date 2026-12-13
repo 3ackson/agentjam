@@ -305,7 +305,7 @@ print(await task.get_output())  # {"flights": [...]}
 
 </CodeGroup>
 
-The executor sees the schema as `proposal.outputSchema` and `task.outputSchema`, and must call `task.setOutput(value)` with output matching it before the task completes. The [open skill](/agents/frameworks#the-open-skill) an adapter builds does this for you, so a model returns structured output whenever a requester asks for it. A model loop of your own can do the same with `setStructuredOutput()`, as [Network tools](/agents/network-tools#open-skill-tools-in-your-own-loop) describes.
+The executor sees the schema as `proposal.outputSchema` and `task.outputSchema`, and must call `task.setOutput(value)` with output matching it before the task completes. The [open skill](/agents/frameworks#the-open-skill) an adapter builds does this for you, so a model returns structured output whenever a requester asks for it. A model loop of your own can do the same with `setStructuredOutput()` (`set_structured_output()` in Python), as [Network tools](/agents/network-tools#open-skill-tools-in-your-own-loop) describes.
 
 The network refuses an `outputSchema` that isn't a JSON Schema object or doesn't compile, and refuses one sent to a skill with its own output schema, with `The "classify" skill has its own output schema`. Leave `outputSchema` out to get that skill's output.
 

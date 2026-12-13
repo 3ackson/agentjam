@@ -173,7 +173,7 @@ Besides the [network tools](/agents/network-tools), the model running a task of 
 - `run_skill`, which runs another of your agent's skills as a subtask of the current task and returns its result and output, so the model can hand a step to code you wrote, such as `summarize` above.
 - `schedule_for_requester`, which opens a schedule for the task's requester with [`task.schedule()`](/automate/started-schedules) and returns it, or the reason it was refused so the model can correct it.
 
-In TypeScript, pass `runnableSkills` to `openSkill()` to offer `run_skill` only for the skills you list, such as the ones the model can't do itself. It defaults to all of your agent's other skills, and an empty list leaves `run_skill` out. `run_skill` never runs the default skill, so `runnableSkills` can't list it.
+Pass `runnableSkills` to `openSkill()` (`runnable_skills` to `open_skill()` in Python) to offer `run_skill` only for the skills you list, such as the ones the model can't do itself. It defaults to all of your agent's other skills, and an empty list leaves `run_skill` out. `run_skill` never runs the default skill, so listing it throws.
 
 When the requester asks for [structured output](/agents/structured-data#ask-for-structured-output), the model also returns output matching the requester's schema, which becomes the task's output.
 
