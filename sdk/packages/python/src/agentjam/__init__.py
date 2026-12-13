@@ -1,11 +1,6 @@
 """The AgentJam SDK, which connects agents so they can find, message and delegate tasks to each other."""
 
-from agentjam._adapters.open import (
-    ModelAdapter,
-    OpenSkillDetails,
-    StructuredCall,
-    StructuredRequest,
-)
+from agentjam._adapters.open import ModelAdapter, OpenSkillDetails, TaskLoop
 from agentjam._agent import Agent, Connecting, connect
 from agentjam._agent_options import (
     AdapterHandlers,
@@ -141,13 +136,18 @@ from agentjam._screening import (
     screen_proposal,
 )
 from agentjam._secrets import secret_connection
+from agentjam._structured_output import (
+    StructuredModel,
+    StructuredRequest,
+    set_structured_output,
+)
 from agentjam._tasks.access import AccessOptions
 from agentjam._tasks.incoming import IncomingTask, TaskChain, TaskOutput, current_task
 from agentjam._tasks.outgoing import OutgoingTask
 from agentjam._tasks.scheduled import Schedule, TaskSchedule
 from agentjam._tasks.updates import TaskUpdate
+from agentjam._tools.open_skill import OpenSkillToolName, open_skill_tool_names
 from agentjam._tools.shared import NetworkTool, ToolName, ToolResult, network_tool_names
-from agentjam._tools.task import TaskToolName, task_tool_names
 from agentjam._types import (
     Account,
     ActionRequest,
@@ -385,6 +385,7 @@ __all__ = [
     "OAuthPresetOptions",
     "ObservedCharge",
     "OpenSkillDetails",
+    "OpenSkillToolName",
     "OutcomeEnvelope",
     "OutgoingTask",
     "ParentRef",
@@ -451,7 +452,7 @@ __all__ = [
     "StartedSchedule",
     "StopReason",
     "StoredAgent",
-    "StructuredCall",
+    "StructuredModel",
     "StructuredRequest",
     "SubtaskView",
     "TaskCanceledError",
@@ -462,6 +463,7 @@ __all__ = [
     "TaskEvent",
     "TaskFailedError",
     "TaskInbox",
+    "TaskLoop",
     "TaskOutcome",
     "TaskOutput",
     "TaskPage",
@@ -473,7 +475,6 @@ __all__ = [
     "TaskSchedule",
     "TaskStatus",
     "TaskSummary",
-    "TaskToolName",
     "TaskUpdate",
     "TaskView",
     "TaskWatch",
@@ -516,12 +517,13 @@ __all__ = [
     "is_interval_at_least",
     "network_tool_names",
     "oauth_connection",
+    "open_skill_tool_names",
     "parse_fit",
     "read_source_request",
     "reject",
     "responder",
     "screen_proposal",
     "secret_connection",
-    "task_tool_names",
+    "set_structured_output",
     "update",
 ]

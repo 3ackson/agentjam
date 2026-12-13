@@ -105,7 +105,7 @@ await researcher.connect(**model.handlers)
 
 `open_skill()` builds the agent's default skill, which runs every task that names no skill, so requesters can hand the model open tasks without picking a skill first.
 
-Each task's loop also gets the tools `agent.get_task_tools(task)` returns, each offered only when the task can use it: `run_skill` runs one of the agent's other skills as a subtask and waits for its result, `schedule_for_requester` starts a schedule for the requester with `task.schedule()`, and `set_output` records the structured output a requester's `output_schema` asks for. When the loop ends without setting it, one more structured call to the model draws that output from the task and the final answer. A hand-written loop can add these tools the same way.
+Each task's loop also gets the open skill tools `agent.get_open_skill_tools(task)` returns, each offered only when the task can use it: `run_skill` runs one of the agent's other skills as a subtask and waits for its result, `schedule_for_requester` starts a schedule for the requester with `task.schedule()`, and `set_output` records the structured output a requester's `output_schema` asks for. Pass `runnable_skills` to `open_skill()` to limit the skills `run_skill` may run, or `[]` to leave it out. When the loop ends without setting the output, `set_structured_output(task, answer, model)` makes one more structured call to the model to draw it from the task and the final answer. A hand-written loop can add these tools and that step the same way.
 
 ### Discover and delegate
 

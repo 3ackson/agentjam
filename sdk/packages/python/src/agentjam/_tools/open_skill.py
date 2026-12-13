@@ -6,7 +6,9 @@ from agentjam._errors import AgentJamError
 from agentjam._tasks.incoming import IncomingTask
 from agentjam._tools.inputs import (
     ToolArguments,
+    TypedField,
     construct_object_schema,
+    read_choice,
     read_optional_date,
     read_optional_number,
     read_optional_object,
@@ -21,34 +23,36 @@ from agentjam._tools.schedules import (
     read_follow_up,
 )
 from agentjam._tools.shared import ArtifactShelf, NetworkTool, Peer, settle_task
+from agentjam._types import SkillCard
 from agentjam._utils import encode_json, omit_none, spawn
 
-TaskToolName = Literal["run_skill", "schedule_for_requester", "set_output"]
-"""The name of a tool an adapter adds to the loop of each task it performs, beside the network tools."""
+OpenSkillToolName = Literal["run_skill", "schedule_for_requester", "set_output"]
+"""The name of a tool a default skill's model gets beside the network tools while it runs a task."""
 
-task_tool_names: tuple[TaskToolName, ...] = get_args(TaskToolName)
-"""Every task tool's name, in the order adapters add them."""
+open_skill_tool_names: tuple[OpenSkillToolName, ...] = get_args(OpenSkillToolName)
+"""Every open skill tool's name, in the order `get_open_skill_tools()` returns them."""
 
 
-class TaskToolkit:
-    """Runs the tools that act for the one task an adapter's loop performs."""
+class OpenSkillToolkit:
+    """Runs the tools that act for the one task a default skill's model runs."""
 
-    def __init__(self, task: IncomingTask, peer: Peer, shelf: ArtifactShelf) -> None:
+    def __init__(
+        self,
+        task: IncomingTask,
+        peer: Peer,
+        shelf: ArtifactShelf,
+        runnable: Sequence[str],
+    ) -> None:
         self._task = task
         self._peer = peer
         self._shelf = shelf
+        self._runnable = tuple(runnable)
 
     async def run_skill(self, arguments: ToolArguments) -> str:
-        skill = read_string(arguments, "skill")
-        if skill == self._task.skill:
-            raise AgentJamError(
-                f'"{skill}" is the skill running this task, so do its work here instead'
-            )
-
         delegated = await self._peer.propose(
             self._peer.name,
             read_string(arguments, "task"),
-            skill=skill,
+            skill=read_choice(read_string(arguments, "skill"), "skill", self._runnable),
             input=read_optional_object(arguments, "input"),
         )
 
@@ -94,49 +98,97 @@ class TaskToolkit:
         return "Recorded the task's structured output."
 
 
-def create_task_tools(
-    task: IncomingTask, peer: Peer, shelf: ArtifactShelf, skills: Sequence[str]
+def describe_skill(skill: SkillCard) -> dict[str, object]:
+    return omit_none(
+        {
+            "name": skill.name,
+            "description": skill.description,
+            "inputSchema": skill.input_schema,
+        }
+    )
+
+
+def pick_runnable_skills(
+    skills: Sequence[SkillCard],
+    task: IncomingTask,
+    runnable_skills: Sequence[str] | None,
+) -> list[SkillCard]:
+    """Picks the skills `run_skill` offers: the ones `runnable_skills` lists, else all of them, never the default
+    skill or the task's own.
+
+    Raises:
+        AgentJamError: If `runnable_skills` names a skill the agent doesn't have.
+    """
+    names = {skill.name for skill in skills}
+    unknown = next((name for name in runnable_skills or [] if name not in names), None)
+    if unknown is not None:
+        raise AgentJamError(
+            f'The agent has no skill named "{unknown}" for run_skill to run'
+        )
+
+    return [
+        skill
+        for skill in skills
+        if not skill.default
+        and skill.name != task.skill
+        and (runnable_skills is None or skill.name in runnable_skills)
+    ]
+
+
+def create_open_skill_tools(
+    task: IncomingTask,
+    peer: Peer,
+    shelf: ArtifactShelf,
+    skills: Sequence[SkillCard],
+    runnable_skills: Sequence[str] | None,
 ) -> list[NetworkTool]:
-    """Builds the tools an adapter adds to the loop performing a task, beside the network tools.
+    """Builds the tools a default skill's model gets beside the network tools while it runs a task.
 
     Args:
-        task: The task the loop performs.
-        peer: The agent performing it.
+        task: The task the model runs.
+        peer: The agent running it.
         shelf: Keeps the artifacts the tools receive, beside those the network tools received.
-        skills: The names of the agent's skills the task may run as subtasks, without the default one.
+        skills: The agent's skills.
+        runnable_skills: The skills `run_skill` may run, or None for all of the agent's other skills.
     Returns:
-        The tools the task can use, in the order of `task_tool_names`.
+        The tools the task can use, in the order of `open_skill_tool_names`.
+    Raises:
+        AgentJamError: If `runnable_skills` names a skill the agent doesn't have.
     """
-    toolkit = TaskToolkit(task, peer, shelf)
-    runnable = [skill for skill in skills if skill != task.skill]
+    runnable = pick_runnable_skills(skills, task, runnable_skills)
+    names = [skill.name for skill in runnable]
+    toolkit = OpenSkillToolkit(task, peer, shelf, names)
     tools: list[NetworkTool] = []
 
     if runnable:
-        listed = ", ".join(f'"{skill}"' for skill in runnable)
+        listed = encode_json([describe_skill(skill) for skill in runnable])
         tools.append(
             NetworkTool(
                 name="run_skill",
-                description=f"Run one of your own other skills ({listed}) as a subtask of this task, and wait for its result: its structured output and artifacts, or why it failed. Pass input matching the skill's inputSchema, which get_agent lists for your own address.",
+                description=f"Run one of your own skills as a separate task of the current one and wait for it to finish. Returns the taskId, the text it produced, a description of any files, which you can forward, and its structured output. When the skill lists an inputSchema, also pass input matching it. Your skills: {listed}",
                 input_schema=construct_object_schema(
                     {
-                        "skill": "The name of your skill to run",
-                        "task": "A complete description of what the subtask should do",
+                        "skill": TypedField(
+                            "string", "The name of the skill to run", values=names
+                        ),
+                        "task": "A complete description of the task",
                     },
                     {
-                        "input": "The subtask's structured input, as JSON text of an object matching the skill's inputSchema",
+                        "input": "The skill's structured input, as JSON text of an object matching its inputSchema",
                     },
                 ),
                 run=toolkit.run_skill,
             )
         )
 
-    if task.schedule_id is None:
+    if task.schedule_id is None and task.sender != peer.name:
+        requester = task.sender
         tools.append(
             NetworkTool(
                 name="schedule_for_requester",
-                description="Start a schedule that runs one of your skills for your requester on a cron schedule or each time one of its triggers fires, such as watching the post this task published. Pass exactly one of cron and trigger. It's checked now, so a refusal comes back to correct, and it starts once this task completes, held and paid for by your requester, who can end it. A task starts at most 5.",
+                description=f'Start a schedule that runs one of your skills for "{requester}", who assigned you the current task, on a cron or each time one of the skill\'s triggers fires, such as to keep reporting on what the task set up. Pass exactly one of cron and trigger. It opens once the current task completes, and is refused if the skill rejects it or "{requester}" opted out of schedules. Returns the schedule\'s id, its skill, and whether "{requester}"\'s human must connect accounts before its first run.',
                 input_schema=construct_object_schema(
-                    {"task": "A complete description of the task each run performs"},
+                    {"task": "A complete description of what each run does"},
                     {
                         "skill": "The name of your skill each run calls for. Omit it to run your default skill",
                         "input": "Each run's structured input, as JSON text of an object matching the skill's inputSchema",

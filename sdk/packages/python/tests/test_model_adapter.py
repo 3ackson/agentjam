@@ -1,7 +1,4 @@
-import json
-from collections.abc import AsyncIterator
-
-import pytest
+from collections.abc import AsyncIterator, Sequence
 
 from agentjam import (
     AdapterHandlers,
@@ -10,12 +7,14 @@ from agentjam import (
     IncomingTask,
     MemoryRelay,
     ModelAdapter,
+    NetworkTool,
+    Skill,
     SkillConnection,
     StructuredRequest,
-    TaskFailedError,
+    network_tool_names,
 )
 from agentjam._types import JsonObject
-from tests.helpers import launch, list_texts
+from tests.helpers import launch, list_texts, with_run
 
 TITLE_SCHEMA = {
     "type": "object",
@@ -24,37 +23,53 @@ TITLE_SCHEMA = {
 }
 
 
-async def stream_answer(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
-    yield f"{agent.name} ran {task.skill}: "
+async def stream_answer(task: IncomingTask) -> AsyncIterator[str]:
+    yield f"Ran {task.skill}: "
     yield task.text
 
 
-async def run_loop(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
-    return stream_answer(task, agent)
+async def run_loop(
+    task: IncomingTask, tools: Sequence[NetworkTool]
+) -> AsyncIterator[str]:
+    return stream_answer(task)
 
 
-class StructuredModel:
-    """A structured call that records each request and replies with `reply`."""
+class ScriptedModel:
+    """A structured model that records each request and replies with `reply`."""
 
     def __init__(self, reply: str | JsonObject) -> None:
         self.reply = reply
         self.requests: list[StructuredRequest] = []
 
-    async def __call__(self, request: StructuredRequest) -> str | JsonObject:
+    async def __call__(self, request: StructuredRequest) -> object:
         self.requests.append(request)
 
         return self.reply
 
 
 ADAPTER = ModelAdapter(
-    AdapterHandlers(tool_names=["search"]), run_loop, StructuredModel({})
+    AdapterHandlers(tool_names=["search"]), run_loop, ScriptedModel({})
+)
+
+SUMMARIZE = with_run(
+    Skill(name="summarize", description="Summarize a text"),
+    lambda task, agent: f"Summary of {task.text}",
+)
+
+TRANSLATE = with_run(
+    Skill(name="translate", description="Translate a text"),
+    lambda task, agent: f"Translation of {task.text}",
 )
 
 
-async def launch_helper(adapter: ModelAdapter) -> Agent:
+async def launch_helper(
+    adapter: ModelAdapter, *skills: Skill, runnable_skills: list[str] | None = None
+) -> Agent:
     relay = MemoryRelay()
-    skill = adapter.open_skill(description="Answers anything")
-    await launch("helper", network=relay, skills=[skill], **adapter.handlers)
+    skill = adapter.open_skill(
+        description="Answers anything", runnable_skills=runnable_skills
+    )
+    await launch("helper", network=relay, skills=[skill, *skills], **adapter.handlers)
 
     return await launch("alice", network=relay)
 
@@ -84,54 +99,86 @@ def test_builds_a_default_skill_with_optional_connections() -> None:
 
 
 async def test_runs_open_tasks_through_the_adapters_loop() -> None:
-    relay = MemoryRelay()
-    skill = ADAPTER.open_skill(description="Answers anything", summary="Answers")
-    await launch("helper", network=relay, skills=[skill], **ADAPTER.handlers)
-    alice = await launch("alice", network=relay)
+    alice = await launch_helper(ADAPTER)
 
     task = await alice.propose("helper", "What's new?")
 
-    assert list_texts(await task.result()) == ["helper ran open: What's new?"]
+    assert list_texts(await task.result()) == ["Ran open: What's new?"]
+
+
+async def test_gives_the_loop_the_network_tools_and_the_open_skill_tools() -> None:
+    offered: list[list[str]] = []
+
+    async def run(
+        task: IncomingTask, tools: Sequence[NetworkTool]
+    ) -> AsyncIterator[str]:
+        offered.append([tool.name for tool in tools])
+
+        return stream_answer(task)
+
+    alice = await launch_helper(
+        ModelAdapter(AdapterHandlers(), run, ScriptedModel({})), SUMMARIZE
+    )
+
+    await (await alice.propose("helper", "Plan a trip")).result()
+
+    assert offered == [[*network_tool_names, "run_skill", "schedule_for_requester"]]
+
+
+async def test_limits_run_skill_to_the_runnable_skills_without_publishing_them() -> (
+    None
+):
+    descriptions: list[str] = []
+
+    async def run(
+        task: IncomingTask, tools: Sequence[NetworkTool]
+    ) -> AsyncIterator[str]:
+        descriptions.extend(
+            tool.description for tool in tools if tool.name == "run_skill"
+        )
+
+        return stream_answer(task)
+
+    adapter = ModelAdapter(AdapterHandlers(), run, ScriptedModel({}))
+    alice = await launch_helper(
+        adapter, SUMMARIZE, TRANSLATE, runnable_skills=["translate"]
+    )
+
+    await (await alice.propose("helper", "Plan a trip")).result()
+    [card] = await alice.find(name="helper")
+
+    [description] = descriptions
+    assert '"name":"translate"' in description
+    assert '"name":"summarize"' not in description
+    assert "runnable" not in card.model_dump_json(by_alias=True).lower()
 
 
 async def test_asks_the_model_for_the_output_a_requesters_schema_describes_once_the_loop_set_none() -> (
     None
 ):
-    model = StructuredModel({"title": "Lisbon"})
+    model = ScriptedModel({"title": "Lisbon"})
     alice = await launch_helper(ModelAdapter(AdapterHandlers(), run_loop, model))
 
     task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
     artifacts = await task.result()
 
     [request] = model.requests
-    assert list_texts(artifacts) == ["helper ran open: Name the trip"]
+    assert list_texts(artifacts) == ["Ran open: Name the trip"]
     assert await task.get_output() == {"title": "Lisbon"}
-    assert (request.schema, request.name) == (TITLE_SCHEMA, "output")
-    assert request.prompt == (
-        f"<task>{json.dumps('Name the trip')}</task>\n"
-        f"<answer>{json.dumps('helper ran open: Name the trip')}</answer>"
-    )
-
-
-async def test_parses_a_structured_reply_the_model_gave_as_json_text() -> None:
-    model = StructuredModel('{"title": "Lisbon"}')
-    alice = await launch_helper(ModelAdapter(AdapterHandlers(), run_loop, model))
-
-    task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
-    await task.result()
-
-    assert await task.get_output() == {"title": "Lisbon"}
+    assert "Ran open: Name the trip" in request.prompt
 
 
 async def test_keeps_the_output_the_loop_set_without_asking_again() -> None:
-    async def set_title(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
+    async def set_title(task: IncomingTask) -> AsyncIterator[str]:
         await task.set_output({"title": "Porto"})
         yield "Named it"
 
-    async def run(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
-        return set_title(task, agent)
+    async def run(
+        task: IncomingTask, tools: Sequence[NetworkTool]
+    ) -> AsyncIterator[str]:
+        return set_title(task)
 
-    model = StructuredModel({"title": "Lisbon"})
+    model = ScriptedModel({"title": "Lisbon"})
     alice = await launch_helper(ModelAdapter(AdapterHandlers(), run, model))
 
     task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
@@ -142,7 +189,7 @@ async def test_keeps_the_output_the_loop_set_without_asking_again() -> None:
 
 
 async def test_asks_for_no_output_without_an_output_schema() -> None:
-    model = StructuredModel({"title": "Lisbon"})
+    model = ScriptedModel({"title": "Lisbon"})
     alice = await launch_helper(ModelAdapter(AdapterHandlers(), run_loop, model))
 
     task = await alice.propose("helper", "Name the trip")
@@ -150,13 +197,3 @@ async def test_asks_for_no_output_without_an_output_schema() -> None:
 
     assert await task.get_output() is None
     assert model.requests == []
-
-
-async def test_fails_the_task_when_the_structured_reply_isnt_a_json_object() -> None:
-    model = StructuredModel("[1, 2]")
-    alice = await launch_helper(ModelAdapter(AdapterHandlers(), run_loop, model))
-
-    task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
-
-    with pytest.raises(TaskFailedError, match="isn't a JSON object"):
-        await task.result()

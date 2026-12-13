@@ -32,8 +32,8 @@ from agentjam._secrets import is_secret_source
 from agentjam._tasks.incoming import IncomingTask, ParsedInput
 from agentjam._tasks.outgoing import OutgoingTask
 from agentjam._tools.network import pick_tools
+from agentjam._tools.open_skill import open_skill_tool_names
 from agentjam._tools.shared import NetworkTool, ToolName
-from agentjam._tools.task import task_tool_names
 from agentjam._types import (
     ActionRequest,
     AgentCard,
@@ -438,7 +438,9 @@ def assert_distinct(tools: Sequence[NetworkTool], tool_names: Sequence[str]) -> 
             f'Your agent already has a tool named "{collision.name}", which is also a network tool. Rename it, or leave it out of network_tools in connect().'
         )
 
-    reserved = next((name for name in task_tool_names if name in tool_names), None)
+    reserved = next(
+        (name for name in open_skill_tool_names if name in tool_names), None
+    )
     if reserved is not None:
         raise AgentJamError(
             f'Your agent already has a tool named "{reserved}", which adapters add to the tasks they perform. Rename it.'

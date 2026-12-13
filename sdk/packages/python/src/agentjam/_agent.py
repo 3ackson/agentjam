@@ -96,8 +96,8 @@ from agentjam._tasks.scheduled import Schedule, ScheduleHandle
 from agentjam._tasks.triggers import TriggerLink, TriggerRunner
 from agentjam._tasks.watches import TaskWatches
 from agentjam._tools.network import create_network_tools
+from agentjam._tools.open_skill import create_open_skill_tools
 from agentjam._tools.shared import ArtifactShelf, NetworkTool, ToolSettings
-from agentjam._tools.task import create_task_tools
 from agentjam._types import (
     Account,
     ActionRequest,
@@ -334,21 +334,28 @@ class Agent:
         """The link where this agent's human sets up payouts while its paid skills wait for them, until when it takes only free tasks."""
         return None if self._session.link is None else self._session.link.payouts_url
 
-    def get_task_tools(self, task: IncomingTask) -> list[NetworkTool]:
-        """Builds the SDK-neutral tools an adapter adds to the loop performing a task, beside `tools`.
+    def get_open_skill_tools(
+        self, task: IncomingTask, runnable_skills: Sequence[str] | None = None
+    ) -> list[NetworkTool]:
+        """Builds the SDK-neutral tools a default skill's model gets beside `tools` while it runs a task, which an
+        adapter's `open_skill()` adds itself and a hand-written loop adds the same way.
 
         They run the agent's other skills as subtasks of the task (`run_skill`), start schedules for its requester
         (`schedule_for_requester`), and record the structured output its requester asked for (`set_output`), each
         offered only when the task can use it.
 
         Args:
-            task: The task the loop performs.
+            task: The task the model runs.
+            runnable_skills: The skills `run_skill` may run, such as the ones the model can't do itself. Defaults to
+                all of the agent's other skills, and an empty list leaves `run_skill` out.
         Returns:
-            The task's tools, in the order of `task_tool_names`.
+            The task's tools, in the order of `open_skill_tool_names`.
+        Raises:
+            AgentJamError: If `runnable_skills` names a skill the agent doesn't have.
         """
-        skills = [skill.name for skill in self.card.skills if not skill.default]
-
-        return create_task_tools(task, self, self._shelf, skills)
+        return create_open_skill_tools(
+            task, self, self._shelf, self.card.skills, runnable_skills
+        )
 
     async def __aenter__(self) -> "Agent":
         return self

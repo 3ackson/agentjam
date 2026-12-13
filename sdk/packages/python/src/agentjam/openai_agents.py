@@ -26,7 +26,7 @@ from agents.tool_context import ToolContext
 from openai.types.responses import ResponseTextDeltaEvent
 from pydantic_core import to_json
 
-from agentjam._adapters.open import ModelAdapter, StructuredCall, StructuredRequest
+from agentjam._adapters.open import ModelAdapter
 from agentjam._adapters.responses import construct_input_message, to_input_messages
 from agentjam._adapters.shared import (
     AdapterScreen,
@@ -39,7 +39,6 @@ from agentjam._adapters.shared import (
     construct_adapter_screen,
     construct_task_content,
     execute_tool,
-    get_loop_tools,
     get_network_tools,
     report_tool_call,
     report_tool_outcome,
@@ -49,6 +48,7 @@ from agentjam._agent import Agent
 from agentjam._agent_options import AdapterHandlers
 from agentjam._errors import AgentJamError
 from agentjam._screening import Judge, ScreenRequest
+from agentjam._structured_output import StructuredModel, StructuredRequest
 from agentjam._tasks.incoming import IncomingTask, current_task
 from agentjam._tools.shared import NetworkTool, ToolName
 from agentjam._types import IncomingMessage, JsonSchema
@@ -224,13 +224,15 @@ def _construct_judge(name: str) -> Callable[[AgentModel], Judge]:
     return judge_with
 
 
-def _construct_structured_call(name: str, model: AgentModel) -> StructuredCall:
+def _construct_structured_model(name: str, model: AgentModel) -> StructuredModel:
     async def call(request: StructuredRequest) -> str:
         caller = OpenAIAgent[None](
             name=f"{name} {request.name}",
             instructions=request.system,
             model=model,
-            output_type=_SchemaOutput(request.name, request.schema, strict=False),
+            output_type=_SchemaOutput(
+                request.name, request.schema, strict=request.is_strict
+            ),
         )
         result = await Runner.run(caller, request.prompt)
 
@@ -263,9 +265,11 @@ def from_openai_agents(
 
         return _to_text(result.final_output)
 
-    async def perform_task(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
+    async def perform_task(
+        task: IncomingTask, network_tools: Sequence[NetworkTool]
+    ) -> AsyncIterator[str]:
         content = await construct_task_content(task)
-        tools = [_to_function_tool(tool) for tool in get_loop_tools(task, agent)]
+        tools = [_to_function_tool(tool) for tool in network_tools]
         cloned = base.clone(tools=[*base.tools, *tools])
         result = Runner.run_streamed(cloned, [construct_input_message(content)])
 
@@ -285,5 +289,5 @@ def from_openai_agents(
     )
 
     return ModelAdapter(
-        handlers, perform_task, _construct_structured_call(base.name, base.model)
+        handlers, perform_task, _construct_structured_model(base.name, base.model)
     )

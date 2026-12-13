@@ -35,7 +35,7 @@ from anthropic.types.beta import (
     BetaUserMessageParam,
 )
 
-from agentjam._adapters.open import ModelAdapter, StructuredCall, StructuredRequest
+from agentjam._adapters.open import ModelAdapter
 from agentjam._adapters.shared import (
     AdapterScreen,
     AdapterScreenSettings,
@@ -49,7 +49,6 @@ from agentjam._adapters.shared import (
     construct_model_content,
     construct_task_content,
     execute_tool,
-    get_loop_tools,
     get_network_tools,
     report_tool_call,
     report_tool_outcome,
@@ -59,6 +58,7 @@ from agentjam._agent import Agent
 from agentjam._agent_options import AdapterHandlers
 from agentjam._errors import AgentJamError
 from agentjam._screening import Judge, ScreenRequest
+from agentjam._structured_output import StructuredModel, StructuredRequest
 from agentjam._tasks.incoming import IncomingTask
 from agentjam._tools.shared import NetworkTool, ToolName
 from agentjam._types import IncomingMessage, JsonObject, TaskInbox
@@ -412,6 +412,7 @@ def _construct_judge(client: AsyncAnthropic) -> Callable[[ModelParam], Judge]:
                     schema={**request.schema},
                     name=FIT_TOOL,
                     description="Records how fully the agent can do the proposal",
+                    is_strict=True,
                 ),
             )
             if recorded is None:
@@ -424,9 +425,9 @@ def _construct_judge(client: AsyncAnthropic) -> Callable[[ModelParam], Judge]:
     return judge_with
 
 
-def _construct_structured_call(
+def _construct_structured_model(
     client: AsyncAnthropic, model: ModelParam, max_tokens: int
-) -> StructuredCall:
+) -> StructuredModel:
     async def call(request: StructuredRequest) -> JsonObject:
         recorded = await _record(client, model, max_tokens, request)
         if not isinstance(recorded, dict):
@@ -470,12 +471,14 @@ def from_anthropic(
 
         return _get_text(await runner.until_done())
 
-    async def perform_task(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
+    async def perform_task(
+        task: IncomingTask, network_tools: Sequence[NetworkTool]
+    ) -> AsyncIterator[str]:
         inbox = task.open_inbox()
         content = await construct_task_content(task)
         messages = [_to_user_message(content)]
 
-        loop_tools = [_RunnableTool(tool) for tool in get_loop_tools(task, agent)]
+        loop_tools = [_RunnableTool(tool) for tool in network_tools]
 
         return _answer_text(client, params, [*tools, *loop_tools], messages, inbox)
 
@@ -495,5 +498,5 @@ def from_anthropic(
     return ModelAdapter(
         handlers,
         perform_task,
-        _construct_structured_call(client, params["model"], params["max_tokens"]),
+        _construct_structured_model(client, params["model"], params["max_tokens"]),
     )

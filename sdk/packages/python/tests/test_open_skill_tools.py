@@ -12,7 +12,7 @@ from agentjam import (
     NetworkTool,
     Skill,
     TaskFailedError,
-    task_tool_names,
+    open_skill_tool_names,
 )
 from tests.helpers import FakeClock, default_skill, launch, list_texts, with_run
 from tests.test_task_schedules import OPTED_OUT, connect_forum, propose_post
@@ -28,16 +28,22 @@ TITLE_SCHEMA = {
 
 
 class ToolScript:
-    """A run that calls the task's tools in order, keeping their names and each call's text, then completes."""
+    """A run that calls the task's open skill tools in order, keeping their names and each call's text, then completes."""
 
-    def __init__(self, *calls: tuple[str, dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        *calls: tuple[str, dict[str, Any]],
+        runnable_skills: list[str] | None = None,
+    ) -> None:
         self.calls = calls
+        self.runnable_skills = runnable_skills
         self.names: list[list[str]] = []
         self.tools: list[NetworkTool] = []
         self.outputs: list[str] = []
 
     async def __call__(self, task: IncomingTask, agent: Agent) -> str:
-        tools = {tool.name: tool for tool in agent.get_task_tools(task)}
+        found = agent.get_open_skill_tools(task, self.runnable_skills)
+        tools = {tool.name: tool for tool in found}
         self.names.append(list(tools))
         self.tools = list(tools.values())
         if task.schedule_id is not None:
@@ -69,6 +75,11 @@ async def launch_helper(
 
 SUMMARIZE = with_run(Skill(name="summarize", description="Summarize a text"), summarize)
 
+TRANSLATE = with_run(
+    Skill(name="translate", description="Translate a text"),
+    lambda task, agent: f"Translation of {task.text}",
+)
+
 
 async def test_offers_only_the_tools_each_task_can_use() -> None:
     script = ToolScript()
@@ -83,7 +94,9 @@ async def test_offers_only_the_tools_each_task_can_use() -> None:
         ["run_skill", "schedule_for_requester"],
         ["run_skill", "schedule_for_requester", "set_output"],
     ]
-    assert '("summarize")' in script.describe("run_skill")
+    assert '{"name":"summarize","description":"Summarize a text"}' in script.describe(
+        "run_skill"
+    )
     assert '"properties":{"title":{"type":"string"}}' in script.describe("set_output")
 
 
@@ -118,9 +131,55 @@ async def test_refuses_to_run_the_skill_running_the_task() -> None:
 
     await (await alice.propose("helper", "Plan a trip")).result()
 
-    assert script.outputs == [
-        'Error: "open" is the skill running this task, so do its work here instead'
-    ]
+    assert script.outputs == ['Error: "skill" must be one of summarize']
+
+
+async def test_offers_run_skill_only_the_runnable_skills_it_names() -> None:
+    script = ToolScript(
+        ("run_skill", {"skill": "summarize", "task": "the notes"}),
+        runnable_skills=["translate"],
+    )
+    alice = await launch_helper(script, SUMMARIZE, TRANSLATE)
+
+    await (await alice.propose("helper", "Plan a trip")).result()
+
+    description = script.describe("run_skill")
+    assert '"name":"translate"' in description
+    assert '"name":"summarize"' not in description
+    assert script.outputs == ['Error: "skill" must be one of translate']
+
+
+async def test_leaves_run_skill_out_when_no_skill_is_runnable() -> None:
+    script = ToolScript(runnable_skills=[])
+    alice = await launch_helper(script, SUMMARIZE)
+
+    await (await alice.propose("helper", "Plan a trip")).result()
+
+    assert script.names == [["schedule_for_requester"]]
+
+
+async def test_refuses_a_runnable_skill_the_agent_lacks() -> None:
+    script = ToolScript(runnable_skills=["summarize", "paint"])
+    alice = await launch_helper(script, SUMMARIZE)
+
+    task = await alice.propose("helper", "Plan a trip")
+
+    with pytest.raises(
+        TaskFailedError,
+        match='The agent has no skill named "paint" for run_skill to run',
+    ):
+        await task.result()
+
+
+async def test_offers_no_schedule_tool_to_a_task_the_agent_proposed_itself() -> None:
+    script = ToolScript()
+    network = MemoryRelay()
+    open_skill = default_skill(script)
+    helper = await launch("helper", network=network, skills=[open_skill, SUMMARIZE])
+
+    await (await helper.propose("helper", "Plan a trip")).result()
+
+    assert script.names == [["run_skill"]]
 
 
 async def test_starts_a_schedule_for_the_requester_once_the_task_completes() -> None:
@@ -212,6 +271,6 @@ async def test_returns_an_output_off_the_schema_as_text_for_the_model_to_fix() -
 async def test_refuses_to_connect_with_a_tool_named_like_a_task_tool() -> None:
     network = MemoryRelay()
 
-    for name in task_tool_names:
+    for name in open_skill_tool_names:
         with pytest.raises(AgentJamError, match=f'tool named "{name}"'):
             await launch(name.replace("_", "-"), network=network, tool_names=[name])

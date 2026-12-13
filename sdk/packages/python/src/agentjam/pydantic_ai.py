@@ -32,7 +32,7 @@ from pydantic_ai import TextPart as ResponseTextPart
 from pydantic_ai.models import Model
 from pydantic_core import to_json
 
-from agentjam._adapters.open import ModelAdapter, StructuredCall, StructuredRequest
+from agentjam._adapters.open import ModelAdapter
 from agentjam._adapters.shared import (
     AdapterScreen,
     AdapterScreenSettings,
@@ -46,7 +46,6 @@ from agentjam._adapters.shared import (
     construct_model_content,
     construct_task_content,
     execute_tool,
-    get_loop_tools,
     get_network_tools,
     report_tool_call,
     report_tool_outcome,
@@ -57,6 +56,7 @@ from agentjam._agent_options import AdapterHandlers
 from agentjam._artifacts import artifact
 from agentjam._content import LabeledContent
 from agentjam._screening import Judge, ScreenRequest
+from agentjam._structured_output import StructuredModel, StructuredRequest
 from agentjam._tasks.incoming import IncomingTask
 from agentjam._tools.shared import NetworkTool, ToolName
 from agentjam._types import IncomingMessage, JsonObject, TaskInbox
@@ -267,7 +267,7 @@ def _construct_judge(name: str | None) -> Callable[[AgentModel], Judge]:
     return judge_with
 
 
-def _construct_structured_call(model: AgentModel, name: str | None) -> StructuredCall:
+def _construct_structured_model(model: AgentModel, name: str | None) -> StructuredModel:
     async def call(request: StructuredRequest) -> JsonObject:
         caller = PydanticAgent(
             model,
@@ -308,13 +308,13 @@ def from_pydantic_ai(
 
         return _to_text(result.output)
 
-    async def perform_task(task: IncomingTask, connected: Agent) -> AsyncIterator[str]:
+    async def perform_task(
+        task: IncomingTask, network_tools: Sequence[NetworkTool]
+    ) -> AsyncIterator[str]:
         inbox = task.open_inbox()
         prompt = _to_user_content(await construct_task_content(task))
 
-        tools = FunctionToolset(
-            [_to_tool(tool) for tool in get_loop_tools(task, connected)]
-        )
+        tools = FunctionToolset([_to_tool(tool) for tool in network_tools])
 
         return _answer_steered(agent, tools, prompt, inbox)
 
@@ -330,5 +330,5 @@ def from_pydantic_ai(
     )
 
     return ModelAdapter(
-        handlers, perform_task, _construct_structured_call(agent.model, agent.name)
+        handlers, perform_task, _construct_structured_model(agent.model, agent.name)
     )
