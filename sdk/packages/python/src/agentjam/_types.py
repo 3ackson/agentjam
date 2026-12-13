@@ -495,7 +495,7 @@ class Period(WireModel):
 
 class AttachmentMatch(WireModel):
     """A file type an attachment requirement accepts: an extension with its dot, such as `.pdf`, matched
-    case-insensitively, or a MIME type, which may end in `/*`."""
+    case-insensitively, or a MIME type such as `application/pdf`, or `image/*` for any of a type's subtypes."""
 
     extension: str | None = None
     mime_type: str | None = None

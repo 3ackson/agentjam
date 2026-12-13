@@ -34,6 +34,10 @@ export type OfferedFiles<File extends NamedFile = NamedFile> = {
 
 const requirementKey = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+const extensionPattern = /^(\.[A-Za-z0-9]+)+$/;
+
+const mimeTypePattern = /^[\w.+-]+\/([\w.+-]+|\*)$/;
+
 const maxRequirements = 10;
 
 const maxMatches = 20;
@@ -263,14 +267,14 @@ const findMatchProblem = (
   match: AttachmentMatch,
 ) => {
   if ("extension" in match) {
-    return match.extension.startsWith(".") && match.extension.length > 1
+    return extensionPattern.test(match.extension)
       ? undefined
-      : `The "${name}" skill's "${key}" attachment lists the extension "${match.extension}", which must start with a dot`;
+      : `The "${name}" skill's "${key}" attachment lists the extension "${match.extension}", which must be a dot followed by letters or digits, like .pdf or .tar.gz`;
   }
 
-  return match.mimeType.includes("/")
+  return mimeTypePattern.test(match.mimeType)
     ? undefined
-    : `The "${name}" skill's "${key}" attachment lists "${match.mimeType}", which isn't a MIME type`;
+    : `The "${name}" skill's "${key}" attachment lists "${match.mimeType}", which must be a MIME type like application/pdf or image/*`;
 };
 
 const findRequirementProblem = (

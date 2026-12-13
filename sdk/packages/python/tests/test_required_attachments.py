@@ -238,14 +238,41 @@ async def test_must_follow_the_networks_limits() -> None:
         )
     with pytest.raises(AgentJamError, match="must accept from 1 to 20 file types"):
         await create_bob({"resume": requirement.model_copy(update={"any_of": []})})
-    with pytest.raises(AgentJamError, match='extension "pdf", which must start'):
-        await create_bob(
-            {
-                "resume": requirement.model_copy(
-                    update={"any_of": [AttachmentMatch(extension="pdf")]}
-                )
-            }
-        )
+
+
+@pytest.mark.parametrize(
+    "match",
+    [
+        AttachmentMatch(extension=".tar.gz"),
+        AttachmentMatch(mime_type="image/svg+xml"),
+        AttachmentMatch(mime_type="image/*"),
+    ],
+)
+async def test_accept_extensions_mime_types_and_type_wildcards(
+    match: AttachmentMatch,
+) -> None:
+    await create_bob(
+        {"resume": AttachmentRequirement(description="A file", any_of=[match])}
+    )
+
+
+@pytest.mark.parametrize(
+    ("match", "problem"),
+    [
+        (AttachmentMatch(extension="pdf"), 'extension "pdf", which must be a dot'),
+        (AttachmentMatch(extension=".p-d"), 'extension ".p-d", which must be a dot'),
+        (AttachmentMatch(mime_type="*/*"), '"\\*/\\*", which must be a MIME type'),
+        (AttachmentMatch(mime_type="pdf"), '"pdf", which must be a MIME type'),
+        (AttachmentMatch(mime_type="image/*/x"), "which must be a MIME type"),
+    ],
+)
+async def test_refuse_malformed_file_types(
+    match: AttachmentMatch, problem: str
+) -> None:
+    requirement = AttachmentRequirement(description="A file", any_of=[match])
+
+    with pytest.raises(AgentJamError, match=problem):
+        await create_bob({"resume": requirement})
 
 
 def test_a_file_type_needs_exactly_one_of_extension_or_mime_type() -> None:

@@ -462,7 +462,7 @@ export type SkillDetails = {
   resumable?: boolean;
 };
 
-/** A file type an attachment requirement accepts: an extension with its dot, such as `.pdf`, matched case-insensitively, or a MIME type, which may end in `/*`. */
+/** A file type an attachment requirement accepts: an extension with its dot, such as `.pdf`, matched case-insensitively, or a MIME type such as `application/pdf`, or `image/*` for any of a type's subtypes. */
 export type AttachmentMatch = { extension: string } | { mimeType: string };
 
 /** A file every proposal of a skill must include. */

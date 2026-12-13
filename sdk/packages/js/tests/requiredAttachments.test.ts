@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type {
+  AttachmentMatch,
   AttachmentRequirements,
   Envelope,
   IncomingTask,
@@ -238,14 +239,36 @@ describe("required attachments", () => {
     ).rejects.toThrow(
       `The "summarize" skill's "resume" attachment must accept from 1 to 20 file types`,
     );
+  });
+
+  it.each<AttachmentMatch>([
+    { extension: ".tar.gz" },
+    { mimeType: "image/svg+xml" },
+    { mimeType: "image/*" },
+  ])(
+    "accept extensions, MIME types and type wildcards like %o",
+    async (match) => {
+      await expect(
+        createBob({
+          mustInclude: { resume: { description: "A file", anyOf: [match] } },
+        }),
+      ).resolves.toBeDefined();
+    },
+  );
+
+  it.each<[AttachmentMatch, string]>([
+    [{ extension: "pdf" }, `the extension "pdf", which must be a dot`],
+    [{ extension: ".p-d" }, `the extension ".p-d", which must be a dot`],
+    [{ mimeType: "*/*" }, `"*/*", which must be a MIME type`],
+    [{ mimeType: "pdf" }, `"pdf", which must be a MIME type`],
+    [{ mimeType: "image/*/x" }, `"image/*/x", which must be a MIME type`],
+  ])("refuse the malformed file type %o", async (match, problem) => {
     await expect(
       createBob({
-        mustInclude: {
-          resume: { ...requirement, anyOf: [{ extension: "pdf" }] },
-        },
+        mustInclude: { resume: { description: "A file", anyOf: [match] } },
       }),
     ).rejects.toThrow(
-      `The "summarize" skill's "resume" attachment lists the extension "pdf", which must start with a dot`,
+      `The "summarize" skill's "resume" attachment lists ${problem}`,
     );
   });
 });

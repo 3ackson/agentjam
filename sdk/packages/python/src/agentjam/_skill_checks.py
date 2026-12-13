@@ -23,6 +23,10 @@ FIRST_SENTENCE = re.compile(r"^.*?[.!?](?=\s|$)", re.DOTALL)
 
 REQUIREMENT_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
+EXTENSION = re.compile(r"(\.[A-Za-z0-9]+)+")
+
+MIME_TYPE = re.compile(r"[\w.+-]+/([\w.+-]+|\*)", re.ASCII)
+
 MAX_REQUIREMENTS = 10
 
 MAX_MATCHES = 20
@@ -304,15 +308,15 @@ def find_run_modes_problem(card: SkillCard) -> str | None:
 
 def find_match_problem(name: str, key: str, match: AttachmentMatch) -> str | None:
     if match.extension is not None:
-        if match.extension.startswith(".") and len(match.extension) > 1:
+        if EXTENSION.fullmatch(match.extension):
             return None
 
-        return f'The "{name}" skill\'s "{key}" attachment lists the extension "{match.extension}", which must start with a dot'
+        return f'The "{name}" skill\'s "{key}" attachment lists the extension "{match.extension}", which must be a dot followed by letters or digits, like .pdf or .tar.gz'
 
-    if match.mime_type is not None and "/" in match.mime_type:
+    if match.mime_type is not None and MIME_TYPE.fullmatch(match.mime_type):
         return None
 
-    return f'The "{name}" skill\'s "{key}" attachment lists "{match.mime_type}", which isn\'t a MIME type'
+    return f'The "{name}" skill\'s "{key}" attachment lists "{match.mime_type}", which must be a MIME type like application/pdf or image/*'
 
 
 def find_requirement_problem(
