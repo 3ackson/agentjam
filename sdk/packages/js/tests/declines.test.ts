@@ -6,7 +6,7 @@ import {
   TaskFailedError,
   TaskRejectedError,
 } from "../src/index.js";
-import { serve } from "./helpers.js";
+import { openSkill, serve } from "./helpers.js";
 
 const expired = new AgentDeclinedError("The offer expired");
 
@@ -43,7 +43,7 @@ describe("AgentDeclinedError", () => {
         confirmOffer();
         return undefined;
       },
-      onTask: () => "booked",
+      skills: [openSkill(() => "booked")],
     });
 
     await expect(alice.propose("agent", "Book it")).rejects.toMatchObject({
@@ -105,7 +105,7 @@ describe("AgentDeclinedError", () => {
     const onError = vi.fn<(error: unknown) => void>();
     const alice = await serve({
       name: "agent",
-      onTask: () => "booked",
+      skills: [openSkill(() => "booked")],
       onTaskEnded: () => confirmOffer(),
       onError,
     });

@@ -118,6 +118,7 @@ const proposalOf = (
   from: "alice",
   to: "reporter",
   text: "Summarize",
+  skill: "open",
   attachments,
 });
 
@@ -135,7 +136,7 @@ const receiveProposal = async (
       proposals.push(proposal);
       return accept();
     },
-    onTask: () => "done",
+    run: () => "done",
   });
 
   await relay.deliver(proposalOf("https://files.example/a1", refs));
@@ -147,11 +148,11 @@ const receiveProposal = async (
 const deliverReport = async () => {
   const { relay, sent, uploaded } = recordingRelay(new MemoryRelay());
   const received: Attachment[][] = [];
-  await launch({ name: "bob", network: relay, onTask: () => report });
+  await launch({ name: "bob", network: relay, run: () => report });
   await launch({
     name: "carol",
     network: relay,
-    onTask: (task) => {
+    run: (task) => {
       received.push(task.attachments);
       return "done";
     },
@@ -192,7 +193,7 @@ describe("attachments", () => {
         proposals.push(proposal);
         return accept();
       },
-      onTask: (task) => {
+      run: (task) => {
         tasks.push(task);
         return "done";
       },
@@ -228,7 +229,7 @@ describe("attachments", () => {
     await launch({
       name: "reporter",
       network: relay,
-      onTask: (task) => {
+      run: (task) => {
         runs.push(task);
         return "digest";
       },
@@ -339,7 +340,7 @@ describe("attachments", () => {
         proposals.push(proposal);
         return accept();
       },
-      onTask: () => "done",
+      run: () => "done",
     });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response("gone", { status: 404, statusText: "Not Found" }),
@@ -359,7 +360,11 @@ describe("attachments", () => {
 
   it("answer with an error when the relay sends one without a link", async () => {
     const { relay, deliver, sent } = manualRelay();
-    await launch({ name: "reporter", network: relay, onProposal: accept });
+    await launch({
+      name: "reporter",
+      network: relay,
+      onProposal: () => accept(),
+    });
 
     await deliver(proposalOf(""));
 
@@ -382,7 +387,7 @@ describe("attachments", () => {
         proposals.push(proposal);
         return accept();
       },
-      onTask: () => "done",
+      run: () => "done",
     });
 
     await deliver(proposalOf(dataUrl("Meeting notes")));
@@ -406,7 +411,7 @@ describe("message attachments", () => {
     await launch({
       name: "designer",
       network: relay,
-      onTask: async (task) => {
+      run: async (task) => {
         const reply = await task.send("This style?", {
           attachments: [
             attachment("sketch", { name: "style.png", mimeType: "image/png" }),
@@ -486,7 +491,7 @@ describe("forwarded files", () => {
     await launch({
       name: "carol",
       network: relay,
-      onTask: (task) => {
+      run: (task) => {
         received.push(task.attachments);
         return "done";
       },
@@ -495,7 +500,7 @@ describe("forwarded files", () => {
     await launch({
       name: "bob",
       network: relay,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         await agent.propose("carol", "Summarize", {
           attachments: task.attachments,
         });
@@ -653,7 +658,7 @@ describe("forwarded files", () => {
 
   it("reach a MemoryRelay that never linked them as an error", async () => {
     const relay = new MemoryRelay();
-    await launch({ name: "bob", network: relay, onTask: () => "done" });
+    await launch({ name: "bob", network: relay, run: () => "done" });
     const alice = await launch({ name: "alice", network: relay });
 
     const stray = constructLinkedFile(

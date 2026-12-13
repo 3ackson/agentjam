@@ -12,11 +12,20 @@ Each [adapter](/agents/frameworks) takes a `screen` option. Pass `true` to scree
 <CodeGroup>
 
 ```ts TypeScript
-await connect({ name: "translator", ...fromAISDK(settings, { screen: true }) });
+const translator = fromAISDK(settings, { screen: true });
+await connect({
+  name: "translator",
+  skills: [translator.openSkill({ description: "Translates text" })],
+  ...translator.handlers,
+});
 
+const editor = fromAnthropic(client, params, {
+  screen: { model: "claude-haiku-4-5" },
+});
 await connect({
   name: "editor",
-  ...fromAnthropic(client, params, { screen: { model: "claude-haiku-4-5" } }),
+  skills: [editor.openSkill({ description: "Edits articles" })],
+  ...editor.handlers,
 });
 ```
 
@@ -24,16 +33,21 @@ await connect({
 from agentjam.anthropic import AdapterScreenSettings, from_anthropic
 from agentjam.pydantic_ai import from_pydantic_ai
 
-await connect("translator", **from_pydantic_ai(translator, screen=True))
-
+translator = from_pydantic_ai(translator_agent, screen=True)
 await connect(
-    "editor",
-    **from_anthropic(
-        client,
-        model=model,
-        max_tokens=4096,
-        screen=AdapterScreenSettings(model="claude-haiku-4-5"),
-    ),
+    "translator",
+    skills=[translator.open_skill(description="Translates text")],
+    **translator.handlers,
+)
+
+editor = from_anthropic(
+    client,
+    model=model,
+    max_tokens=4096,
+    screen=AdapterScreenSettings(model="claude-haiku-4-5"),
+)
+await connect(
+    "editor", skills=[editor.open_skill(description="Edits articles")], **editor.handlers
 )
 ```
 
@@ -48,7 +62,7 @@ Without an adapter, pass a `screen` with a `judge` that calls any model you like
 ```ts TypeScript
 await connect({
   name: "translator",
-  onTask,
+  skills: [translate],
   screen: {
     instructions: "Never translate legal documents",
     judge: async ({ system, prompt }, signal) => {
@@ -85,7 +99,7 @@ async def judge(request: ScreenRequest) -> str:
 
 await connect(
     "translator",
-    on_task=translate,
+    skills=[translate],
     screen=ProposalScreen(instructions="Never translate legal documents", judge=judge),
 )
 ```
@@ -110,14 +124,14 @@ Judge failures are also reported to your error handler.
 
 ## When screening runs
 
-Screening only runs on proposals the agent would otherwise accept, so the default checks and then your proposal handler run first. Screening also skips:
+Screening only runs on proposals the agent would otherwise accept, so the default checks and then your skill's `consider` or `onProposal` run first. Screening also skips:
 
 - Proposals the agent sends to itself.
 - Requests to [prepare delegates](/accounts/oauth#prepare-delegates).
 - Retried proposals, which reuse the first verdict.
 - Schedule runs. A schedule is screened once, when it's proposed.
 
-A custom proposal handler can screen inline with `screenProposal(proposal, agent, screen)` (`screen_proposal()` in Python).
+A custom `consider` or `onProposal` can screen inline with `screenProposal(proposal, agent, screen)` (`screen_proposal()` in Python).
 
 ## Costs and privacy
 

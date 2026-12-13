@@ -12,7 +12,7 @@ import {
 import type { RecurringToken } from "../src/mpp.js";
 import { mppPayments, stablecoinPayments, stripePayments } from "../src/mpp.js";
 import { RemoteCredentials } from "../src/relay/credentials.js";
-import { card } from "./helpers.js";
+import { card, performing } from "./helpers.js";
 import { FakePaymentGateway } from "./paymentGateway.js";
 import { FakeTransport } from "./transport.js";
 
@@ -111,9 +111,8 @@ describe("payments", () => {
     await join(
       connect({
         name: "bob",
-        skills: [paint],
+        skills: [performing(paint, async (task) => `Painted ${task.text}`)],
         network: relay("bob"),
-        onTask: async (task) => `Painted ${task.text}`,
       }),
     );
   });

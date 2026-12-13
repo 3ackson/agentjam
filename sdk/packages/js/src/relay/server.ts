@@ -59,6 +59,7 @@ const unsupported = (feature: string) =>
 const statusOf = (error: unknown, { code }: Pick<FailedFrame, "code">) => {
   if (error instanceof MissingError) return 404;
   if (code === "conflict") return 409;
+  if (code === "rate_limited") return 429;
 
   return code === "internal" ? 500 : 400;
 };

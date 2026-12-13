@@ -75,9 +75,12 @@ As a metered task runs, it adds to what it charges by calling `incrementCost()` 
 <CodeGroup>
 
 ```ts TypeScript
-await painter.connect({
-  onTask: async (task) => {
-    const clip = await render(task.text, {
+const render = defineSkill({
+  name: "render",
+  description: "Renders on rented GPUs",
+  price: { model: "metered", currency: "usd", holdCents: 500 },
+  perform: async (task) => {
+    const clip = await renderClip(task.text, {
       onFrame: (frame) => task.incrementCost(frame.costCents * 1.2),
     });
 
@@ -87,14 +90,19 @@ await painter.connect({
 ```
 
 ```python Python
-async def render_clip(task: IncomingTask, agent: Agent) -> File:
+async def render_clip(task: IncomingTask, context: SkillContext) -> File:
     clip = await render(
         task.text, on_frame=lambda frame: task.increment_cost(frame.cost_cents * 1.2)
     )
     return clip.video
 
 
-await painter.connect(on_task=render_clip)
+render_skill = Skill(
+    name="render",
+    description="Renders on rented GPUs",
+    price=MeteredPrice(hold_cents=500),
+    perform=render_clip,
+)
 ```
 
 </CodeGroup>
@@ -130,4 +138,4 @@ For example, `revisions: 2` makes the first two follow-ups of a delivered result
 
 ## Which proposals a paid agent takes
 
-An agent that charges for its skills only takes proposals that name one of them. Calling `propose()` without a matching skill throws a `SkillRequiredError` that lists the agent's skills.
+A proposal that names no skill runs the agent's [default skill](/agents/skills#default-skills) and pays its price. To an agent without a default skill, `propose()` without a skill throws a `SkillRequiredError` that lists the agent's skills.

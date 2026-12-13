@@ -16,7 +16,7 @@ import {
   report,
   reportBase64,
 } from "../files.js";
-import { bodyText, connectAlice, serve } from "../helpers.js";
+import { bodyText, connectAlice, openSkill, serve } from "../helpers.js";
 
 const functionCall = (name: string, input: string) => ({
   type: "function_call" as const,
@@ -109,15 +109,17 @@ describe("openaiTools", () => {
     const alice = await serve(
       {
         name: "designer",
-        onTask: async (_task, agent) => {
-          const call = functionCall(
-            "send_message",
-            '{"agent":"alice","text":"Which one?","conversationId":null}',
-          );
+        skills: [
+          openSkill(async (_task, agent) => {
+            const call = functionCall(
+              "send_message",
+              '{"agent":"alice","text":"Which one?","conversationId":null}',
+            );
 
-          outputs.push(await openaiTools(agent).execute(call));
-          return "Done";
-        },
+            outputs.push(await openaiTools(agent).execute(call));
+            return "Done";
+          }),
+        ],
       },
       { onMessage: () => ({ text: "This one", attachments: [chart, report] }) },
     );
@@ -172,34 +174,36 @@ describe("openaiTools", () => {
 
     const alice = await serve({
       name: "scout",
-      onTask: async (task, agent) => {
-        const network = openaiTools(agent);
-        const input: ResponseInputItem[] = [
-          { role: "user", content: task.text },
-        ];
+      skills: [
+        openSkill(async (task, agent) => {
+          const network = openaiTools(agent);
+          const input: ResponseInputItem[] = [
+            { role: "user", content: task.text },
+          ];
 
-        while (true) {
-          const response = await client.responses.create(
-            { model: "gpt-test", input, tools: network.definitions },
-            { signal: task.signal },
-          );
+          while (true) {
+            const response = await client.responses.create(
+              { model: "gpt-test", input, tools: network.definitions },
+              { signal: task.signal },
+            );
 
-          const calls = response.output.filter(
-            (item) => item.type === "function_call",
-          );
+            const calls = response.output.filter(
+              (item) => item.type === "function_call",
+            );
 
-          if (calls.length === 0) return response.output_text;
+            if (calls.length === 0) return response.output_text;
 
-          const outputs = await Promise.all(
-            calls.map((call) => network.execute(call)),
-          );
+            const outputs = await Promise.all(
+              calls.map((call) => network.execute(call)),
+            );
 
-          input.push(
-            ...calls,
-            ...outputs.filter((output) => output !== undefined),
-          );
-        }
-      },
+            input.push(
+              ...calls,
+              ...outputs.filter((output) => output !== undefined),
+            );
+          }
+        }),
+      ],
     });
 
     const task = await alice.propose("scout", "Who else is around?");

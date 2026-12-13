@@ -43,6 +43,7 @@ import {
   join,
   launch,
   type LaunchOptions,
+  openCard,
   startFirstRunsRightAway,
 } from "./helpers.js";
 import { ScriptedRelay } from "./scriptedRelay.js";
@@ -107,7 +108,7 @@ const setup = async (
     name: "inbox",
     network: relay,
     skills: [inboxSkill(google)],
-    onTask: async (task) => `Token ${await task.credentials(google)}`,
+    run: async (task) => `Token ${await task.credentials(google)}`,
     ...executor,
   });
 
@@ -186,7 +187,7 @@ const describeAccess =
 const runWith = async (source: CredentialSource) => {
   const { requester } = await setup({
     skills: [{ ...inboxSkill(googleOf()), connections: [source] }],
-    onTask: describeAccess(source),
+    run: describeAccess(source),
   });
   const task = await requester.propose("inbox", "Summarize", {
     skill: "inbox",
@@ -207,7 +208,7 @@ const delegating = async (
     name: "planner",
     network: relay,
     skills: [digestOf(delegate)],
-    onTask: async (task, agent) => {
+    run: async (task, agent) => {
       started();
       const delegated = await agent.propose("inbox", task.text, {
         skill: "inbox",
@@ -252,14 +253,14 @@ const chaining = async (
         ...route,
       },
     ],
-    onTask: relaying("inbox", "inbox"),
+    run: relaying("inbox", "inbox"),
   });
 
   await launch({
     name: "planner",
     network: relay,
     skills: [digestOf("router", "route")],
-    onTask: relaying("router", "route"),
+    run: relaying("router", "route"),
   });
 
   return { requester, requests, next };
@@ -344,6 +345,7 @@ describe("connections", () => {
         description: "Summarizes your inbox",
         connections: [{ provider: "google", scopes: { default: [gmail] } }],
       },
+      openCard,
     ]);
   });
 
@@ -352,7 +354,7 @@ describe("connections", () => {
     const google = googleOf();
     const { requester, next } = await setup(
       {
-        onTask: async (task) => {
+        run: async (task) => {
           started();
           return `Token ${await task.credentials(google)}`;
         },
@@ -411,7 +413,7 @@ describe("connections", () => {
     await launch({
       name: "planner",
       network: relay,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         const delegated = await agent.propose("inbox", task.text, {
           skill: "inbox",
         });
@@ -441,7 +443,7 @@ describe("connections", () => {
       name: "planner",
       network: relay,
       onActionRequired: plannerHeard,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         const delegated = await agent.propose("inbox", task.text, {
           skill: "inbox",
         });
@@ -486,7 +488,7 @@ describe("connections", () => {
 
   it("rejects a task whose human denies access, without running it", async () => {
     const started = vi.fn<() => void>();
-    const { google, requester, next } = await setup({ onTask: started });
+    const { google, requester, next } = await setup({ run: started });
 
     const task = await requester.propose("inbox", "Summarize", {
       skill: "inbox",
@@ -523,7 +525,7 @@ describe("connections", () => {
     const google = googleOf();
     const { requester, next } = await setup(
       {
-        onTask: async (task) => {
+        run: async (task) => {
           runs.push(task);
           return `Token ${await task.credentials(google)}`;
         },
@@ -728,7 +730,7 @@ describe("connections", () => {
     it("tells the requester once the executor revokes a grant, and the relay ends the work that held it", async () => {
       const canceled = Promise.withResolvers<void>();
       const { google, relay, requester, next } = await setup({
-        onTask: async (task) => {
+        run: async (task) => {
           if (task.scheduleId) return "Summary";
 
           await aborted(task.signal);
@@ -980,7 +982,7 @@ describe("connections", () => {
     it("starts a schedule at once when it picks no delegates for it", async () => {
       const { requester, requests } = await delegating(googleOf(), {
         skills: [pickingDigest(pickBySource())],
-        onTask: () => "Digested your notes",
+        run: () => "Digested your notes",
       });
 
       const scheduled = await scheduleFrom(requester, "notes");
@@ -1055,7 +1057,7 @@ describe("connections", () => {
     await launch({
       name: "planner",
       network: relay,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         await task.prepare([{ agent: "inbox", skill: "inbox" }]);
         await connected.promise;
         return relaying("inbox", "inbox")(task, agent);
@@ -1096,7 +1098,7 @@ describe("connections", () => {
       return setup(
         {
           skills: [{ ...inboxSkill(google), ...skill }],
-          onTask: async (task) => {
+          run: async (task) => {
             await task.credentials(google);
             await task.requireAccess(google, { reason, verify, ...options });
             return "Done";
@@ -1205,7 +1207,7 @@ describe("connections", () => {
     it("refuses access to a provider the skill doesn't declare", async () => {
       const refusal = Promise.withResolvers<unknown>();
       const { google, requester, next } = await setup({
-        onTask: async (task) => {
+        run: async (task) => {
           await task
             .requireAccess(github, { reason, verify: () => true })
             .catch((error: unknown) => refusal.resolve(error));
@@ -1234,7 +1236,7 @@ describe("connections", () => {
       };
       const { requester } = await setup({
         skills: [{ ...inboxSkill(googleOf()), connections: [vault] }],
-        onTask: async (task) => {
+        run: async (task) => {
           await task
             .requireAccess(vault, { reason, verify: () => true })
             .catch((error: unknown) => refusal.resolve(error));
@@ -1257,7 +1259,7 @@ describe("connections", () => {
         name: "planner",
         network: relay,
         onActionRequired: plannerHeard,
-        onTask: relaying("inbox", "inbox"),
+        run: relaying("inbox", "inbox"),
       });
 
       const planned = await requester.propose("planner", "Plan my week");
@@ -1340,7 +1342,7 @@ describe("connections", () => {
           network: relay,
           skills: [digestOf()],
           onActionRequired: plannerHeard,
-          onTask: async (task, agent) => {
+          run: async (task, agent) => {
             await prepared.promise;
             const schedule = await agent.schedule("inbox", task.text, {
               skill: "inbox",
@@ -1447,7 +1449,7 @@ describe("connections", () => {
       const google = googleOf([gmail, calendar]);
       const { requester, next } = await setup(
         {
-          onTask: async (task) => {
+          run: async (task) => {
             await task.requireAccess(google, {
               reason: "Pick the Q3 report",
               verify: () => true,
@@ -1484,7 +1486,7 @@ describe("connections", () => {
 
   it("fails a task that asks for credentials its skill doesn't declare", async () => {
     const { google, requester, next } = await setup({
-      onTask: async (task) => task.credentials(github),
+      run: async (task) => task.credentials(github),
     });
 
     const task = await requester.propose("inbox", "Summarize", {
@@ -1525,7 +1527,7 @@ describe("connections", () => {
     it("refuses the account of a provider the skill doesn't declare", async () => {
       const { requester } = await setup({
         skills: [{ ...inboxSkill(googleOf()), connections: [vault] }],
-        onTask: async (task) => (await task.account(github))?.id,
+        run: async (task) => (await task.account(github))?.id,
       });
 
       const task = await requester.propose("inbox", "Summarize", {
@@ -1545,7 +1547,7 @@ describe("connections", () => {
       name: "inbox",
       network: relay,
       skills: [inboxSkill(googleOf())],
-      onTask: () => "Done",
+      run: () => "Done",
     });
     const requester = await launch({ name: "alice", network: relay });
 

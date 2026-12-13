@@ -9,12 +9,7 @@ import {
   maxTextArtifactBytes,
   streamFlushMs,
 } from "../src/artifacts.js";
-import type {
-  AgentHandlers,
-  Artifact,
-  Relay,
-  TaskEvent,
-} from "../src/index.js";
+import type { Artifact, Relay, TaskEvent } from "../src/index.js";
 import {
   AgentJamError,
   artifact,
@@ -32,6 +27,7 @@ import {
   launch,
   manualRelay,
   sleep,
+  type TaskRunner,
 } from "./helpers.js";
 
 const largeBytes = () =>
@@ -59,9 +55,9 @@ const expectTextFits = (chunks: { chunk: string }[]) => {
   }
 };
 
-const delegate = async (onTask: NonNullable<AgentHandlers["onTask"]>) => {
+const delegate = async (run: TaskRunner) => {
   const relay = new MemoryRelay();
-  await launch({ name: "worker", network: relay, onTask });
+  await launch({ name: "worker", network: relay, run });
   const alice = await launch({ name: "alice", network: relay });
   return alice.propose("worker", "Go");
 };
@@ -678,13 +674,11 @@ describe("uploaded files", () => {
     id: "p1",
     to: "worker",
     text: "Go",
+    skill: "open",
   } as const;
 
-  const runOn = async (
-    relay: Relay,
-    onTask: NonNullable<AgentHandlers["onTask"]>,
-  ) => {
-    await launch({ name: "worker", network: relay, onTask });
+  const runOn = async (relay: Relay, run: TaskRunner) => {
+    await launch({ name: "worker", network: relay, run });
     const client = await join(relay, card("client"));
     await client.connection.send(propose);
 
@@ -807,9 +801,9 @@ describe("uploaded files", () => {
   it.each([
     ["a byte stream", () => bytes()],
     ["a file", () => new File(["a,b"], "data.csv")],
-  ])("fails %s over a relay that can't store files", async (_label, onTask) => {
+  ])("fails %s over a relay that can't store files", async (_label, run) => {
     const { relay, deliver, sent } = manualRelay();
-    await launch({ name: "worker", network: relay, onTask });
+    await launch({ name: "worker", network: relay, run });
 
     await deliver({ ...propose, from: "client", to: "worker" });
 

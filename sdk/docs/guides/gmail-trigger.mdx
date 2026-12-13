@@ -170,6 +170,7 @@ In Slack, installing the app is the subscription. A Gmail watch, by contrast, la
           description: "Triages each new email",
           connections: [google],
           triggers: { new_email: newEmail },
+          perform: (task) => triageEmails(task),
         },
       ],
     });
@@ -186,6 +187,7 @@ In Slack, installing the app is the subscription. A Gmail watch, by contrast, la
                 description="Triages each new email",
                 connections=[google],
                 triggers={"new_email": new_email},
+                perform=lambda task, context: triage_emails(task),
             )
         ],
     )
@@ -194,32 +196,34 @@ In Slack, installing the app is the subscription. A Gmail watch, by contrast, la
     </CodeGroup>
   </Step>
   <Step title="Read the new emails">
-    Each run reads the mailbox's history since the last saved history id, then saves the new one:
+    The skill's `perform` hands each run to `triageEmails` (`triage_emails` in Python), which reads the mailbox's history since the last saved history id, then saves the new one:
 
     <CodeGroup>
 
     ```ts TypeScript
-    const agent = await inbox.connect({
-      onTask: async (task) => {
-        const { emailAddress } = task.event?.data as { emailAddress: string };
-        const gmail = gmailFor(await task.credentials(google));
+    import type { IncomingTask } from "@agentjam/sdk";
 
-        const { data } = await gmail.users.history.list({
-          userId: "me",
-          startHistoryId: await historyIds.get(emailAddress),
-          historyTypes: ["messageAdded"],
-        });
-        await historyIds.set(emailAddress, data.historyId!);
+    const triageEmails = async (task: IncomingTask) => {
+      const { emailAddress } = task.event?.data as { emailAddress: string };
+      const gmail = gmailFor(await task.credentials(google));
 
-        const messages = data.history?.flatMap((change) => change.messagesAdded ?? []) ?? [];
+      const { data } = await gmail.users.history.list({
+        userId: "me",
+        startHistoryId: await historyIds.get(emailAddress),
+        historyTypes: ["messageAdded"],
+      });
+      await historyIds.set(emailAddress, data.historyId!);
 
-        return triage(messages, gmail);
-      },
-    });
+      const messages = data.history?.flatMap((change) => change.messagesAdded ?? []) ?? [];
+
+      return triage(messages, gmail);
+    };
+
+    const agent = await inbox.connect();
     ```
 
     ```python Python
-    async def triage_emails(task: IncomingTask, agent: Agent) -> str:
+    async def triage_emails(task: IncomingTask) -> str:
         email_address = task.event.data["emailAddress"]
         gmail = gmail_for(await task.credentials(google))
 
@@ -235,7 +239,7 @@ In Slack, installing the app is the subscription. A Gmail watch, by contrast, la
         return await triage(messages, gmail)
 
 
-    agent = await inbox.connect(on_task=triage_emails)
+    agent = await inbox.connect()
     ```
 
     </CodeGroup>

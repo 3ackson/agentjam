@@ -9,7 +9,7 @@ import {
   fromAISDK,
   toModelMessages,
 } from "../../src/adapters/ai.js";
-import type { Agent, IncomingMessage } from "../../src/index.js";
+import type { Agent, IncomingMessage, IncomingTask } from "../../src/index.js";
 import {
   artifact,
   currentTask,
@@ -26,10 +26,12 @@ import {
   report,
 } from "../files.js";
 import {
+  adapted,
   askRequester,
   collect,
   connectAlice,
   launch,
+  openSkill,
   serve,
 } from "../helpers.js";
 import { ScriptedRelay } from "../scriptedRelay.js";
@@ -105,7 +107,10 @@ describe("fromAISDK", () => {
       doStream: textReply("Bonjour", " le monde"),
     });
 
-    const alice = await serve({ name: "translator", ...fromAISDK({ model }) });
+    const alice = await serve({
+      name: "translator",
+      ...adapted(fromAISDK({ model })),
+    });
 
     const task = await alice.propose("translator", "Hello world");
     const events = await collect(task.events());
@@ -127,7 +132,10 @@ describe("fromAISDK", () => {
 
   it("shows the model the task's attachments", async () => {
     const model = new MockLanguageModelV4({ doStream: textReply("Done") });
-    const alice = await serve({ name: "analyst", ...fromAISDK({ model }) });
+    const alice = await serve({
+      name: "analyst",
+      ...adapted(fromAISDK({ model })),
+    });
 
     const task = await alice.propose("analyst", "Summarize these", {
       attachments: [chart, report, notes, archive],
@@ -170,7 +178,7 @@ describe("fromAISDK", () => {
       doStream: [textReply("Long draft"), textReply("Short draft")],
     });
     const network = new ScriptedRelay();
-    await launch({ name: "writer", network, ...fromAISDK({ model }) });
+    await launch({ name: "writer", network, ...adapted(fromAISDK({ model })) });
     const alice = await launch({ name: "alice", network });
 
     const first = await alice.propose("writer", "Draft a post");
@@ -211,7 +219,7 @@ describe("fromAISDK", () => {
       doGenerate: [generated("Bold"), generated("Looks right")],
     });
 
-    await askRequester(fromAISDK({ model }), [
+    await askRequester(adapted(fromAISDK({ model })), [
       { text: "Which style?", attachments: [chart] },
       { text: "And this draft?", attachments: [report] },
     ]);
@@ -243,7 +251,7 @@ describe("fromAISDK", () => {
     });
 
     const alice = await serve(
-      { name: "designer", ...fromAISDK({ model }) },
+      { name: "designer", ...adapted(fromAISDK({ model })) },
       { onMessage: () => ({ text: "This one", attachments: [chart] }) },
     );
 
@@ -284,7 +292,10 @@ describe("fromAISDK", () => {
         return replies.shift() ?? textReply("Out of replies");
       },
     });
-    const alice = await serve({ name: "painter", ...fromAISDK({ model }) });
+    const alice = await serve({
+      name: "painter",
+      ...adapted(fromAISDK({ model })),
+    });
 
     const task = await alice.propose("painter", "Paint the logo");
     await requested.promise;
@@ -312,7 +323,7 @@ describe("fromAISDK", () => {
     });
     const alice = await serve({
       name: "painter",
-      ...fromAISDK({ model, stopWhen: isStepCount(1) }),
+      ...adapted(fromAISDK({ model, stopWhen: isStepCount(1) })),
     });
 
     const task = await alice.propose("painter", "Paint the logo");
@@ -333,7 +344,10 @@ describe("fromAISDK", () => {
         return replies.shift() ?? textReply("Out of replies");
       },
     });
-    const alice = await serve({ name: "painter", ...fromAISDK({ model }) });
+    const alice = await serve({
+      name: "painter",
+      ...adapted(fromAISDK({ model })),
+    });
 
     const task = await alice.propose("painter", "Paint the logo");
     await requested.promise;
@@ -355,7 +369,10 @@ describe("fromAISDK", () => {
       doGenerate: [generated("Hi Alice"), generated("You said hello")],
     });
 
-    const alice = await serve({ name: "assistant", ...fromAISDK({ model }) });
+    const alice = await serve({
+      name: "assistant",
+      ...adapted(fromAISDK({ model })),
+    });
 
     const first = await alice.send("assistant", "Hello");
     const second = await alice.send("assistant", "What did I say?", {
@@ -384,7 +401,7 @@ describe("fromAISDK", () => {
 
     const alice = await serve({
       name: "calculator",
-      ...fromAISDK({ model, tools: { evaluate } }),
+      ...adapted(fromAISDK({ model, tools: { evaluate } })),
     });
 
     const task = await alice.propose("calculator", "Who else is around?");
@@ -392,7 +409,7 @@ describe("fromAISDK", () => {
 
     expect(
       model.doStreamCalls[0]?.tools?.map((definition) => definition.name),
-    ).toEqual(["evaluate", ...networkToolNames]);
+    ).toEqual(["evaluate", ...networkToolNames, "schedule_for_requester"]);
 
     expect(events.slice(0, 2)).toEqual([
       {
@@ -432,7 +449,7 @@ describe("fromAISDK", () => {
 
     const alice = await serve({
       name: "calculator",
-      ...fromAISDK({ model, tools: { evaluate } }),
+      ...adapted(fromAISDK({ model, tools: { evaluate } })),
     });
 
     const task = await alice.propose("calculator", "What's 1 / 0?");
@@ -469,7 +486,7 @@ describe("fromAISDK", () => {
     const alice = await serve({
       name: "writer",
       networkTools: ["deliver_file"],
-      ...fromAISDK({ model }),
+      ...adapted(fromAISDK({ model })),
     });
 
     const task = await alice.propose("writer", "Write a report");
@@ -485,7 +502,7 @@ describe("fromAISDK", () => {
     ]);
     expect(
       model.doStreamCalls[0]?.tools?.map((definition) => definition.name),
-    ).toEqual(["deliver_file"]);
+    ).toEqual(["deliver_file", "schedule_for_requester"]);
   });
 
   it("forwards cancellation to the model call", async () => {
@@ -497,7 +514,10 @@ describe("fromAISDK", () => {
       },
     });
 
-    const alice = await serve({ name: "slow", ...fromAISDK({ model }) });
+    const alice = await serve({
+      name: "slow",
+      ...adapted(fromAISDK({ model })),
+    });
 
     const task = await alice.propose("slow", "Take forever");
     await vi.waitFor(() => expect(signal).toBeDefined());
@@ -517,7 +537,7 @@ describe("fromAISDK", () => {
     await expect(
       serve({
         name: "confused",
-        ...fromAISDK({ model, tools: { send_message: impostor } }),
+        ...adapted(fromAISDK({ model, tools: { send_message: impostor } })),
       }),
     ).rejects.toThrow('already has a tool named "send_message"');
   });
@@ -596,7 +616,7 @@ describe("AI SDK building blocks", () => {
   it("fails the task when the stream reports an error", async () => {
     const alice = await serve({
       name: "worker",
-      onTask: () => aiArtifact(rateLimited()),
+      skills: [openSkill(() => aiArtifact(rateLimited()))],
     });
 
     const task = await alice.propose("worker", "Go");
@@ -647,17 +667,20 @@ describe("AI SDK building blocks", () => {
 
     const alice = await serve({
       name: "researcher",
-      onTask: (task, agent: Agent) =>
-        artifact(
-          answerText(
-            runStreamingAgent({
-              tools: { ...aiTools(agent) },
-              prompt: task.text,
-              abortSignal: task.signal,
-            }),
+      skills: [
+        openSkill((task, agent: Agent) =>
+          artifact(
+            answerText(
+              runStreamingAgent({
+                tools: { ...aiTools(agent) },
+                prompt: task.text,
+                abortSignal: task.signal,
+              }),
+            ),
+            { name: "answer.md", mimeType: "text/markdown" },
           ),
-          { name: "answer.md", mimeType: "text/markdown" },
         ),
+      ],
     });
 
     const task = await alice.propose("researcher", "Research agents");
@@ -693,9 +716,11 @@ describe("fromAISDK screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromAISDK(
-        { model, instructions: "You translate into French" },
-        { screen: { instructions: "Never translate legal documents" } },
+      ...adapted(
+        fromAISDK(
+          { model, instructions: "You translate into French" },
+          { screen: { instructions: "Never translate legal documents" } },
+        ),
       ),
     });
 
@@ -723,7 +748,7 @@ describe("fromAISDK screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromAISDK({ model }, { screen: true }),
+      ...adapted(fromAISDK({ model }, { screen: true })),
     });
 
     const task = await alice.propose("translator", "Hello");
@@ -737,7 +762,7 @@ describe("fromAISDK screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromAISDK({ model }, { screen: { model: cheap } }),
+      ...adapted(fromAISDK({ model }, { screen: { model: cheap } })),
     });
 
     await expect(alice.propose("translator", "File my taxes")).rejects.toThrow(
@@ -751,6 +776,265 @@ describe("fromAISDK screen", () => {
   it("leaves screening off by default", () => {
     const model = new MockLanguageModelV4({ doStream: textReply("Bonjour") });
 
-    expect(fromAISDK({ model })).not.toHaveProperty("screen");
+    expect(fromAISDK({ model }).handlers).not.toHaveProperty("screen");
+  });
+});
+
+describe("fromAISDK openSkill", () => {
+  const shout = {
+    name: "shout",
+    description: "Shouts text",
+    perform: (task: IncomingTask) => task.text.toUpperCase(),
+  };
+
+  it("builds the agent's default skill, named open unless the details name it", () => {
+    const { openSkill: build } = fromAISDK({
+      model: new MockLanguageModelV4({ doStream: textReply("Hi") }),
+    });
+
+    expect(build({ description: "Takes any task" })).toMatchObject({
+      name: "open",
+      description: "Takes any task",
+      default: true,
+    });
+    expect(build({ name: "chat", description: "Chats" })).toMatchObject({
+      name: "chat",
+      default: true,
+    });
+  });
+
+  it("lets the model run the agent's other skills as subtasks of its task", async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        toolCall("run_skill", { skill: "shout", task: "hello", input: null }),
+        textReply("Shouted"),
+      ],
+    });
+    const { handlers, openSkill: build } = fromAISDK({ model });
+    const network = new MemoryRelay();
+    const executed: IncomingTask[] = [];
+    const shouter = await launch({
+      name: "shouter",
+      network,
+      ...handlers,
+      skills: [
+        build({ description: "Takes any task" }),
+        {
+          ...shout,
+          perform: (task) => {
+            executed.push(task);
+            return shout.perform(task);
+          },
+        },
+      ],
+    });
+    const alice = await launch({ name: "alice", network });
+
+    const task = await alice.propose("shouter", "Shout hello");
+
+    await expect(task.result()).resolves.toMatchObject([{ text: "Shouted" }]);
+    expect(
+      model.doStreamCalls[0]?.tools?.map((definition) => definition.name),
+    ).toEqual([...networkToolNames, "run_skill", "schedule_for_requester"]);
+    expect(model.doStreamCalls[1]?.prompt.at(-1)).toMatchObject({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolName: "run_skill",
+          output: {
+            value: [{ type: "text", text: expect.stringContaining("HELLO") }],
+          },
+        },
+      ],
+    });
+    expect(executed).toMatchObject([
+      { from: shouter.name, skill: "shout", principal: "guest:alice" },
+    ]);
+  });
+
+  it("ends a task with an output schema by asking the model for the output it describes", async () => {
+    const outputSchema = {
+      type: "object",
+      properties: { greeting: { type: "string" } },
+      required: ["greeting"],
+    };
+    const model = new MockLanguageModelV4({
+      doStream: textReply("Bonjour"),
+      doGenerate: generated(JSON.stringify({ greeting: "Bonjour" })),
+    });
+    const alice = await serve({
+      name: "translator",
+      ...adapted(fromAISDK({ model })),
+    });
+
+    const task = await alice.propose("translator", "Say hello in French", {
+      outputSchema,
+    });
+
+    await expect(task.result()).resolves.toMatchObject([{ text: "Bonjour" }]);
+    await expect(task.getOutput()).resolves.toEqual({ greeting: "Bonjour" });
+    expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain(
+      JSON.stringify(JSON.stringify(outputSchema)).slice(1, -1),
+    );
+    expect(model.doGenerateCalls[0]?.responseFormat).toMatchObject({
+      type: "json",
+      schema: outputSchema,
+      name: "output",
+    });
+    expect(JSON.stringify(model.doGenerateCalls[0]?.prompt)).toContain(
+      "<answer>",
+    );
+  });
+
+  it("fails a task whose model answers its output schema with something other than an object", async () => {
+    const model = new MockLanguageModelV4({
+      doStream: textReply("Bonjour"),
+      doGenerate: generated(JSON.stringify(["Bonjour"])),
+    });
+    const alice = await serve({
+      name: "translator",
+      ...adapted(fromAISDK({ model })),
+    });
+
+    const task = await alice.propose("translator", "Say hello in French", {
+      outputSchema: { type: "array" },
+    });
+
+    await expect(task.result()).rejects.toThrow(
+      "The model's structured output isn't a JSON object",
+    );
+  });
+
+  it("lets the model start a schedule for the task's requester", async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        toolCall("schedule_for_requester", {
+          task: "Shout the news",
+          skill: "shout",
+          cron: "0 9 * * *",
+        }),
+        textReply("Scheduled"),
+      ],
+    });
+    const { handlers, openSkill: build } = fromAISDK({ model });
+    const network = new MemoryRelay();
+    await launch({
+      name: "shouter",
+      network,
+      ...handlers,
+      skills: [build({ description: "Takes any task" }), shout],
+    });
+    const alice = await launch({ name: "alice", network });
+
+    const task = await alice.propose("shouter", "Shout the news each morning");
+    const schedules = await task.getSchedules();
+
+    expect(schedules.map(({ id }) => id)).toEqual([`${task.id}:schedule:1`]);
+    expect(model.doStreamCalls[1]?.prompt.at(-1)).toMatchObject({
+      content: [
+        {
+          toolName: "schedule_for_requester",
+          output: {
+            value: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  scheduleId: `${task.id}:schedule:1`,
+                  skill: "shout",
+                  requiresAction: false,
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  it("tells the model why a schedule for the requester was refused", async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        toolCall("schedule_for_requester", { task: "Shout", skill: "shout" }),
+        textReply("Couldn't"),
+      ],
+    });
+    const { handlers, openSkill: build } = fromAISDK({ model });
+    const network = new MemoryRelay();
+    await launch({
+      name: "shouter",
+      network,
+      ...handlers,
+      skills: [build({ description: "Takes any task" }), shout],
+    });
+    const alice = await launch({ name: "alice", network });
+
+    const task = await alice.propose("shouter", "Shout each morning");
+    await task.result();
+
+    expect(model.doStreamCalls[1]?.prompt.at(-1)).toMatchObject({
+      content: [
+        {
+          toolName: "schedule_for_requester",
+          output: {
+            value: [
+              {
+                type: "text",
+                text: "Error: Pass exactly one of cron and trigger",
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  it("offers the model run_skill only for the skills runnableSkills lists", async () => {
+    const model = new MockLanguageModelV4({ doStream: textReply("Hi") });
+    const { handlers, openSkill: build } = fromAISDK({ model });
+    const open = build({
+      description: "Takes any task",
+      runnableSkills: ["shout"],
+    });
+    const network = new MemoryRelay();
+    await launch({
+      name: "shouter",
+      network,
+      ...handlers,
+      skills: [
+        open,
+        shout,
+        { ...shout, name: "whisper", description: "Whispers text" },
+      ],
+    });
+    const alice = await launch({ name: "alice", network });
+
+    const task = await alice.propose("shouter", "Say hi");
+    await task.result();
+    const runSkill = model.doStreamCalls[0]?.tools?.find(
+      (definition) => definition.name === "run_skill",
+    );
+
+    expect(open).not.toHaveProperty("runnableSkills");
+    expect(runSkill).toMatchObject({
+      inputSchema: {
+        properties: { skill: { enum: ["shout"] } },
+      },
+    });
+  });
+
+  it("offers the model no run_skill when the default skill is the agent's only one", async () => {
+    const model = new MockLanguageModelV4({ doStream: textReply("Hi") });
+    const alice = await serve({
+      name: "greeter",
+      ...adapted(fromAISDK({ model })),
+    });
+
+    const task = await alice.propose("greeter", "Say hi");
+    await task.result();
+
+    expect(
+      model.doStreamCalls[0]?.tools?.map((definition) => definition.name),
+    ).toEqual([...networkToolNames, "schedule_for_requester"]);
   });
 });

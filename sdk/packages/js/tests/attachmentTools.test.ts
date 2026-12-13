@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Agent, IncomingTask, ScheduleOptions } from "../src/index.js";
 import { MemoryRelay } from "../src/index.js";
 import { chart, notes } from "./files.js";
-import { launch, type LaunchOptions } from "./helpers.js";
+import { launch, type LaunchOptions, openSkill } from "./helpers.js";
 
 const parse = (output: string) => JSON.parse(output) as Record<string, unknown>;
 
@@ -26,24 +26,28 @@ const setup = async (
   await launch({
     name: "analyst",
     network: relay,
-    onTask: async (task) => {
-      for (const file of task.attachments) {
-        received.push({ name: file.name, text: await file.text() });
-      }
+    skills: [
+      openSkill(async (task) => {
+        for (const file of task.attachments) {
+          received.push({ name: file.name, text: await file.text() });
+        }
 
-      return "Analyzed";
-    },
+        return "Analyzed";
+      }),
+    ],
   });
 
   await launch({
     name: "writer",
     network: relay,
-    onTask: () => [
-      new File(["Draft 1"], "draft.md", { type: "text/markdown" }),
+    skills: [
+      openSkill(() => [
+        new File(["Draft 1"], "draft.md", { type: "text/markdown" }),
+      ]),
     ],
   });
 
-  await launch({ name: "planner", network: relay, onTask: work });
+  await launch({ name: "planner", network: relay, skills: [openSkill(work)] });
   const requester = await launch({ name: "alice", network: relay, ...alice });
 
   return { received, requester };

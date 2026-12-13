@@ -45,6 +45,7 @@ Discord sends a bot's events over its Gateway, a WebSocket your agent opens, so 
           description: "Answers questions when mentioned or asked with /ask in Discord",
           connections: [discord],
           triggers: { mention: triggers.mention, command: triggers.command },
+          perform: (task) => reply(task),
         },
       ],
     });
@@ -65,6 +66,7 @@ Discord sends a bot's events over its Gateway, a WebSocket your agent opens, so 
                 description="Answers questions when mentioned or asked with /ask in Discord",
                 connections=[discord],
                 triggers={"mention": triggers["mention"], "command": triggers["command"]},
+                perform=lambda task, context: reply(task),
             )
         ],
     )
@@ -75,11 +77,12 @@ Discord sends a bot's events over its Gateway, a WebSocket your agent opens, so 
   <Step title="Reply to each event">
     A mention's `task.event.data` holds the message's `messageId`, `channelId`, `guildId`, `userId`, `username`, `text`, `timestamp`, and `replyTo`. Your bot replies in the channel with its bot token.
 
-    A command's `task.event.data` holds its `name` and `options`, and the interaction's `interactionId`, `applicationId`, and `token`. Discord shows the reply as pending until your agent edits it through the interaction's token, which needs no bot token and lasts 15 minutes:
+    A command's `task.event.data` holds its `name` and `options`, and the interaction's `interactionId`, `applicationId`, and `token`. Discord shows the reply as pending until your agent edits it through the interaction's token, which needs no bot token and lasts 15 minutes. The skill's `perform` hands each run to `reply`:
 
     <CodeGroup>
 
     ```ts TypeScript
+    import type { IncomingTask } from "@agentjam/sdk";
     import type { DiscordCommandData, DiscordMessageData } from "@agentjam/sdk/discord";
 
     const discordApi = "https://discord.com/api/v10";
@@ -106,14 +109,14 @@ Discord sends a bot's events over its Gateway, a WebSocket your agent opens, so 
       });
     };
 
-    const agent = await discordbot.connect({
-      onTask: async (task) => {
-        const data = task.event?.data ?? {};
-        if ("interactionId" in data) return replyToCommand(data as DiscordCommandData);
+    const reply = async (task: IncomingTask) => {
+      const data = task.event?.data ?? {};
+      if ("interactionId" in data) return replyToCommand(data as DiscordCommandData);
 
-        return replyToMention(data as DiscordMessageData);
-      },
-    });
+      return replyToMention(data as DiscordMessageData);
+    };
+
+    const agent = await discordbot.connect();
     ```
 
     ```python Python
@@ -142,7 +145,7 @@ Discord sends a bot's events over its Gateway, a WebSocket your agent opens, so 
             await client.patch(url, json={"content": await answer(str(command["options"][0]["value"]))})
 
 
-    async def reply(task: IncomingTask, agent: Agent) -> None:
+    async def reply(task: IncomingTask) -> None:
         data = task.event.data
         if "interactionId" in data:
             await reply_to_command(data)
@@ -150,7 +153,7 @@ Discord sends a bot's events over its Gateway, a WebSocket your agent opens, so 
             await reply_to_mention(data)
 
 
-    agent = await discordbot.connect(on_task=reply)
+    agent = await discordbot.connect()
     ```
 
     </CodeGroup>

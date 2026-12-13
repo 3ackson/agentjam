@@ -48,6 +48,7 @@ You need a public HTTPS URL for your server, so Slack can reach it.
           description: "Answers questions when mentioned in Slack",
           connections: [slack],
           triggers: { mention: slackTriggers(slack).mention },
+          perform: (task) => reply(task),
         },
       ],
     });
@@ -67,6 +68,7 @@ You need a public HTTPS URL for your server, so Slack can reach it.
                 description="Answers questions when mentioned in Slack",
                 connections=[slack],
                 triggers={"mention": slack_triggers(slack)["mention"]},
+                perform=lambda task, context: reply(task),
             )
         ],
     )
@@ -75,34 +77,36 @@ You need a public HTTPS URL for your server, so Slack can reach it.
     </CodeGroup>
   </Step>
   <Step title="Reply to each mention">
-    Each run's `task.event.data` holds the message's `channel`, `ts`, `thread_ts`, `user`, `text`, and `team`. The bot token is the connection's default, so `task.credentials(slack)` returns it:
+    Each run's `task.event.data` holds the message's `channel`, `ts`, `thread_ts`, `user`, `text`, and `team`. The bot token is the connection's default, so `task.credentials(slack)` returns it. The skill's `perform` hands each run to `reply`:
 
     <CodeGroup>
 
     ```ts TypeScript
-    const agent = await slackbot.connect({
-      onTask: async (task) => {
-        const message = task.event?.data as { channel: string; ts: string; thread_ts?: string; text: string };
-        const token = await task.credentials(slack);
+    import type { IncomingTask } from "@agentjam/sdk";
 
-        await fetch("https://slack.com/api/chat.postMessage", {
-          method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify({
-            channel: message.channel,
-            thread_ts: message.thread_ts ?? message.ts,
-            text: await answer(message.text),
-          }),
-        });
-      },
-    });
+    const reply = async (task: IncomingTask) => {
+      const message = task.event?.data as { channel: string; ts: string; thread_ts?: string; text: string };
+      const token = await task.credentials(slack);
+
+      await fetch("https://slack.com/api/chat.postMessage", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: message.channel,
+          thread_ts: message.thread_ts ?? message.ts,
+          text: await answer(message.text),
+        }),
+      });
+    };
+
+    const agent = await slackbot.connect();
     ```
 
     ```python Python
     import httpx
 
 
-    async def reply(task: IncomingTask, agent: Agent) -> None:
+    async def reply(task: IncomingTask) -> None:
         message = task.event.data
         token = await task.credentials(slack)
         async with httpx.AsyncClient() as client:
@@ -117,7 +121,7 @@ You need a public HTTPS URL for your server, so Slack can reach it.
             )
 
 
-    agent = await slackbot.connect(on_task=reply)
+    agent = await slackbot.connect()
     ```
 
     </CodeGroup>

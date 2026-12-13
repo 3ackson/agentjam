@@ -622,7 +622,7 @@ const fetchOmitted = async (token: string, url: string, pick?: string) => {
  * Reads the GitHub webhook event that started a run of one of `githubTriggers()`' event triggers. When its payload
  * was too large to carry whole, it fetches the fields left out with the schedule's token through `connection`.
  *
- * @param task The run, as `onTask` receives it.
+ * @param task The run, as its skill's `perform` receives it.
  * @param connection The skill's GitHub connection.
  * @returns The event, with every field GitHub still has back in its `payload`.
  * @throws {AgentJamError} If the run didn't start on a GitHub webhook event, or GitHub refused a request.

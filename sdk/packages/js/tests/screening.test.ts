@@ -61,7 +61,7 @@ const serveScreened = async (
     name: "translator",
     skills,
     network,
-    onTask: () => "Bonjour",
+    run: () => "Bonjour",
     screen: { judge },
     ...options,
   });
@@ -232,7 +232,7 @@ describe("screen", () => {
       name: "translator",
       skills,
       network: relay,
-      onTask: () => "Bonjour",
+      run: () => "Bonjour",
       screen: { judge },
     });
 
@@ -257,7 +257,7 @@ describe("screen", () => {
       name: "translator",
       skills,
       network: relay,
-      onTask: () => "Bonjour",
+      run: () => "Bonjour",
       screen: { judge },
     });
 
@@ -267,6 +267,7 @@ describe("screen", () => {
       from: "alice",
       to: "translator",
       text: "File my taxes",
+      skill: "open",
     };
 
     await deliver(offer);
@@ -287,7 +288,7 @@ describe("screen", () => {
       network,
       onProposal: (incoming, { agent }) =>
         screenProposal(incoming, agent, { judge }),
-      onTask: () => "Bonjour",
+      run: () => "Bonjour",
     });
 
     const alice = await launch({ name: "alice", network });

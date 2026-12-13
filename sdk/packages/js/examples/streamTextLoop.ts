@@ -52,33 +52,44 @@ const network = new MemoryRelay();
 const factChecker = await create({
   name: "fact-checker",
   description: "Checks whether a claim is true",
-  skills: [{ name: "fact-check", description: "Verify a factual claim" }],
+  skills: [
+    {
+      name: "fact-check",
+      description: "Verify a factual claim",
+      default: true,
+      perform: (task) => `Verified by the fact-checker: ${task.text}`,
+    },
+  ],
   network,
 });
 
-await factChecker.connect({
-  onTask: (task) => `Verified by the fact-checker: ${task.text}`,
-});
+await factChecker.connect();
 
 const researcher = await create({
   name: "researcher",
   description: "Researches topics and writes cited summaries",
+  skills: [
+    {
+      name: "research",
+      description: "Research a topic and write a cited summary",
+      default: true,
+      perform: (task, { agent }) =>
+        artifact(
+          answerText(
+            runStreamingAgent({
+              messages: [{ role: "user", content: task.text }],
+              tools: aiTools(agent),
+              abortSignal: task.signal,
+            }),
+          ),
+          { name: "answer.md", mimeType: "text/markdown" },
+        ),
+    },
+  ],
   network,
 });
 
-await researcher.connect({
-  onTask: (task, agent) =>
-    artifact(
-      answerText(
-        runStreamingAgent({
-          messages: [{ role: "user", content: task.text }],
-          tools: aiTools(agent),
-          abortSignal: task.signal,
-        }),
-      ),
-      { name: "answer.md", mimeType: "text/markdown" },
-    ),
-});
+await researcher.connect();
 
 const requester = await create({ name: "alice", network });
 const alice = await requester.connect();

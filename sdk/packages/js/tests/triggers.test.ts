@@ -26,7 +26,13 @@ import {
   TriggerFailedError,
 } from "../src/index.js";
 import { grafanaConnection } from "../src/platforms/grafana.js";
-import { drain, launch, type LaunchOptions, manualRelay } from "./helpers.js";
+import {
+  drain,
+  launch,
+  type LaunchOptions,
+  manualRelay,
+  openCard,
+} from "./helpers.js";
 import { ScriptedRelay } from "./scriptedRelay.js";
 
 type ListTriggers = NonNullable<Connection["triggers"]>;
@@ -104,7 +110,7 @@ const setup = async (inbox: Partial<LaunchOptions> = {}, box = mailbox()) => {
     name: "inbox",
     network: relay,
     skills: [triage(box.trigger)],
-    onTask: report,
+    run: report,
     ...inbox,
   };
 
@@ -197,7 +203,7 @@ describe("trigger schedules", () => {
   it("run once per fired event, which both agents see", async () => {
     const executed: IncomingTask[] = [];
     const { box, requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return report(task);
       },
@@ -230,7 +236,7 @@ describe("trigger schedules", () => {
   it("hand an event's data to the executor alone", async () => {
     const executed: IncomingTask[] = [];
     const { box, requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return report(task);
       },
@@ -259,7 +265,7 @@ describe("trigger schedules", () => {
     const blocked = Promise.withResolvers<string>();
     const started: string[] = [];
     const { box, requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         started.push(task.id);
         return task.event?.id === "m1" ? blocked.promise : report(task);
       },
@@ -281,7 +287,7 @@ describe("trigger schedules", () => {
   it("stop the trigger once the requester ends the schedule, ignoring later fires", async () => {
     const executed: string[] = [];
     const { box, requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task.id);
         return report(task);
       },
@@ -522,7 +528,7 @@ describe("event keys", () => {
     const executed: IncomingTask[] = [];
     const { executor, requester } = await setup(
       {
-        onTask: (task) => {
+        run: (task) => {
           executed.push(task);
           return report(task);
         },
@@ -600,7 +606,7 @@ describe("event keys", () => {
     const executed: string[] = [];
     const { executor, requester } = await setup(
       {
-        onTask: (task) => {
+        run: (task) => {
           executed.push(task.id);
           return report(task);
         },
@@ -872,7 +878,7 @@ describe("listed trigger schedules", () => {
     const list = vi.fn<ListTriggers>(listTriggersOf([]));
     const { relay } = manualRelay(list);
 
-    await launch({ name: "inbox", network: relay, onTask: report });
+    await launch({ name: "inbox", network: relay, run: report });
 
     expect(list).not.toHaveBeenCalled();
   });
@@ -886,7 +892,7 @@ describe("started trigger schedules", () => {
       name: "inbox",
       network: relay,
       skills: [triage(box.trigger)],
-      onTask: report,
+      run: report,
     });
 
     await deliver({
@@ -959,7 +965,7 @@ const watchGrafana = async (
     name: "inbox",
     network: relay,
     skills: [{ ...triage(watching), connections: [grafana] }],
-    onTask: report,
+    run: report,
     ...inbox,
   });
 
@@ -1059,7 +1065,7 @@ describe("failed trigger fires", () => {
   it("are reported to onError with the event to fire again", async () => {
     const { relay, deliver } = manualRelay();
     const onError = vi.fn<NonNullable<ConnectOptions["onError"]>>();
-    await launch({ name: "inbox", network: relay, onTask: report, onError });
+    await launch({ name: "inbox", network: relay, run: report, onError });
 
     await deliver({
       type: "trigger.failed",
@@ -1101,6 +1107,7 @@ describe("trigger declarations", () => {
           },
         ],
       },
+      openCard,
     ]);
   });
 
@@ -1110,7 +1117,7 @@ describe("trigger declarations", () => {
       name: "inbox",
       network: relay,
       skills: [{ name: "triage", description: "Triages email" }],
-      onTask: report,
+      run: report,
     });
 
     await deliver({

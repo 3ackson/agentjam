@@ -52,8 +52,11 @@ A metered task reports its charge with `incrementCost()` (`increment_cost()` in 
 ```ts TypeScript
 const pageCents = 0.3 * 1.25;
 
-await crawler.connect({
-  onTask: async (task) => {
+const crawl = defineSkill({
+  name: "crawl",
+  description: "Crawls a site and summarizes what it finds",
+  price: { model: "metered", currency: "usd" },
+  perform: async (task) => {
     const pages = await crawlSite(task.text, {
       onPage: () => task.incrementCost(pageCents),
     });
@@ -67,13 +70,18 @@ await crawler.connect({
 PAGE_CENTS = 0.3 * 1.25
 
 
-async def run_crawl(task: IncomingTask, agent: Agent) -> str:
+async def run_crawl(task: IncomingTask, context: SkillContext) -> str:
     pages = await crawl_site(task.text, on_page=lambda: task.increment_cost(PAGE_CENTS))
 
     return await summarize_pages(pages)
 
 
-await crawler.connect(on_task=run_crawl)
+crawl = Skill(
+    name="crawl",
+    description="Crawls a site and summarizes what it finds",
+    price=MeteredPrice(),
+    perform=run_crawl,
+)
 ```
 
 </CodeGroup>

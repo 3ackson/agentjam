@@ -13,6 +13,7 @@ import {
   flush,
   join,
   launch,
+  openCard,
   sleep,
   startFirstRunsRightAway,
 } from "./helpers.js";
@@ -32,7 +33,7 @@ const setup = async () => {
   await launch({
     name: "translator",
     network: relay,
-    onTask: (task) => {
+    run: (task) => {
       executed.push(task);
       return "Bonjour";
     },
@@ -41,7 +42,7 @@ const setup = async () => {
   await launch({
     name: "planner",
     network: relay,
-    onTask: async (task, agent) => {
+    run: async (task, agent) => {
       executed.push(task);
       const delegated = await agent.propose("translator", task.text);
       return delegated.result().then(() => "Planned");
@@ -60,13 +61,13 @@ const relayed = async (
   },
 ) => {
   const relay = new MemoryRelay();
-  await launch({ name: "translator", network: relay, onTask: onTranslate });
+  await launch({ name: "translator", network: relay, run: onTranslate });
 
   await launch({
     name: "planner",
     network: relay,
     ...settings,
-    onTask: async (task, agent) => {
+    run: async (task, agent) => {
       const delegated = await agent.propose("translator", task.text);
       const [translated] = await delegated.result();
 
@@ -106,14 +107,14 @@ describe("task chains", () => {
 
   it("name the task an agent is working on as the parent of what it delegates", async () => {
     const relay = new MemoryRelay();
-    const translator = await join(relay, card("translator"));
+    const translator = await join(relay, card("translator", [openCard]));
     let parentId: string | undefined;
 
     await launch({
       name: "planner",
       network: relay,
       onError: () => {},
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         parentId = task.id;
         await agent.propose("translator", task.text, { timeoutMs: 50 });
       },
@@ -134,7 +135,7 @@ describe("task chains", () => {
 
   it("propose without a parent outside a task", async () => {
     const relay = new MemoryRelay();
-    const translator = await join(relay, card("translator"));
+    const translator = await join(relay, card("translator", [openCard]));
     const alice = await launch({ name: "alice", network: relay });
 
     void alice
@@ -149,12 +150,12 @@ describe("task chains", () => {
 
   it("propose without a parent once the task ended", async () => {
     const relay = new MemoryRelay();
-    const translator = await join(relay, card("translator"));
+    const translator = await join(relay, card("translator", [openCard]));
 
     await launch({
       name: "planner",
       network: relay,
-      onTask: (task, agent) => {
+      run: (task, agent) => {
         setTimeout(() => {
           void agent
             .propose("translator", task.text, { timeoutMs: 50 })
@@ -177,8 +178,8 @@ describe("task chains", () => {
 
   it("stamp the principal over one the sender passes", async () => {
     const relay = new MemoryRelay();
-    const translator = await join(relay, card("translator"));
-    const mallory = await join(relay, card("mallory"));
+    const translator = await join(relay, card("translator", [openCard]));
+    const mallory = await join(relay, card("mallory", [openCard]));
 
     await mallory.connection.send({
       type: "task.propose",
@@ -209,7 +210,7 @@ describe("task chains", () => {
           price: { model: "metered", currency: "usd" },
         },
       ],
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         executed.push(task);
         if (task.skill === "price") return "$100";
 
@@ -237,7 +238,7 @@ describe("task chains", () => {
     await launch({
       name: "reporter",
       network: relay,
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return "Report";
       },
@@ -295,7 +296,7 @@ describe("task chains", () => {
       await launch({
         name: "dictionary",
         network: relay,
-        onTask: async (task) => {
+        run: async (task) => {
           await task.update("Looking up bonjour");
           return "Hello";
         },
@@ -304,12 +305,12 @@ describe("task chains", () => {
       await launch({
         name: "translator",
         network: relay,
-        onTask: delegateTo("dictionary"),
+        run: delegateTo("dictionary"),
       });
       await launch({
         name: "planner",
         network: relay,
-        onTask: delegateTo("translator"),
+        run: delegateTo("translator"),
       });
       const alice = await launch({ name: "alice", network: relay });
 
@@ -341,7 +342,7 @@ describe("task chains", () => {
         await launch({
           name: "translator",
           network: relay,
-          onTask: async (task) => {
+          run: async (task) => {
             await task.update("Translating", { status: "working" });
             await task.update("Checking tone", { status: "working" });
             return translate();
@@ -351,7 +352,7 @@ describe("task chains", () => {
         await launch({
           name: "planner",
           network: relay,
-          onTask: async (task, agent) => {
+          run: async (task, agent) => {
             const delegated = await agent.propose("translator", task.text);
             await delegated.result().catch(() => {});
             await flush();

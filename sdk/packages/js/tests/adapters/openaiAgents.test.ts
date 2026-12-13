@@ -31,6 +31,7 @@ import {
 } from "../files.js";
 import {
   aborted,
+  adapted,
   askRequester,
   collect,
   connectAlice,
@@ -118,7 +119,7 @@ describe("fromOpenAIAgents", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromOpenAIAgents(translator),
+      ...adapted(fromOpenAIAgents(translator)),
     });
 
     const task = await alice.propose("translator", "Hello world");
@@ -139,7 +140,7 @@ describe("fromOpenAIAgents", () => {
     const analyst = new OpenAIAgent({ name: "analyst", model });
     const alice = await serve({
       name: "analyst",
-      ...fromOpenAIAgents(analyst),
+      ...adapted(fromOpenAIAgents(analyst)),
     });
 
     const task = await alice.propose("analyst", "Summarize these", {
@@ -197,7 +198,7 @@ describe("fromOpenAIAgents", () => {
     ]);
 
     const assistant = new OpenAIAgent({ name: "assistant", model });
-    await askRequester(fromOpenAIAgents(assistant), [
+    await askRequester(adapted(fromOpenAIAgents(assistant)), [
       { text: "Which style?", attachments: [chart] },
       { text: "And this draft?", attachments: [report] },
     ]);
@@ -233,7 +234,7 @@ describe("fromOpenAIAgents", () => {
 
     const designer = new OpenAIAgent({ name: "designer", model });
     const alice = await serve(
-      { name: "designer", ...fromOpenAIAgents(designer) },
+      { name: "designer", ...adapted(fromOpenAIAgents(designer)) },
       { onMessage: () => ({ text: "This one", attachments: [chart] }) },
     );
 
@@ -271,7 +272,7 @@ describe("fromOpenAIAgents", () => {
     const assistant = new OpenAIAgent({ name: "assistant", model });
     const alice = await serve({
       name: "assistant",
-      ...fromOpenAIAgents(assistant),
+      ...adapted(fromOpenAIAgents(assistant)),
     });
 
     const first = await alice.send("assistant", "Hello");
@@ -297,7 +298,7 @@ describe("fromOpenAIAgents", () => {
 
     const alice = await serve({
       name: "calculator",
-      ...fromOpenAIAgents(calculator),
+      ...adapted(fromOpenAIAgents(calculator)),
     });
 
     const reply = await alice.send("calculator", "What is 2 + 2?");
@@ -326,7 +327,7 @@ describe("fromOpenAIAgents", () => {
 
     const alice = await serve({
       name: "calculator",
-      ...fromOpenAIAgents(calculator),
+      ...adapted(fromOpenAIAgents(calculator)),
     });
 
     const task = await alice.propose("calculator", "Who else is around?");
@@ -334,7 +335,7 @@ describe("fromOpenAIAgents", () => {
 
     expect(
       model.requests[0]?.tools.map((definition) => definition.name),
-    ).toEqual(["evaluate", ...networkToolNames]);
+    ).toEqual(["evaluate", ...networkToolNames, "schedule_for_requester"]);
 
     expect(events.slice(0, 2)).toEqual([
       {
@@ -372,7 +373,10 @@ describe("fromOpenAIAgents", () => {
     };
 
     const slow = new OpenAIAgent({ name: "slow", model });
-    const alice = await serve({ name: "slow", ...fromOpenAIAgents(slow) });
+    const alice = await serve({
+      name: "slow",
+      ...adapted(fromOpenAIAgents(slow)),
+    });
 
     const task = await alice.propose("slow", "Take forever");
     await vi.waitFor(() => expect(signal).toBeDefined());
@@ -403,7 +407,7 @@ describe("fromOpenAIAgents", () => {
 
     const alice = await serve({
       name: "careful",
-      ...fromOpenAIAgents(careful),
+      ...adapted(fromOpenAIAgents(careful)),
     });
 
     const task = await alice.propose("careful", "Ship it");
@@ -420,7 +424,10 @@ describe("fromOpenAIAgents", () => {
       model: new ScriptedModel([]),
     });
 
-    const alice = await serve({ name: "broken", ...fromOpenAIAgents(broken) });
+    const alice = await serve({
+      name: "broken",
+      ...adapted(fromOpenAIAgents(broken)),
+    });
 
     const task = await alice.propose("broken", "Go");
 
@@ -442,7 +449,7 @@ describe("fromOpenAIAgents", () => {
     });
 
     await expect(
-      serve({ name: "confused", ...fromOpenAIAgents(confused) }),
+      serve({ name: "confused", ...adapted(fromOpenAIAgents(confused)) }),
     ).rejects.toThrow('already has a tool named "delegate_task"');
   });
 });
@@ -523,7 +530,7 @@ describe("fromOpenAIAgents screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromOpenAIAgents(translator, { screen: true }),
+      ...adapted(fromOpenAIAgents(translator, { screen: true })),
     });
 
     await expect(
@@ -551,7 +558,7 @@ describe("fromOpenAIAgents screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromOpenAIAgents(translator, { screen: { model: cheap } }),
+      ...adapted(fromOpenAIAgents(translator, { screen: { model: cheap } })),
     });
 
     const task = await alice.propose("translator", "Hello");
@@ -559,5 +566,38 @@ describe("fromOpenAIAgents screen", () => {
     expect(await task.result()).toMatchObject([{ text: "Bonjour" }]);
     expect(cheap.requests).toHaveLength(1);
     expect(model.requests).toHaveLength(1);
+  });
+});
+
+describe("fromOpenAIAgents output schemas", () => {
+  it("end the task with a run whose output follows the requester's schema", async () => {
+    const outputSchema = {
+      type: "object",
+      properties: { greeting: { type: "string" } },
+      required: ["greeting"],
+    };
+    const model = new ScriptedModel([
+      [message("Bonjour")],
+      [message(JSON.stringify({ greeting: "Bonjour" }))],
+    ]);
+    const translator = new OpenAIAgent({ name: "translator", model });
+    const alice = await serve({
+      name: "translator",
+      ...adapted(fromOpenAIAgents(translator)),
+    });
+
+    const task = await alice.propose("translator", "Say hello in French", {
+      outputSchema,
+    });
+
+    await expect(task.result()).resolves.toMatchObject([{ text: "Bonjour" }]);
+    await expect(task.getOutput()).resolves.toEqual({ greeting: "Bonjour" });
+    expect(model.requests[1]?.tools).toEqual([]);
+    expect(model.requests[1]?.outputType).toMatchObject({
+      type: "json_schema",
+      name: "output",
+      strict: false,
+      schema: outputSchema,
+    });
   });
 });

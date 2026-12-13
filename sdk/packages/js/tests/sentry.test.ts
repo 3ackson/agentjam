@@ -283,12 +283,12 @@ describe("a Sentry agent", () => {
             watermarks: new MemoryWatermarkStore(),
           }),
           connections: [sentryAccount],
+          perform: (task: IncomingTask) => {
+            executed.push(task);
+            return "Fixed";
+          },
         },
       ],
-      onTask: (task: IncomingTask) => {
-        executed.push(task);
-        return "Fixed";
-      },
     };
 
     const first = await launch(options);

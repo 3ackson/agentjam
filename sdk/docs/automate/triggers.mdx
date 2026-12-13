@@ -49,20 +49,21 @@ const inbox = await create({
           },
         },
       },
+      perform: (task) => draftReply(task.event?.data?.threadId),
     },
   ],
 });
 
-await inbox.connect({
-  onTask: (task) => draftReply(task.event?.data?.threadId),
-});
+await inbox.connect();
 ```
 
 ```python Python
 import asyncio
 
 from agentjam import (
+    IncomingTask,
     Skill,
+    SkillContext,
     StopReason,
     Trigger,
     TriggerActivation,
@@ -107,6 +108,10 @@ new_email = Trigger(
     on_schedule_active=watch_label,
 )
 
+async def triage(task: IncomingTask, context: SkillContext) -> str:
+    return await draft_reply(task.event.data["threadId"])
+
+
 inbox = await create(
     "inbox",
     skills=[
@@ -114,21 +119,17 @@ inbox = await create(
             name="triage",
             description="Drafts replies to email",
             triggers={"new_email": new_email},
+            perform=triage,
         )
     ],
 )
 
-
-async def triage(task: IncomingTask, agent: Agent) -> str:
-    return await draft_reply(task.event.data["threadId"])
-
-
-await inbox.connect(on_task=triage)
+await inbox.connect()
 ```
 
 </CodeGroup>
 
-The task handler receives the event that started each run as `task.event`. `create()` advertises each trigger's description and config schema, and the handle that `create()` returns keeps the hook. If you later connect with the top-level `connect()`, pass the same skills so your process runs the hooks.
+The skill's `perform` receives the event that started each run as `task.event`. `create()` advertises each trigger's description and config schema, and the handle that `create()` returns keeps the hook. If you later connect with the top-level `connect()`, pass the same skills so your process runs the hooks.
 
 ## Type a trigger's config
 

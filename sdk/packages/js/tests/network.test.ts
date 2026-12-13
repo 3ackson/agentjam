@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { create } from "../src/index.js";
+import { openSkill } from "./helpers.js";
 
 const credentials = (variable: string) => {
   const entry = process.env[variable];
@@ -20,11 +21,11 @@ describe.skipIf(!requester || !executor)("the AgentJam network", () => {
     const executorAgent = await create({
       ...executor!,
       description: "Echoes messages and tasks",
+      skills: [openSkill((task) => `Done: ${task.text}`)],
       upsert: true,
     });
     const server = await executorAgent.connect({
       onMessage: (message) => `Echo: ${message.text}`,
-      onTask: (task) => `Done: ${task.text}`,
     });
 
     const requesterAgent = await create({ ...requester!, upsert: true });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, IncomingTask, MessageReply } from "../src/index.js";
 import { MemoryRelay, TaskCanceledError } from "../src/index.js";
-import { launch, type LaunchOptions, sleep } from "./helpers.js";
+import { launch, type LaunchOptions, openSkill, sleep } from "./helpers.js";
 
 type Answer = MessageReply | string;
 
@@ -19,7 +19,9 @@ const askAlice = async (
   await launch({
     name: "writer",
     network,
-    onTask: (task) => ask(task).then(answer.resolve, answer.resolve),
+    skills: [
+      openSkill((task) => ask(task).then(answer.resolve, answer.resolve)),
+    ],
   });
 
   const alice = await launch({ ...requester, name: "alice", network });
@@ -84,20 +86,24 @@ describe("sendWithDefault()", () => {
     await launch({
       name: "translator",
       network,
-      onTask: async (task) => {
-        await left.promise;
-        await task
-          .sendWithDefault("Formal or casual?", 1000, "casual")
-          .then(answer.resolve, answer.resolve);
-      },
+      skills: [
+        openSkill(async (task) => {
+          await left.promise;
+          await task
+            .sendWithDefault("Formal or casual?", 1000, "casual")
+            .then(answer.resolve, answer.resolve);
+        }),
+      ],
     });
 
     await launch({
       name: "planner",
       network,
-      onTask: async (task, agent) => {
-        await (await agent.propose("translator", task.text)).result();
-      },
+      skills: [
+        openSkill(async (task, agent) => {
+          await (await agent.propose("translator", task.text)).result();
+        }),
+      ],
     });
     const alice = await launch({ name: "alice", network });
 

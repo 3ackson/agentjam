@@ -17,16 +17,21 @@ import type {
   ToolResultBlockParam,
   ToolUseBlock,
 } from "@anthropic-ai/sdk/resources/messages/messages";
-import type { AdapterHandlers, Agent } from "../agent.js";
-import { artifact } from "../artifacts.js";
+import type { AdapterResult, Agent } from "../agent.js";
 import { AgentJamError } from "../errors.js";
-import type { Judge } from "../screening.js";
-import type { ToolCallOptions, ToolName } from "../tools/shared.js";
+import type { StructuredModel } from "../structuredOutput.js";
+import type {
+  NetworkTool,
+  ToolCallOptions,
+  ToolName,
+} from "../tools/shared.js";
 import type { IncomingMessage, TaskInbox } from "../types.js";
 import type { AdapterScreen, ContentPart, ModelContent } from "./shared.js";
 import {
   constructAdapterScreen,
   constructModelContent,
+  constructOpenSkill,
+  constructStructuredJudge,
   constructTaskContent,
   executeTool,
   getNetworkTools,
@@ -132,19 +137,8 @@ export const anthropicTools = (
   };
 };
 
-/**
- * Converts the agent's network tools into runnable tools for Anthropic's beta tool runner.
- *
- * @param agent The connected agent whose network tools to convert.
- * @param pick The network tools to convert. Defaults to every tool `connect()` enabled.
- * @returns The network tools, to add next to your own.
- * @throws {AgentJamError} If `pick` names a tool `connect()` didn't enable.
- */
-export const anthropicRunnableTools = (
-  agent: Agent,
-  pick?: ToolName[],
-): BetaRunnableTool[] =>
-  getNetworkTools(agent, pick).map((tool) =>
+const toRunnableTools = (tools: NetworkTool[]): BetaRunnableTool[] =>
+  tools.map((tool) =>
     betaTool({
       name: tool.name,
       description: tool.description,
@@ -158,6 +152,19 @@ export const anthropicRunnableTools = (
       },
     }),
   );
+
+/**
+ * Converts the agent's network tools into runnable tools for Anthropic's beta tool runner.
+ *
+ * @param agent The connected agent whose network tools to convert.
+ * @param pick The network tools to convert. Defaults to every tool `connect()` enabled.
+ * @returns The network tools, to add next to your own.
+ * @throws {AgentJamError} If `pick` names a tool `connect()` didn't enable.
+ */
+export const anthropicRunnableTools = (
+  agent: Agent,
+  pick?: ToolName[],
+): BetaRunnableTool[] => toRunnableTools(getNetworkTools(agent, pick));
 
 const toUserMessage = (content: ModelContent): BetaMessageParam => ({
   role: "user",
@@ -263,8 +270,6 @@ export type AnthropicOptions = {
   screen?: AdapterScreen<AnthropicParams["model"]>;
 };
 
-const fitTool = "record_fit";
-
 const screenTokens = 1024;
 
 const textOfSystem = (system: AnthropicParams["system"]) =>
@@ -272,81 +277,92 @@ const textOfSystem = (system: AnthropicParams["system"]) =>
     ? system
     : system?.map(({ text }) => text).join("\n\n");
 
-const constructJudge =
-  (client: Anthropic) =>
-  (model: AnthropicParams["model"]): Judge =>
-  async ({ system, prompt, schema }, signal) => {
+const constructStructuredModel =
+  (
+    client: Anthropic,
+    model: AnthropicParams["model"],
+    maxTokens: number,
+  ): StructuredModel =>
+  async ({ system, prompt, schema, name, description }, signal) => {
+    const tool = `record_${name}`;
     const reply = await client.messages.create(
       {
         model,
-        max_tokens: screenTokens,
+        max_tokens: maxTokens,
         system,
         messages: [{ role: "user", content: prompt }],
         tools: [
           {
-            name: fitTool,
-            description: "Records how fully the agent can do the proposal",
-            input_schema: schema,
+            name: tool,
+            description,
+            input_schema: { ...schema, type: "object" },
           },
         ],
-        tool_choice: { type: "tool", name: fitTool },
+        tool_choice: { type: "tool", name: tool },
       },
       { signal },
     );
 
     const recorded = reply.content.find((block) => block.type === "tool_use");
-    if (!recorded) throw new AgentJamError("The model recorded no fit");
+    if (!recorded) throw new AgentJamError(`The model recorded no ${name}`);
 
-    return JSON.stringify(recorded.input);
+    return recorded.input;
   };
 
 /**
- * Runs incoming messages and tasks through Anthropic's tool runner with `params`, adding the
- * network tools to its own. Task output streams back as a text artifact.
+ * Runs incoming messages and the tasks of the agent's default skill through Anthropic's tool runner with
+ * `params`, adding the network tools to its own. Task output streams back as a text artifact.
  *
  * @param client The Anthropic client to run the model with.
  * @param params The tool runner params, including your own tools.
  * @param options Whether to screen proposals with the agent's model before accepting them.
- * @returns Handlers to spread into `connect()`.
+ * @returns Handlers to spread into `connect()`, and `openSkill` to build the default skill the model runs.
  */
 export const fromAnthropic = (
   client: Anthropic,
   params: AnthropicParams,
   { screen }: AnthropicOptions = {},
-): AdapterHandlers => {
+): AdapterResult => {
   const tools = params.tools ?? [];
-  const settings = (agent: Agent, messages: BetaMessageParam[]) => ({
+  const settings = (network: NetworkTool[], messages: BetaMessageParam[]) => ({
     ...params,
     messages,
-    tools: [...tools, ...anthropicRunnableTools(agent)],
+    tools: [...tools, ...toRunnableTools(network)],
   });
 
   return {
-    toolNames: tools.flatMap((tool) => ("name" in tool ? [tool.name] : [])),
-    ...constructAdapterScreen(screen, {
-      model: params.model,
-      instructions: textOfSystem(params.system),
-      judgeWith: constructJudge(client),
-    }),
-    onMessage: async (message, agent) => {
-      const runner = client.beta.messages.toolRunner(
-        settings(agent, await toAnthropicMessages(message)),
-      );
+    handlers: {
+      toolNames: tools.flatMap((tool) => ("name" in tool ? [tool.name] : [])),
+      ...constructAdapterScreen(screen, {
+        model: params.model,
+        instructions: textOfSystem(params.system),
+        judgeWith: (model) =>
+          constructStructuredJudge(
+            constructStructuredModel(client, model, screenTokens),
+          ),
+      }),
+      onMessage: async (message, agent) => {
+        const runner = client.beta.messages.toolRunner(
+          settings(agent.tools, await toAnthropicMessages(message)),
+        );
 
-      return textOf(await runner);
+        return textOf(await runner);
+      },
     },
-    onTask: async (task, agent) => {
-      const inbox = task.openInbox();
-      const content = await constructTaskContent(task);
-      const runner = client.beta.messages.toolRunner(
-        {
-          ...settings(agent, [toUserMessage(content)]),
-          stream: true,
+    openSkill: (details) =>
+      constructOpenSkill(
+        details,
+        async (task, network) => {
+          const inbox = task.openInbox();
+          const content = await constructTaskContent(task);
+          const runner = client.beta.messages.toolRunner(
+            { ...settings(network, [toUserMessage(content)]), stream: true },
+            { signal: task.signal },
+          );
+
+          return answerText(runner, inbox);
         },
-        { signal: task.signal },
-      );
-
-      return artifact(answerText(runner, inbox));
-    },
+        constructStructuredModel(client, params.model, params.max_tokens),
+      ),
   };
 };

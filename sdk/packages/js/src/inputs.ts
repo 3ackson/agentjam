@@ -140,7 +140,12 @@ export const constructEventSchema = <Data extends object>(
   schema: z.ZodType<Data>,
 ): InputSchema<unknown, Data> => schema;
 
-const valueProblem = (schema: JsonSchema, value: unknown, name: string) => {
+/** Describes why `value` doesn't match a JSON Schema, naming it `name` in the errors, or undefined when it does. */
+export const findValueProblem = (
+  schema: JsonSchema,
+  value: unknown,
+  name: string,
+) => {
   try {
     const validate = ajv.compile(schema);
 
@@ -153,11 +158,15 @@ const valueProblem = (schema: JsonSchema, value: unknown, name: string) => {
   }
 };
 
-/** Describes why a proposal's input doesn't suit the stored skill it calls for, as the network refuses it. */
+/** Describes why a proposal's input doesn't suit the stored skill it calls for, as the network refuses it. A default skill reads missing input as `{}`. */
 export const inputProblem = (
   input: JsonObject | undefined,
   skill: SkillCard | undefined,
-) => {
+): string | undefined => {
+  if (input === undefined && skill?.default && skill.inputSchema) {
+    return inputProblem({}, skill);
+  }
+
   if (input === undefined) {
     return skill?.inputSchema
       ? `The "${skill.name}" skill has an input schema, so the proposal must include input`
@@ -168,7 +177,7 @@ export const inputProblem = (
     return "Only a proposal for a skill with an input schema can include input";
   }
 
-  const problem = valueProblem(skill.inputSchema, input, "input");
+  const problem = findValueProblem(skill.inputSchema, input, "input");
 
   return (
     problem &&
@@ -176,11 +185,27 @@ export const inputProblem = (
   );
 };
 
-/** Describes why a task's output doesn't suit the stored skill it calls for. */
+const requestedOutputProblem = (
+  output: JsonObject | undefined,
+  schema: JsonSchema,
+) => {
+  if (output === undefined) {
+    return "The requester set an output schema, so the task must call setOutput() before it completes";
+  }
+
+  const problem = findValueProblem(schema, output, "output");
+
+  return problem && `Output doesn't match the requester's schema: ${problem}`;
+};
+
+/** Describes why a task's output doesn't match its output schema: the requester's `requested` one, else its stored skill's. */
 export const outputProblem = (
   output: JsonObject | undefined,
   skill: SkillCard | undefined,
+  requested?: JsonSchema,
 ) => {
+  if (requested) return requestedOutputProblem(output, requested);
+
   if (output === undefined) {
     return skill?.outputSchema
       ? `The "${skill.name}" skill has an output schema, so its tasks must call setOutput() before they complete`
@@ -188,10 +213,10 @@ export const outputProblem = (
   }
 
   if (!skill?.outputSchema) {
-    return "Only a task of a skill with an output schema can set output";
+    return "Only a task with an output schema can set output";
   }
 
-  const problem = valueProblem(skill.outputSchema, output, "output");
+  const problem = findValueProblem(skill.outputSchema, output, "output");
 
   return (
     problem &&
@@ -199,9 +224,25 @@ export const outputProblem = (
   );
 };
 
-/** Describes why a subscription's config doesn't match the schema of the trigger it subscribes to. */
+/** Describes why a requester's output schema can't be used, as a JSON Schema object that compiles. */
+export const outputSchemaProblem = (schema: unknown) => {
+  const parsed = jsonObjectSchema.safeParse(schema);
+  if (!parsed.success) return "The output schema must be a JSON Schema object";
+
+  try {
+    ajv.compile(parsed.data);
+
+    return undefined;
+  } catch (error) {
+    return `The output schema doesn't compile: ${describeError(error)}`;
+  } finally {
+    ajv.removeSchema(parsed.data);
+  }
+};
+
+/** Describes why a schedule's config doesn't match the schema of the trigger it runs on. */
 export const configProblem = (trigger: TriggerCard, config: JsonObject) => {
-  const problem = valueProblem(trigger.config, config, "config");
+  const problem = findValueProblem(trigger.config, config, "config");
 
   return (
     problem &&

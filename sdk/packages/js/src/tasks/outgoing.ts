@@ -23,7 +23,7 @@ import type {
   TriggerEvent,
 } from "../types.js";
 import type { TaskMessageOptions } from "./incoming.js";
-import type { Subscription, SubscriptionDetails } from "./scheduled.js";
+import type { Schedule, ScheduleDetails } from "./scheduled.js";
 import { toUpdateEvent } from "./updates.js";
 
 /** A task delegated to another agent, returned by `propose()`. */
@@ -71,15 +71,15 @@ export interface OutgoingTask {
    */
   getOutput(): Promise<JsonObject | undefined>;
   /**
-   * Waits for the task to complete, then returns the subscription it started when its skill declares `subscribes`:
-   * a trigger schedule whose runs `runs()` or `onRun` receive until it expires or either party ends it.
+   * Waits for the task to complete, then returns the schedules its executor started for this agent with the task's
+   * `schedule()`, whose runs `runs()` or `onRun` receive until they expire or either party ends them.
    *
-   * @returns The subscription, or `undefined` if the task started none, such as after opting out with `subscribe: false`.
+   * @returns The schedules, in the order they were started, which is empty after opting out with `schedules: false`.
    * @throws {TaskFailedError} If the executor fails the task.
    * @throws {TaskRejectedError} If the executor declines the task after restarting.
    * @throws {TaskCanceledError} If the task is canceled.
    */
-  getSubscription(): Promise<Subscription | undefined>;
+  getSchedules(): Promise<Schedule[]>;
   /**
    * Asks the executor to stop, which charges a `metered` task what its executor reported so far.
    * Does nothing if the task has already ended.
@@ -137,8 +137,8 @@ type TaskLink = {
   send: (text: string, options: TaskMessageOptions) => Promise<MessageReply>;
   release: () => void;
   constructAssembler: () => ArtifactAssembler;
-  /** Follows the subscription the task started, as a handle its runs route to. */
-  follow: (scheduleId: string, details: SubscriptionDetails) => Subscription;
+  /** Follows a schedule the task started, as a handle its runs route to. */
+  follow: (scheduleId: string, details: ScheduleDetails) => Schedule;
 };
 
 /** What makes a task a run of a schedule. */
@@ -165,7 +165,7 @@ export class TaskHandle implements OutgoingTask {
   private readonly outcome = Promise.withResolvers<Artifact[]>();
   private artifacts: Artifact[] = [];
   private output: JsonObject | undefined;
-  private subscription: Subscription | undefined;
+  private schedules: Schedule[] = [];
   private assembler: ArtifactAssembler;
   private changed = Promise.withResolvers<void>();
   private handled = Promise.resolve();
@@ -217,10 +217,10 @@ export class TaskHandle implements OutgoingTask {
     return this.output;
   }
 
-  public async getSubscription(): Promise<Subscription | undefined> {
+  public async getSchedules(): Promise<Schedule[]> {
     await this.outcome.promise;
 
-    return this.subscription;
+    return this.schedules;
   }
 
   public async cancel(reason?: string): Promise<void> {
@@ -349,16 +349,13 @@ export class TaskHandle implements OutgoingTask {
         return this.emit({ type: "commit" });
 
       case "task.complete": {
-        const { output, subscription } = envelope;
+        const { output, schedules = [] } = envelope;
         this.output = output;
-        if (subscription?.scheduleId !== undefined) {
-          const { scheduleId, skill, trigger, expiresAt } = subscription;
-          this.subscription = this.link.follow(scheduleId, {
-            skill,
-            trigger,
-            expiresAt: new Date(expiresAt),
-          });
-        }
+        this.schedules = schedules.map(({ scheduleId, expiresAt }) =>
+          this.link.follow(scheduleId, {
+            ...(expiresAt !== undefined && { expiresAt: new Date(expiresAt) }),
+          }),
+        );
 
         return this.end();
       }

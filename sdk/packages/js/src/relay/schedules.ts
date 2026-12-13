@@ -10,6 +10,7 @@ import type {
 import type {
   Cron,
   JsonObject,
+  JsonSchema,
   TriggerChoice,
   TriggerEvent,
 } from "../types.js";
@@ -29,6 +30,7 @@ type ScheduleRecord = {
   text: string;
   skill: string | undefined;
   input: JsonObject | undefined;
+  outputSchema: JsonSchema | undefined;
   attachments: AttachmentRef[] | undefined;
   cron: Cron | undefined;
   trigger: TriggerChoice | undefined;
@@ -44,11 +46,20 @@ type ScheduleRecord = {
   timer: ReturnType<typeof setTimeout> | undefined;
 };
 
-/** A trigger schedule the relay starts already active, such as the subscription a completed task started. */
-export type StartedSchedule = Pick<
+/** A schedule the relay opens without a proposal, such as one a completed task started. */
+export type OpenedSchedule = Pick<
   ScheduleRecord,
-  "id" | "requester" | "executor" | "principal" | "text"
-> & { skill: string; trigger: TriggerChoice; expiresAt: Date };
+  | "id"
+  | "requester"
+  | "executor"
+  | "principal"
+  | "text"
+  | "input"
+  | "outputSchema"
+  | "cron"
+  | "trigger"
+  | "expiresAt"
+> & { skill: string };
 
 const maxTimerDelay = 2 ** 31 - 1;
 
@@ -63,6 +74,7 @@ const recurOf = (
     text,
     skill,
     input,
+    outputSchema,
     attachments,
     trigger,
     runs,
@@ -80,6 +92,7 @@ const recurOf = (
   text,
   ...(skill === undefined ? {} : { skill }),
   ...(input === undefined ? {} : { input }),
+  ...(outputSchema === undefined ? {} : { outputSchema }),
   ...(attachments === undefined ? {} : { attachments }),
   ...(event && { eventId: event.id, summary: event.summary }),
   ...(event && trigger && { event: { trigger: trigger.name } }),
@@ -104,6 +117,7 @@ export class ScheduleBook {
       text: proposal.text,
       skill: proposal.skill,
       input: proposal.input,
+      outputSchema: proposal.outputSchema,
       attachments: proposal.attachments,
       cron,
       trigger,
@@ -117,13 +131,16 @@ export class ScheduleBook {
     });
   }
 
-  /** Starts a trigger schedule that needs no proposal, telling its executor to watch it. */
-  public start(schedule: StartedSchedule) {
+  /**
+   * Opens a schedule that needs no proposal, running it unless it's waiting on actions, which `activate()` runs it after.
+   *
+   * @param schedule The schedule to open.
+   * @param isWaiting Whether the requester's human must still take actions before its first run.
+   */
+  public start(schedule: OpenedSchedule, isWaiting: boolean) {
     const record: ScheduleRecord = {
       ...schedule,
-      input: undefined,
       attachments: undefined,
-      cron: undefined,
       status: "proposed",
       runs: 0,
       nextRunAt: undefined,
@@ -133,7 +150,7 @@ export class ScheduleBook {
     };
 
     this.schedules.set(keyOf(schedule.requester, schedule.id), record);
-    this.launch(record);
+    if (!isWaiting) this.launch(record);
   }
 
   public isSchedule(requester: string, id: string) {

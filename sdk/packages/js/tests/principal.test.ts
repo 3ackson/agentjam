@@ -41,7 +41,7 @@ const recordPrincipals = async (network: MemoryRelay) => {
 
       return accept();
     },
-    onTask: (task) => {
+    run: (task) => {
       tasks.push(task);
 
       return "Triaged";
@@ -93,7 +93,7 @@ describe("principal", () => {
     await launch({
       name: "translator",
       network,
-      onTask: (task) => {
+      run: (task) => {
         principals.push(task.principal);
 
         return "Bonjour";
@@ -102,7 +102,7 @@ describe("principal", () => {
     await launch({
       name: "planner",
       network,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         principals.push(task.principal);
         await (await agent.propose("translator", task.text)).result();
 
@@ -128,7 +128,7 @@ describe("principal", () => {
 
         return accept();
       },
-      onTask: (task) => {
+      run: (task) => {
         tasks.push(task);
 
         return "Done";
@@ -141,6 +141,7 @@ describe("principal", () => {
       from: "alice",
       to: "bob",
       text: "Do it",
+      skill: "open",
     });
     await vi.waitFor(() => expect(tasks).toHaveLength(1));
 

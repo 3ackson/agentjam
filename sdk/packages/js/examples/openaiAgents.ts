@@ -24,13 +24,18 @@ const network = new MemoryRelay();
 const weather = await create({
   name: "weather",
   description: "Reports the current weather for a city",
-  skills: [{ name: "forecast", description: "Current weather for a city" }],
+  skills: [
+    {
+      name: "forecast",
+      description: "Current weather for a city",
+      default: true,
+      perform: (task) => `Forecast for ${task.text}: light rain, 14°C`,
+    },
+  ],
   network,
 });
 
-await weather.connect({
-  onTask: (task) => `Forecast for ${task.text}: light rain, 14°C`,
-});
+await weather.connect();
 
 const conciergeHandle = await create({
   name: "concierge",
@@ -38,7 +43,7 @@ const conciergeHandle = await create({
   network,
 });
 
-await conciergeHandle.connect(fromOpenAIAgents(concierge));
+await conciergeHandle.connect(fromOpenAIAgents(concierge).handlers);
 
 const requester = await create({ name: "alice", network });
 const alice = await requester.connect();

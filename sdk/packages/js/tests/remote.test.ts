@@ -31,7 +31,14 @@ import {
   TriggerFailedError,
   UncoveredCostError,
 } from "../src/index.js";
-import { card, collect, listed, sleep } from "./helpers.js";
+import {
+  card,
+  collect,
+  listed,
+  openCard,
+  openSkill,
+  sleep,
+} from "./helpers.js";
 import { FakeTransport } from "./transport.js";
 
 const keys = { alice: "alice-key", bob: "bob-key" };
@@ -1182,6 +1189,7 @@ describe("AgentJamRelay", () => {
   it("resends a forwarded file under the attachment id it first sent it with", async () => {
     const proposals: Proposal[] = [];
     await join("bob");
+    transport.store(card("alice", [openCard]));
     const alice = await connect({
       name: "alice",
       network: relay({ apiKey: keys.alice }),
@@ -1189,7 +1197,7 @@ describe("AgentJamRelay", () => {
         proposals.push(proposal);
         return reject("Busy");
       },
-      onTask: () => "done",
+      skills: [openSkill(() => "done")],
     });
 
     const forwards = () =>
@@ -1204,6 +1212,7 @@ describe("AgentJamRelay", () => {
       from: "bob",
       to: "alice",
       text: "Summarize",
+      skill: "open",
       attachments: [
         { attachmentId: "a1", name: "notes.txt", url: "https://files.example" },
       ],
@@ -1450,16 +1459,18 @@ describe("AgentJamRelay", () => {
       from: "alice",
       to: "bob",
       text: "the report",
+      skill: "open",
     };
 
     const answer = async (failure: { code: "reassigned" | "forbidden" }) => {
       const onError = vi.fn<(error: unknown) => void>();
-      const onTask = vi.fn<() => Promise<string>>(async () => "done");
+      const run = vi.fn<() => Promise<string>>(async () => "done");
 
+      transport.store(card("bob", [openCard]));
       const bob = await connect({
         name: "bob",
         network: relay({ apiKey: keys.bob }),
-        onTask,
+        skills: [openSkill(run)],
         onError,
       });
 
@@ -1469,14 +1480,14 @@ describe("AgentJamRelay", () => {
       await sleep(20);
       await bob.close();
 
-      return { onError, onTask };
+      return { onError, run };
     };
 
     it("drops a verdict the relay refused because another session took the proposal", async () => {
-      const { onError, onTask } = await answer({ code: "reassigned" });
+      const { onError, run } = await answer({ code: "reassigned" });
 
       expect(onError).not.toHaveBeenCalled();
-      expect(onTask).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
     });
 
     it("still reports a verdict the relay refused for any other reason", async () => {
@@ -1530,13 +1541,16 @@ describe("AgentJamRelay", () => {
 
   it("runs a delegated task end to end", async () => {
     const options = { relayUrl: transport.url, timing };
+    transport.store(card("bob", [openCard]));
     await connect({
       name: "bob",
       network: new AgentJamRelay({ ...options, apiKey: keys.bob }),
-      onTask: async (task) => {
-        await task.update("working");
-        return `Done: ${task.text}`;
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.update("working");
+          return `Done: ${task.text}`;
+        }),
+      ],
     });
 
     const alice = await connect({
@@ -1544,7 +1558,7 @@ describe("AgentJamRelay", () => {
       network: new AgentJamRelay({ ...options, apiKey: keys.alice }),
     });
 
-    const task = await alice.propose("bob", "the report");
+    const task = await alice.propose("bob", "the report", { skill: "open" });
     const events = await collect(task.events());
 
     expect(events.map((event) => event.type)).toEqual(["update", "artifact"]);

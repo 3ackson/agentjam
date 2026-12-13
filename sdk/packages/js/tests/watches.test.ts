@@ -8,10 +8,10 @@ import {
   TaskFailedError,
   TaskRejectedError,
 } from "../src/index.js";
-import { launch } from "./helpers.js";
+import { launch, openSkill } from "./helpers.js";
 
 const launchPair = async (
-  onTask: (task: IncomingTask) => string | Promise<string>,
+  run: (task: IncomingTask) => string | Promise<string>,
 ) => {
   const relay = new MemoryRelay();
   const resolved: TaskOutcome[][] = [];
@@ -24,7 +24,7 @@ const launchPair = async (
   await launch({
     name: "worker",
     network: relay,
-    onTask,
+    skills: [openSkill(run)],
     onProposal: ({ text }) => (text === "Refuse" ? reject("No") : accept()),
   });
 
@@ -119,7 +119,11 @@ describe("watched tasks", () => {
   it("passes a handler's failure to onError", async () => {
     const relay = new MemoryRelay();
     const onError = vi.fn<(error: unknown) => void>();
-    await launch({ name: "worker", network: relay, onTask: () => "Done" });
+    await launch({
+      name: "worker",
+      network: relay,
+      skills: [openSkill(() => "Done")],
+    });
     const alice = await launch({
       name: "alice",
       network: relay,
@@ -139,7 +143,11 @@ describe("watched tasks", () => {
 
   it("refuses to watch a task without onWatchResolved", async () => {
     const relay = new MemoryRelay();
-    await launch({ name: "worker", network: relay, onTask: () => "Done" });
+    await launch({
+      name: "worker",
+      network: relay,
+      skills: [openSkill(() => "Done")],
+    });
     const alice = await launch({ name: "alice", network: relay });
 
     await expect(

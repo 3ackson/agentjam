@@ -28,24 +28,31 @@ const agency = await create({
       description: "Books the cheapest flight",
       irreversible: true,
       price: { model: "metered", currency: "usd" },
+      perform: async (task) => {
+        const fare = await findCheapestFare(task.text);
+        await task.commit({ costCents: fare.totalCents + bookingFeeCents });
+
+        return purchase(fare);
+      },
     },
   ],
 });
 
-await agency.connect({
-  onTask: async (task) => {
-    const fare = await findCheapestFare(task.text);
-    await task.commit({ costCents: fare.totalCents + bookingFeeCents });
-
-    return purchase(fare);
-  },
-});
+await agency.connect();
 ```
 
 ```python Python
-from agentjam import MeteredPrice, Skill, create
+from agentjam import IncomingTask, MeteredPrice, Skill, SkillContext, create
 
 BOOKING_FEE_CENTS = 300
+
+
+async def book(task: IncomingTask, context: SkillContext) -> str:
+    fare = await find_cheapest_fare(task.text)
+    await task.commit(cost_cents=fare.total_cents + BOOKING_FEE_CENTS)
+
+    return await purchase(fare)
+
 
 agency = await create(
     "agency",
@@ -55,19 +62,12 @@ agency = await create(
             description="Books the cheapest flight",
             irreversible=True,
             price=MeteredPrice(),
+            perform=book,
         )
     ],
 )
 
-
-async def book(task: IncomingTask, agent: Agent) -> str:
-    fare = await find_cheapest_fare(task.text)
-    await task.commit(cost_cents=fare.total_cents + BOOKING_FEE_CENTS)
-
-    return await purchase(fare)
-
-
-await agency.connect(on_task=book)
+await agency.connect()
 ```
 
 </CodeGroup>

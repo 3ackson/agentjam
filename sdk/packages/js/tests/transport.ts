@@ -591,6 +591,7 @@ export class FakeTransport {
       envelope.type === "trigger.dispatch" ||
       envelope.type === "task.reattach" ||
       envelope.type === "task.cost" ||
+      envelope.type === "task.schedule" ||
       envelope.type === "session.drain"
     ) {
       return { type: "sent", ref };

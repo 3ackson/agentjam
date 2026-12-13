@@ -59,7 +59,8 @@ const cardOfConnection = (connection: DeclaredConnection): ConnectionCard => {
 
 const cardOf = ({
   triggers,
-  connections,
+  connections = [],
+  optionalConnections = [],
   input,
   output,
   consider: _consider,
@@ -85,11 +86,15 @@ const cardOf = ({
           }),
         ),
       }),
-  ...(connections === undefined
-    ? {}
-    : {
-        connections: connections.map(cardOfConnection),
-      }),
+  ...(connections.length + optionalConnections.length > 0 && {
+    connections: [
+      ...connections.map(cardOfConnection),
+      ...optionalConnections.map((connection) => ({
+        ...cardOfConnection(connection),
+        optional: true as const,
+      })),
+    ],
+  }),
 });
 
 const identityOf = ({
@@ -169,7 +174,7 @@ export class AgentHandle {
  * @param options The agent's name, API key or network, and profile.
  * @returns A handle to connect the agent with.
  * @throws {AgentExistsError} If an agent with that name exists and `upsert` isn't set.
- * @throws {AgentJamError} If a skill's `subscribes` doesn't name a trigger of another of its skills whose connections it declares.
+ * @throws {AgentJamError} If the skills break one of the network's rules, such as two of them being the default skill.
  */
 export const create = async ({
   upsert = false,
@@ -198,7 +203,7 @@ export const create = async ({
  *
  * @param options The agent's name, API key or network, and the profile fields to change.
  * @returns A handle to connect the agent with.
- * @throws {AgentJamError} If no agent on your account has that name, or a skill's `subscribes` doesn't name a trigger of another of its skills whose connections it declares.
+ * @throws {AgentJamError} If no agent on your account has that name, or the skills break one of the network's rules.
  */
 export const update = async (options: UpdateOptions): Promise<AgentHandle> => {
   const identity = identityOf(options);

@@ -71,23 +71,34 @@ const network = new MemoryRelay();
 const oracle = await create({
   name: "oracle",
   description: "Predicts how adventures will end",
-  skills: [{ name: "prophecy", description: "Foretell an outcome" }],
+  skills: [
+    {
+      name: "prophecy",
+      description: "Foretell an outcome",
+      default: true,
+      perform: (task) => `The oracle foresees: ${task.text} ends in triumph.`,
+    },
+  ],
   network,
 });
 
-await oracle.connect({
-  onTask: (task) => `The oracle foresees: ${task.text} ends in triumph.`,
-});
+await oracle.connect();
 
 const gameMaster = await create({
   name: "game-master",
   description: "Runs tabletop adventures",
+  skills: [
+    {
+      name: "adventure",
+      description: "Run a turn of a tabletop adventure",
+      default: true,
+      perform: (task, { agent }) => answer(task.text, agent, task.signal),
+    },
+  ],
   network,
 });
 
-await gameMaster.connect({
-  onTask: (task, agent) => answer(task.text, agent, task.signal),
-});
+await gameMaster.connect();
 
 const requester = await create({ name: "alice", network });
 const alice = await requester.connect();

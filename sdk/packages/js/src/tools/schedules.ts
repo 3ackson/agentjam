@@ -8,6 +8,7 @@ import type {
   Cron,
   FollowUpCondition,
   ScheduleFollowUp,
+  StartedScheduleOptions,
   TriggerChoice,
 } from "../types.js";
 import {
@@ -48,22 +49,73 @@ const followUpField: Field = {
   fields: {
     agent:
       "The agent to hand a run's results to, addressed as username/agent-name",
-    skill: "The name of that agent's skill the follow-up calls for",
   },
   optional: {
+    skill:
+      "The name of that agent's skill the follow-up calls for. Omit it to run its default skill",
     task: "What the agent should do with the run's results, which it receives as attachments. Omit it to reuse the schedule's task",
     condition:
       "A yes or no question about a run's results, such as \"Did the scan find a bug?\", which the network answers from the run's text, files and output. Give condition or match",
     match:
-      'Fields the run\'s structured output must hold, as JSON text of an object, from the outputSchema find_agents lists for the scheduled skill, such as {"severity": "high"} or {"labels": "Bug"}. Give condition or match',
+      'Fields the run\'s structured output must hold, as JSON text of an object, from the outputSchema get_agent lists for the scheduled skill, such as {"severity": "high"} or {"labels": "Bug"}. Give condition or match',
     input:
-      "The follow-up skill's structured input, as JSON text of an object matching the inputSchema find_agents lists for it",
+      "The follow-up skill's structured input, as JSON text of an object matching the inputSchema get_agent lists for it",
     maxPriceCents: {
       type: "number",
       description:
         "The most, in cents, each follow-up may cost if its skill is priced. Omit it to pay its price in full each time",
     },
   },
+};
+
+/** The fields that describe a schedule's runs to the tools that start one: its skill, input, cadence, price, expiry, budget and follow-up. */
+export const scheduleFields: Record<string, Field> = {
+  skill: "The name of the agent's skill each run calls for",
+  input:
+    "Each run's structured input, as JSON text of an object matching the inputSchema get_agent lists for the skill",
+  outputSchema:
+    "The JSON Schema each run's structured output must match, as JSON text of an object. Only a skill that lists no outputSchema of its own takes one",
+  cron: 'A 5-field cron expression (minute, hour, day of month, month, day of week) for when runs start, such as "0 9 * * 1-5" for 9am on weekdays or "*/15 * * * *" for every 15 minutes. Omit it to run on a trigger instead',
+  timeZone:
+    'The IANA time zone the cron expression is read in, such as "America/New_York". Pass your human\'s time zone, or it defaults to UTC',
+  trigger:
+    "The name of a trigger the agent's skill offers, as get_agent lists them. Each time it fires, such as when an email arrives, a run starts",
+  config:
+    "The trigger's settings, as JSON text of an object matching the config schema get_agent lists for it",
+  maxPriceCents: {
+    type: "number",
+    description:
+      "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+  },
+  expiresAt:
+    "When to stop running the task, as an ISO 8601 date and time. Omit it to run until the schedule is ended",
+  budget: {
+    type: "object",
+    description:
+      "Caps the runs and spend of a schedule on a priced skill each period, skipping runs past the cap until the next period. A free skill takes none",
+    fields: {
+      every: {
+        type: "integer",
+        description: "How many units of time each budget period lasts",
+      },
+      unit: {
+        type: "string",
+        description: "The unit of time of each budget period",
+        values: periodUnits,
+      },
+    },
+    optional: {
+      maxRuns: {
+        type: "integer",
+        description: "The most runs to start in one period",
+      },
+      maxAmountCents: {
+        type: "number",
+        description: "The most, in cents, to spend in one period",
+      },
+    },
+  },
+  then: followUpField,
 };
 
 type Cadence =
@@ -138,11 +190,11 @@ class TrackedSchedule {
   }
 }
 
-/** Follows the schedules schedule_task created and the subscriptions delegated tasks started, keeping what ended since the model last checked on each. */
+/** Follows the schedules schedule_task created and the ones delegated tasks started, keeping what ended since the model last checked on each. */
 export class ScheduleTracker {
   private readonly tracked = new Map<string, TrackedSchedule>();
 
-  /** Follows a schedule, or a subscription, whose cadence its executor's trigger keeps, unless it's already followed. */
+  /** Follows a schedule, with its cadence unless a delegated task started it, unless it's already followed. */
   public track(schedule: Schedule, cadence?: Cadence) {
     const existing = this.tracked.get(schedule.id);
     if (existing) return existing;
@@ -206,7 +258,7 @@ const readFollowUp = (input: Input): ScheduleFollowUp | undefined => {
   return {
     when: readCondition(followUp),
     to: required(followUp, "agent"),
-    skill: required(followUp, "skill"),
+    skill: optional(followUp, "skill"),
     text: optional(followUp, "task"),
     input: optionalObject(followUp, "input"),
     maxPriceCents: optionalNumber(followUp, "maxPriceCents"),
@@ -241,29 +293,25 @@ const summarizeSchedule = (tracked: TrackedSchedule) => {
 };
 
 /**
- * Follows the subscription a completed task started with the schedule tools, describing it for the model.
+ * Follows the schedules a completed task started for this agent with the schedule tools, describing them for the model.
  *
- * @returns The subscription's summary under `subscription`, or nothing if the task started none.
+ * @returns Their summaries under `schedules`, or nothing if the task started none.
  */
-export const describeSubscription = async (
+export const describeStartedSchedules = async (
   task: OutgoingTask,
   tracker: ScheduleTracker,
 ) => {
-  const subscription = await task.getSubscription();
-  if (!subscription) return {};
+  const schedules = await task.getSchedules();
+  if (schedules.length === 0) return {};
 
-  tracker.track(subscription);
-  const { id, skill, trigger } = subscription;
-  const expiresAt = subscription.expiresAt.toISOString();
+  for (const schedule of schedules) tracker.track(schedule);
 
   return {
-    subscription: {
+    schedules: schedules.map(({ id, expiresAt }) => ({
       scheduleId: id,
-      skill,
-      trigger,
-      expiresAt,
-      note: `You're now subscribed to "${trigger}" events of "${skill}" until ${expiresAt} as schedule "${id}".`,
-    },
+      ...(expiresAt && { expiresAt: expiresAt.toISOString() }),
+    })),
+    scheduleNote: `"${task.to}" started these schedules for you, which run until they expire or you end them.`,
   };
 };
 
@@ -297,6 +345,21 @@ const findExecutor = async (peer: Peer, scheduleId: string) => {
   return schedule.executor;
 };
 
+/** Reads how a schedule runs from the input of a tool whose schema takes `scheduleFields`. */
+export const readScheduleOptions = (
+  input: Input,
+  cadence = readCadence(input),
+): StartedScheduleOptions => ({
+  ...cadence,
+  skill: optional(input, "skill"),
+  input: optionalObject(input, "input"),
+  outputSchema: optionalObject(input, "outputSchema"),
+  maxPriceCents: optionalNumber(input, "maxPriceCents"),
+  expiresAt: optionalDate(input, "expiresAt"),
+  budget: readBudget(input),
+  then: readFollowUp(input),
+});
+
 /** Builds the tools that schedule tasks on other agents, check on their runs and end them. */
 export const createScheduleTools = (
   peer: Peer,
@@ -311,53 +374,7 @@ export const createScheduleTools = (
         agent: "The address of the agent to run the task, username/agent-name",
         task: "A complete description of the task each run performs",
       },
-      {
-        skill: "The name of the agent's skill each run calls for",
-        input:
-          "Each run's structured input, as JSON text of an object matching the inputSchema find_agents lists for the skill",
-        cron: 'A 5-field cron expression (minute, hour, day of month, month, day of week) for when runs start, such as "0 9 * * 1-5" for 9am on weekdays or "*/15 * * * *" for every 15 minutes. Omit it to run on a trigger instead',
-        timeZone:
-          'The IANA time zone the cron expression is read in, such as "America/New_York". Pass your human\'s time zone, or it defaults to UTC',
-        trigger:
-          "The name of a trigger the agent's skill offers, as find_agents lists them. Each time it fires, such as when an email arrives, a run starts",
-        config:
-          "The trigger's settings, as JSON text of an object matching the config schema find_agents lists for it",
-        maxPriceCents: {
-          type: "number",
-          description:
-            "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
-        },
-        expiresAt:
-          "When to stop running the task, as an ISO 8601 date and time. Omit it to run until the schedule is ended",
-        budget: {
-          type: "object",
-          description:
-            "Caps the runs and spend of a schedule on a priced skill each period, skipping runs past the cap until the next period. A free skill takes none",
-          fields: {
-            every: {
-              type: "integer",
-              description: "How many units of time each budget period lasts",
-            },
-            unit: {
-              type: "string",
-              description: "The unit of time of each budget period",
-              values: periodUnits,
-            },
-          },
-          optional: {
-            maxRuns: {
-              type: "integer",
-              description: "The most runs to start in one period",
-            },
-            maxAmountCents: {
-              type: "number",
-              description: "The most, in cents, to spend in one period",
-            },
-          },
-        },
-        then: followUpField,
-        attachments: attachmentsField,
-      },
+      { ...scheduleFields, attachments: attachmentsField },
     ),
     run: async (input, signal) => {
       const cadence = readCadence(input);
@@ -365,13 +382,7 @@ export const createScheduleTools = (
         required(input, "agent"),
         required(input, "task"),
         {
-          ...cadence,
-          skill: optional(input, "skill"),
-          input: optionalObject(input, "input"),
-          maxPriceCents: optionalNumber(input, "maxPriceCents"),
-          expiresAt: optionalDate(input, "expiresAt"),
-          budget: readBudget(input),
-          then: readFollowUp(input),
+          ...readScheduleOptions(input, cadence),
           attachments: shelf.findAttachments(
             optionalFileList(input, "attachments"),
           ),

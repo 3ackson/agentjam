@@ -16,6 +16,7 @@ export type PeerStamped = Exclude<
       | "trigger.dispatch"
       | "task.reattach"
       | "task.cost"
+      | "task.schedule"
       | "session.drain";
   }
 >;
@@ -246,6 +247,7 @@ export class SessionBook {
 
       case "disconnect":
       case "connection.revoked":
+      case "task.scheduled":
         return this.sessionsOf(name)[0];
 
       default: {
@@ -331,6 +333,7 @@ export class SessionBook {
       case "connection.relink":
       case "connection.recheck":
       case "connection.revoked":
+      case "task.scheduled":
         return;
 
       default: {

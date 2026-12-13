@@ -1,12 +1,10 @@
 import type { OutgoingTask } from "@agentjam/sdk";
 import {
-  accept,
   artifact,
   create,
   MemoryRelay,
-  reject,
+  SkillRequiredError,
   TaskCanceledError,
-  TaskRejectedError,
 } from "@agentjam/sdk";
 import { setTimeout } from "node:timers/promises";
 
@@ -64,32 +62,32 @@ const network = new MemoryRelay();
 const missionControl = await create({
   name: "mission-control",
   description: "Reports on rocket launches",
-  skills: [{ name: "launch-report", description: "Report on a rocket launch" }],
+  skills: [
+    {
+      name: "launch-report",
+      description: "Report on a rocket launch",
+      perform: async (task) => {
+        await task.update("Collecting telemetry");
+        await task.deliver(
+          new File(["second,altitude\n0,0\n10,1200\n"], "telemetry.csv", {
+            type: "text/csv",
+          }),
+        );
+
+        return [
+          artifact(countdown(task.signal), { name: "countdown.txt" }),
+          artifact("# Launch report\n\nAll systems nominal.", {
+            name: "report.md",
+            mimeType: "text/markdown",
+          }),
+        ];
+      },
+    },
+  ],
   network,
 });
 
-await missionControl.connect({
-  onProposal: (proposal) =>
-    proposal.skill === "launch-report"
-      ? accept()
-      : reject("I only write launch reports"),
-  onTask: async (task) => {
-    await task.update("Collecting telemetry");
-    await task.deliver(
-      new File(["second,altitude\n0,0\n10,1200\n"], "telemetry.csv", {
-        type: "text/csv",
-      }),
-    );
-
-    return [
-      artifact(countdown(task.signal), { name: "countdown.txt" }),
-      artifact("# Launch report\n\nAll systems nominal.", {
-        name: "report.md",
-        mimeType: "text/markdown",
-      }),
-    ];
-  },
-});
+await missionControl.connect();
 
 const requester = await create({ name: "alice", network });
 const alice = await requester.connect();
@@ -97,8 +95,8 @@ const alice = await requester.connect();
 try {
   await alice.propose("mission-control", "Write me a poem");
 } catch (error) {
-  if (!(error instanceof TaskRejectedError)) throw error;
-  console.log(`Rejected: ${error.reason}`);
+  if (!(error instanceof SkillRequiredError)) throw error;
+  console.log(`Refused: ${error.message}`);
 }
 
 const launch = await alice.propose(

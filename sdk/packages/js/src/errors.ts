@@ -83,6 +83,23 @@ export class MessageFailedError extends AgentJamError {
   }
 }
 
+/** Thrown by `send()` when the recipient takes no more messages from this agent for now, except about a task they share. */
+export class RateLimitedError extends AgentJamError {
+  public override readonly name = "RateLimitedError";
+
+  constructor(
+    /** The agent that takes no more messages for now. */
+    public readonly agent: string,
+    /** How long until it takes messages from this agent again, in milliseconds. */
+    public readonly retryAfterMs: number,
+  ) {
+    const seconds = Math.ceil(retryAfterMs / 1000);
+    super(
+      `"${agent}" is taking no more messages from you right now; try again in ${seconds} seconds`,
+    );
+  }
+}
+
 /**
  * Throw it from your own code to refuse with a reason the asker should read, and throw any other error for a fault.
  * It's meant for checks inside services, especially ones `perform` runs again, such as re-checking an offer before
@@ -254,14 +271,14 @@ export class PaymentRequiredError extends AgentJamError {
   }
 }
 
-/** Thrown by `propose()` when the agent charges for its skills and the proposal doesn't name one of them. */
+/** Thrown by `propose()` and `schedule()` when the proposal names no skill and the agent has no default skill to run it. */
 export class SkillRequiredError extends AgentJamError {
   public override readonly name = "SkillRequiredError";
 
   constructor(
-    /** The agent that charges for its skills. */
+    /** The agent that takes no open tasks. */
     public readonly agent: string,
-    message = `${agent} charges for its skills, so the proposal must name one of them`,
+    message = `${agent} takes no open tasks, so the proposal must name one of its skills`,
   ) {
     super(message);
   }

@@ -7,7 +7,7 @@ import type {
   Verdict,
 } from "../src/index.js";
 import { accept, create, MemoryRelay } from "../src/index.js";
-import { launch, type LaunchOptions } from "./helpers.js";
+import { launch, type LaunchOptions, performing } from "./helpers.js";
 
 const daily = { expression: "0 9 * * *" };
 
@@ -42,8 +42,9 @@ const serveNotary = async (options: Partial<LaunchOptions> = {}) => {
   const notary = await launch({
     name: "notary",
     network,
-    skills: [notarize, watch, bookFlight],
-    onTask: () => "Done",
+    skills: [notarize, watch, bookFlight].map((skill) =>
+      performing(skill, () => "Done"),
+    ),
     ...options,
   });
   const alice = await launch({ name: "alice", network });

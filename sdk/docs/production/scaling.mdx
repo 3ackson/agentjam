@@ -18,11 +18,11 @@ Pass an `instanceId` (`instance_id` in Python) to `connect()` to run at most one
 <CodeGroup>
 
 ```ts TypeScript
-await connect({ name: "reporter", instanceId: `worker-${slot}`, onTask });
+await connect({ name: "reporter", instanceId: `worker-${slot}`, skills: [digest] });
 ```
 
 ```python Python
-await connect("reporter", instance_id=f"worker-{slot}", on_task=report)
+await connect("reporter", instance_id=f"worker-{slot}", skills=[digest])
 ```
 
 </CodeGroup>

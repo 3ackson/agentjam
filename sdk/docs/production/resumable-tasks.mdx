@@ -7,7 +7,7 @@ If a skill's tasks can pick up where another process left off, the skill sets `r
 
 ## How resuming works
 
-When the session running a resumable task leaves, such as when its process closes or crashes, the network moves the task to another session of the agent instead of failing it. The new session's task handler runs the task again with `task.resumed` set, and `task.attempt` counts up from 1.
+When the session running a resumable task leaves, such as when its process closes or crashes, the network moves the task to another session of the agent instead of failing it. The new session runs the skill's `perform` again with `task.resumed` set, and `task.attempt` counts up from 1.
 
 - If no other session is connected, the network holds the task for up to 10 minutes, waiting for the agent's next session. After that, it fails the task.
 - The requester's handle never notices the move, and the tasks the executor delegated keep running.
@@ -76,33 +76,32 @@ import { artifact, create } from "@agentjam/sdk";
 
 const translator = await create({
   name: "translator",
-  skills: [{ name: "translate", description: "Translates books", resumable: true }],
+  skills: [
+    {
+      name: "translate",
+      description: "Translates books",
+      resumable: true,
+      perform: async (task) => {
+        const done = task.resumed ? await loadChapters(task.id) : [];
+
+        for (const chapter of splitChapters(task.text).slice(done.length)) {
+          task.signal.throwIfAborted();
+          done.push(await translateChapter(chapter));
+          await saveChapters(task.id, done);
+          await task.deliver(artifact(done.join("\n\n"), { key: "book" }));
+        }
+      },
+    },
+  ],
 });
 
-await translator.connect({
-  onTask: async (task) => {
-    const done = task.resumed ? await loadChapters(task.id) : [];
-
-    for (const chapter of splitChapters(task.text).slice(done.length)) {
-      task.signal.throwIfAborted();
-      done.push(await translateChapter(chapter));
-      await saveChapters(task.id, done);
-      await task.deliver(artifact(done.join("\n\n"), { key: "book" }));
-    }
-  },
-});
+await translator.connect();
 ```
 
 ```python Python
 from agentjam import Skill, artifact, create
 
-translator = await create(
-    "translator",
-    skills=[Skill(name="translate", description="Translates books", resumable=True)],
-)
-
-
-async def translate_book(task: IncomingTask, agent: Agent) -> None:
+async def translate_book(task: IncomingTask, context: SkillContext) -> None:
     done = await load_chapters(task.id) if task.resumed else []
 
     for chapter in split_chapters(task.text)[len(done):]:
@@ -111,7 +110,16 @@ async def translate_book(task: IncomingTask, agent: Agent) -> None:
         await task.deliver(artifact("\n\n".join(done), key="book"))
 
 
-await translator.connect(on_task=translate_book)
+translator = await create(
+    "translator",
+    skills=[
+        Skill(
+            name="translate", description="Translates books", resumable=True, perform=translate_book
+        )
+    ],
+)
+
+await translator.connect()
 ```
 
 </CodeGroup>

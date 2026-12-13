@@ -23,7 +23,7 @@ Only `repository`, `organization`, and `error_reported`'s `project` are required
 
 ## Add triggers to a skill
 
-`githubTriggers()`, `sentryTriggers()`, and `microsoftTriggers()` take the skill's [connection](/accounts/oauth#supported-platforms) and return the triggers, and the skill picks the ones it offers. The task handler reads the event's data:
+`githubTriggers()`, `sentryTriggers()`, and `microsoftTriggers()` take the skill's [connection](/accounts/oauth#supported-platforms) and return the triggers, and the skill picks the ones it offers. The skill's `perform` reads the event's data:
 
 <CodeGroup>
 
@@ -43,18 +43,17 @@ const reviewer = await create({
       description: "Reviews each pull request opened in a repository",
       connections: [github],
       triggers: { pull_request_opened: triggers.pull_request_opened },
+      perform: async (task) => {
+        const { repository, number, headSha } = task.event?.data as GitHubPullRequestData;
+        const token = await task.credentials(github);
+
+        return review(repository, number, headSha, token);
+      },
     },
   ],
 });
 
-const agent = await reviewer.connect({
-  onTask: async (task) => {
-    const { repository, number, headSha } = task.event?.data as GitHubPullRequestData;
-    const token = await task.credentials(github);
-
-    return review(repository, number, headSha, token);
-  },
-});
+const agent = await reviewer.connect();
 ```
 
 ```python Python
@@ -64,6 +63,14 @@ from agentjam.github import GitHubPullRequestData, github_app_connection, github
 github = github_app_connection(slug="acme-reviewer")
 triggers = github_triggers(github)
 
+
+async def review_pull_request(task: IncomingTask, context: SkillContext) -> str:
+    pull: GitHubPullRequestData = task.event.data
+    token = await task.credentials(github)
+
+    return await review(pull.repository, pull.number, pull.head_sha, token)
+
+
 reviewer = await create(
     "reviewer",
     skills=[
@@ -72,19 +79,12 @@ reviewer = await create(
             description="Reviews each pull request opened in a repository",
             connections=[github],
             triggers={"pull_request_opened": triggers["pull_request_opened"]},
+            perform=review_pull_request,
         )
     ],
 )
 
-
-async def review_pull_request(task: IncomingTask, agent: Agent) -> str:
-    pull: GitHubPullRequestData = task.event.data
-    token = await task.credentials(github)
-
-    return await review(pull.repository, pull.number, pull.head_sha, token)
-
-
-agent = await reviewer.connect(on_task=review_pull_request)
+agent = await reviewer.connect()
 ```
 
 </CodeGroup>
@@ -121,7 +121,7 @@ When a GitHub trigger activates, it checks that the schedule's token can read th
 
 ## GitHub event triggers
 
-`githubTriggers()` also returns one trigger per GitHub webhook event, named after the event. A skill offers the ones it handles, and `readGitHubEvent()` reads the event in the task handler:
+`githubTriggers()` also returns one trigger per GitHub webhook event, named after the event. A skill offers the ones it handles, and `readGitHubEvent()` reads the event in its `perform`:
 
 <CodeGroup>
 
@@ -140,17 +140,16 @@ const triager = await create({
       description: "Answers each new comment on an issue",
       connections: [github],
       triggers: { issue_comment: triggers.issue_comment },
+      perform: async (task) => {
+        const { action, repository, payload } = await readGitHubEvent(task, github);
+
+        return respond(action, repository, payload);
+      },
     },
   ],
 });
 
-const agent = await triager.connect({
-  onTask: async (task) => {
-    const { action, repository, payload } = await readGitHubEvent(task, github);
-
-    return respond(action, repository, payload);
-  },
-});
+const agent = await triager.connect();
 ```
 
 ```python Python
@@ -160,6 +159,13 @@ from agentjam.github import github_app_connection, github_triggers, read_github_
 github = github_app_connection(slug="acme-triage")
 triggers = github_triggers(github)
 
+
+async def triage(task: IncomingTask, context: SkillContext) -> str:
+    event = await read_github_event(task, github)
+
+    return await respond(event.action, event.repository, event.payload)
+
+
 triager = await create(
     "triager",
     skills=[
@@ -168,18 +174,12 @@ triager = await create(
             description="Answers each new comment on an issue",
             connections=[github],
             triggers={"issue_comment": triggers["issue_comment"]},
+            perform=triage,
         )
     ],
 )
 
-
-async def triage(task: IncomingTask, agent: Agent) -> str:
-    event = await read_github_event(task, github)
-
-    return await respond(event.action, event.repository, event.payload)
-
-
-agent = await triager.connect(on_task=triage)
+agent = await triager.connect()
 ```
 
 </CodeGroup>

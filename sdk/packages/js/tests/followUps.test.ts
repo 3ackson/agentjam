@@ -49,7 +49,7 @@ const connectWriter = async () => {
       proposals.push(proposal);
       return accept();
     },
-    onTask: async (task) => {
+    run: async (task) => {
       tasks.push(task);
       await task.update("Outlining");
 
@@ -236,7 +236,7 @@ describe("follow-ups", () => {
       skills: [
         { ...draft, input: z.object({ topic: z.string(), tone: z.string() }) },
       ],
-      onTask: (task) => {
+      run: (task) => {
         inputs.push(task.input);
 
         return "Post";
@@ -350,7 +350,7 @@ describe("recaps", () => {
       name: "writer",
       network,
       skills: [draft],
-      onTask: async (task) => {
+      run: async (task) => {
         tasks.push(task);
         for (let step = 1; step <= 23; step++)
           await task.update(`Step ${step}`);
@@ -404,7 +404,7 @@ describe("recaps", () => {
       name: "writer",
       network,
       skills: [draft],
-      onTask: async (task) => {
+      run: async (task) => {
         tasks.push(task);
         const outline = await task.update("Outlining", { status: "working" });
         await task.update("Checking facts", { group: "fact-checker" });
@@ -435,7 +435,7 @@ describe("recaps", () => {
       name: "writer",
       network,
       skills: [draft],
-      onTask: (task) => {
+      run: (task) => {
         tasks.push(task);
 
         return "x".repeat(20_001);
@@ -465,7 +465,7 @@ const recapOutputs = async (outputs: string[]) => {
     name: "writer",
     network,
     skills: [draft],
-    onTask: (task) => {
+    run: (task) => {
       tasks.push(task);
 
       return outputs.map((text, index) =>
@@ -560,7 +560,7 @@ describe("recapped texts", () => {
     await launch({
       name: "writer",
       network: relay,
-      onTask: (task) => {
+      run: (task) => {
         tasks.push(task);
 
         return "Shorter";
@@ -573,6 +573,7 @@ describe("recapped texts", () => {
       from: "alice",
       to: "writer",
       text: "Make it shorter",
+      skill: "open",
       previous: {
         ...recapOf("t1"),
         artifacts: [
@@ -603,7 +604,7 @@ describe("messages about a task", () => {
     const onMessage = vi.fn<(message: IncomingMessage) => string>(
       () => "Noted",
     );
-    await launch({ name: "writer", network, onTask: () => "Post", onMessage });
+    await launch({ name: "writer", network, run: () => "Post", onMessage });
     const alice = await launch({ name: "alice", network });
 
     const task = await alice.propose("writer", "Draft a post");
@@ -730,7 +731,7 @@ describe("schedule follow-ups", () => {
       name: "scanner",
       network: relay,
       skills: [{ name: "scan", description: "Scans a repo" }],
-      onTask: () => "No bugs",
+      run: () => "No bugs",
     });
 
     void deliver({
@@ -755,6 +756,43 @@ describe("schedule follow-ups", () => {
         }),
       ),
     );
+  });
+
+  it("that name no skill are prepared for the follow-up agent's default skill", async () => {
+    const { relay, deliver, sent } = manualRelay();
+    const { skill: _skill, ...unnamed } = then;
+
+    await launch({
+      name: "scanner",
+      network: relay,
+      skills: [{ name: "scan", description: "Scans a repo" }],
+      run: () => "No bugs",
+    });
+
+    void deliver({
+      type: "task.propose",
+      id: "s1",
+      from: "alice",
+      to: "scanner",
+      text: "Scan the repo",
+      skill: "scan",
+      cron: daily,
+      then: unnamed,
+    });
+
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual(
+        expect.objectContaining({
+          type: "task.propose",
+          to: "carol",
+          text: "Connect the accounts the default skill needs ahead of the work on s1",
+          prepare: true,
+        }),
+      ),
+    );
+    expect(
+      sent.find((envelope) => "to" in envelope && envelope.to === "carol"),
+    ).not.toHaveProperty("skill");
   });
 });
 

@@ -1,7 +1,10 @@
 import { Buffer } from "node:buffer";
-import type { AdapterHandlers, Agent } from "../agent.js";
+import type { AdapterHandlers, Agent, OpenSkillDetails } from "../agent.js";
+import { artifact } from "../artifacts.js";
 import { AgentJamError } from "../errors.js";
 import type { Judge, ScreenSettings } from "../screening.js";
+import type { StructuredModel } from "../structuredOutput.js";
+import { setStructuredOutput } from "../structuredOutput.js";
 import type { IncomingTask } from "../tasks/incoming.js";
 import { currentTask } from "../tasks/incoming.js";
 import { pickTools } from "../tools/network.js";
@@ -10,7 +13,13 @@ import type {
   ToolCallOptions,
   ToolName,
 } from "../tools/shared.js";
-import type { Attachment, IncomingMessage, RemoteFile } from "../types.js";
+import type {
+  Attachment,
+  Awaitable,
+  IncomingMessage,
+  ProfileSkill,
+  RemoteFile,
+} from "../types.js";
 
 const mebibyte = 1024 * 1024;
 
@@ -225,13 +234,20 @@ export const constructModelContent = async (source: {
 export const constructTaskContent = ({
   text,
   input,
+  outputSchema,
   previous,
   attachments,
-}: Pick<IncomingTask, "text" | "input" | "previous" | "attachments">) => {
+}: Pick<IncomingTask, "text" | "input" | "previous" | "attachments"> &
+  Partial<Pick<IncomingTask, "outputSchema">>) => {
   const files = attachments.map(({ id, name }) => ({ fileId: id, name }));
   const sections = [
     text,
     ...(input ? [`Input: ${JSON.stringify(input)}`] : []),
+    ...(outputSchema
+      ? [
+          `Your answer also becomes structured output matching this JSON Schema, so cover what it asks for: ${JSON.stringify(outputSchema)}`,
+        ]
+      : []),
     ...(files.length > 0
       ? [`The task's files, which you can attach: ${JSON.stringify(files)}`]
       : []),
@@ -350,3 +366,70 @@ export const constructAdapterScreen = <Model>(
     },
   };
 };
+
+/** Builds a screen's judge, which asks for a fit through `call`. */
+export const constructStructuredJudge =
+  (call: StructuredModel): Judge =>
+  async (request, signal) => {
+    const fit = await call(
+      {
+        ...request,
+        name: "fit",
+        description: "Records how fully the agent can do the proposal",
+        isStrict: true,
+      },
+      signal,
+    );
+
+    return typeof fit === "string" ? fit : JSON.stringify(fit);
+  };
+
+async function* collectChunks(answer: AsyncIterable<string>, chunks: string[]) {
+  for await (const chunk of answer) {
+    chunks.push(chunk);
+    yield chunk;
+  }
+}
+
+/** Streams the answer to the requester as a text artifact, then sets the output the task's schema describes. */
+const deliverOutput = async (
+  task: IncomingTask,
+  answer: AsyncIterable<string>,
+  structure: StructuredModel,
+) => {
+  const chunks: string[] = [];
+  await task.deliver(artifact(collectChunks(answer, chunks)));
+  await setStructuredOutput(task, chunks.join(""), structure);
+};
+
+/** Runs a default skill's task through an adapter's tool loop, with the tools its model gets beside its own, streaming the answer's text. */
+export type OpenSkillRun = (
+  task: IncomingTask,
+  tools: NetworkTool[],
+) => Awaitable<AsyncIterable<string>>;
+
+/**
+ * Builds the default skill an adapter's `openSkill` returns, whose model gets the network tools and the open skill's own.
+ * A task with an output schema ends with one more call, through `structure`, for the output it describes.
+ */
+export const constructOpenSkill = (
+  { name = "open", runnableSkills, ...details }: OpenSkillDetails,
+  run: OpenSkillRun,
+  structure: StructuredModel,
+): ProfileSkill => ({
+  ...details,
+  name,
+  default: true,
+  perform: async (task, { agent }) => {
+    const tools = [
+      ...agent.tools,
+      ...agent.getOpenSkillTools(task, { runnableSkills }),
+    ];
+    const answer = await run(task, tools);
+    if (!task.outputSchema) return artifact(answer);
+
+    await deliverOutput(task, answer, structure);
+
+    return undefined;
+  },
+});

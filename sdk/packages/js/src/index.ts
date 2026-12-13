@@ -1,6 +1,7 @@
 export { connect } from "./agent.js";
 export type {
   AdapterHandlers,
+  AdapterResult,
   Agent,
   AgentHandlers,
   AgentIdentity,
@@ -8,6 +9,8 @@ export type {
   ConnectOptions,
   ConnectSettings,
   ForwardSettings,
+  OpenSkillDetails,
+  OpenSkillToolOptions,
 } from "./agent.js";
 export { anyOfConnections } from "./anyOf.js";
 export type {
@@ -60,6 +63,7 @@ export {
   MessageFailedError,
   MessagesNotAcceptedError,
   PaymentRequiredError,
+  RateLimitedError,
   RequestRefusedError,
   SkillRequiredError,
   TaskCanceledError,
@@ -109,6 +113,7 @@ export type {
   ScheduleReport,
   ScheduleStatus,
   ScheduleView,
+  StartedScheduleRef,
   SubtaskView,
   TaskEndCode,
   TaskRecapRef,
@@ -126,6 +131,7 @@ export { HttpRelay } from "./relay/http.js";
 export type { HttpRelayOptions } from "./relay/http.js";
 export { MemoryRelay } from "./relay/memory.js";
 export type { MemoryRelayOptions } from "./relay/memory.js";
+export type { MessageLimits } from "./relay/messageLimits.js";
 export type { Payments } from "./relay/payments.js";
 export type {
   Connection,
@@ -141,6 +147,12 @@ export type { AgentJamRelayOptions } from "./relay/remote.js";
 export type { SecretStub } from "./relay/secrets.js";
 export { serveRelay } from "./relay/server.js";
 export type { RelayServer, ServeOptions } from "./relay/server.js";
+export { responder } from "./responder.js";
+export type {
+  ResponderModel,
+  ResponderOptions,
+  ResponderRequest,
+} from "./responder.js";
 export {
   constructScreenRequest,
   fitSchema,
@@ -161,6 +173,8 @@ export type {
   SecretConnectionOptions,
   SecretPresetOptions,
 } from "./secrets.js";
+export { setStructuredOutput } from "./structuredOutput.js";
+export type { StructuredModel, StructuredRequest } from "./structuredOutput.js";
 export type { AccessOptions } from "./tasks/access.js";
 export { currentTask } from "./tasks/incoming.js";
 export type {
@@ -171,7 +185,7 @@ export type {
   TaskOutput,
 } from "./tasks/incoming.js";
 export type { OutgoingTask } from "./tasks/outgoing.js";
-export type { Schedule, Subscription } from "./tasks/scheduled.js";
+export type { Schedule } from "./tasks/scheduled.js";
 export { networkToolNames } from "./tools/shared.js";
 export type {
   NetworkTool,
@@ -257,8 +271,10 @@ export type {
   SkillCard,
   SkillConnection,
   SkillContext,
+  SkillDetails,
   SkillHandler,
-  SkillSubscription,
+  StartedSchedule,
+  StartedScheduleOptions,
   StopReason,
   StoredAgent,
   TaskEnding,
@@ -288,5 +304,6 @@ export type {
 } from "./types.js";
 export type { ListedAccount } from "./vaults/vault.js";
 export { accept, reject } from "./verdicts.js";
+export type { AcceptOptions } from "./verdicts.js";
 export { MemoryWatermarkStore } from "./watermarks.js";
 export type { WatermarkStore } from "./watermarks.js";

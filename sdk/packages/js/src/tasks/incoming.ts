@@ -17,6 +17,7 @@ import {
   AccessRequiredError,
   AgentJamError,
   AgentNotFoundError,
+  ConnectionRevokedError,
   describeError,
   MessageFailedError,
   MessagesNotAcceptedError,
@@ -26,7 +27,7 @@ import {
   UncoveredCostError,
 } from "../errors.js";
 import type { SchemaField } from "../inputs.js";
-import { configProblem, outputProblem, parseValue } from "../inputs.js";
+import { findValueProblem, outputProblem, parseValue } from "../inputs.js";
 import { resolveChainPrincipal } from "../principals.js";
 import type {
   Body,
@@ -38,6 +39,7 @@ import type {
 import type { Account } from "../providers.js";
 import { listRecappedFiles } from "../recaps.js";
 import { ReassignedError } from "../relay/frames.js";
+import { maxStartedSchedules } from "../relay/startedSchedules.js";
 import type { UploadSource } from "../relay/uploads.js";
 import { matchRequirements } from "../skillChecks.js";
 import type {
@@ -54,26 +56,28 @@ import type {
   InferInput,
   InputSchema,
   JsonObject,
+  JsonSchema,
   MessageReply,
   Price,
   SecretConnection,
   SendOptions,
   SkillCard,
+  StartedSchedule,
+  StartedScheduleOptions,
   TaskEnding,
   TaskInbox,
   TaskRecap,
   TaskStepOptions,
   TaskUpdate,
   TaskUpdateOptions,
-  TriggerCard,
 } from "../types.js";
 import type { AccessOptions } from "./access.js";
 import { ProgressUpdate } from "./updates.js";
 
-/** What `onTask` may return: nothing, one artifact source, or several to send in order. */
+/** What a skill's `perform` may return: nothing, one artifact source, or several to send in order. */
 export type TaskOutput = ArtifactSource | ArtifactSource[] | void;
 
-/** A task this agent accepted. It's passed to `onTask` and available through `currentTask()`. */
+/** A task this agent accepted. It's passed to its skill's `perform` and available through `currentTask()`. */
 export interface IncomingTask<
   Input = unknown,
   Event = FiredEvent | undefined,
@@ -94,6 +98,8 @@ export interface IncomingTask<
    * refinements held and its transforms applied.
    */
   readonly input: Input;
+  /** The JSON Schema the task's output must match: the requester's, else the skill's `outputSchema`. A task with one sets its output before it completes. */
+  readonly outputSchema: JsonSchema | undefined;
   /** The files the requester attached, already downloaded. */
   readonly attachments: Attachment[];
   /**
@@ -327,6 +333,15 @@ export interface IncomingTask<
   lastRun(): Promise<TaskRecap | undefined>;
   /**
    * Sets the task's structured output, which the requester reads with `getOutput()` once the task completes.
+   * A task with an `outputSchema` must set it before it completes, and setting it again replaces it.
+   *
+   * @param output The output, matching `outputSchema`.
+   * @returns Resolves once the schema accepted the output.
+   * @throws {AgentJamError} If the task has no output schema, or the schema refuses the output.
+   */
+  setOutput(output: JsonObject): Promise<void>;
+  /**
+   * Sets the task's structured output, which the requester reads with `getOutput()` once the task completes.
    * A task whose skill has an output schema must set it before it completes, and setting it again replaces it.
    *
    * @param skill The skill the task calls for, with its `output` schema.
@@ -339,13 +354,21 @@ export interface IncomingTask<
     output: InferInput<Schema>,
   ): Promise<void>;
   /**
-   * Subscribes the requester to the trigger the skill's `subscribes` names once the task completes, which a one-off task
-   * of such a skill must do. It does nothing when the requester opted out, and calling it again replaces the config.
+   * Opens a schedule the task's requester holds with this agent once the task completes. It resolves once the relay
+   * checked it as it checks a schedule the requester proposed, so a refusal can be corrected before the task ends.
+   * The skill each run calls for considers it first, as a proposal from the requester, its runs keep the accounts the
+   * task holds, and a task that fails or is canceled opens none.
    *
-   * @param config The trigger's config, matching its schema, such as the id of the post to watch.
-   * @throws {AgentJamError} If the skill declares no `subscribes`, the task is a run of a schedule, or the trigger's schema refuses `config`.
+   * @param text What each run asks for.
+   * @param options Its cron or trigger, its skill and input, the most each run may cost, its budget, follow-up and expiry.
+   * @returns The schedule's id, the skill it resolved to, and whether the requester's human must connect accounts first.
+   * @throws {AgentJamError} If the task is a schedule run or self-proposed, already started 5 or has ended, its requester opted out with `schedules: false`, or the skill rejects the schedule.
+   * @throws {InvalidInputError} If the network refuses the schedule's input, or an `AgentJamError` with its other refusals.
    */
-  subscribe(config: Record<string, unknown>): void;
+  schedule(
+    text: string,
+    options: StartedScheduleOptions,
+  ): Promise<StartedSchedule>;
 }
 
 /** The follow-up chain a task belongs to. */
@@ -373,6 +396,8 @@ type TaskDetails = Pick<
   principal?: string | undefined;
   input?: JsonObject | undefined;
   parsedInput?: { value: unknown } | undefined;
+  /** The JSON Schema the requester set for the task's output. */
+  outputSchema?: JsonSchema | undefined;
   previous?: TaskRecap | undefined;
   scheduleId?: string | undefined;
   run?: number | undefined;
@@ -382,11 +407,9 @@ type TaskDetails = Pick<
   price?: Price | undefined;
   card?: SkillCard | undefined;
   isSelf?: boolean;
+  /** False once the requester opted out of the schedules the task may start. */
+  schedules?: boolean | undefined;
   heldCents?: number | undefined;
-  /** The trigger the skill's `subscribes` names, whose schema a subscription's config must match. */
-  subscribedTrigger?: TriggerCard | undefined;
-  /** Whether the requester opted out of the subscription the skill's `subscribes` starts. */
-  isOptedOut?: boolean;
 } & ConnectionAccess;
 
 /** How a task or schedule reaches the accounts its skill's connections hold. */
@@ -401,6 +424,11 @@ type ExecutionLink = {
   /** Uploads a file artifact, rejecting when the relay can't store files. */
   upload: (source: UploadSource, signal: AbortSignal) => Promise<string>;
   prepare: (delegates: Delegate[]) => Promise<void>;
+  schedule: (
+    text: string,
+    options: StartedScheduleOptions,
+    signal: AbortSignal,
+  ) => Promise<StartedSchedule>;
   listHistory: (query: HistoryQuery) => Promise<HistoryPage>;
   recall: (task: TaskRef) => Promise<TaskRecap>;
   requireAccess: (
@@ -412,6 +440,14 @@ type ExecutionLink = {
   reconnect: (
     connection: DeclaredConnection,
     options: Omit<AccessOptions, "url">,
+    signal: AbortSignal,
+  ) => Promise<void>;
+  /** Whether the task's skill lists `provider` among its optional connections. */
+  isOptional: (provider: string) => boolean;
+  /** Waits on the human to connect an optional connection the task hasn't been granted, until `verify` passes. */
+  connectOptional: (
+    connection: DeclaredConnection,
+    verify: () => Promise<boolean>,
     signal: AbortSignal,
   ) => Promise<void>;
 };
@@ -427,6 +463,21 @@ const isUnanswered = (error: unknown) =>
   error instanceof MessageFailedError;
 
 const holdMarks = [0.5, 1];
+
+const isUnconnected = (error: unknown) =>
+  error instanceof ConnectionRevokedError ||
+  error instanceof AccessRequiredError;
+
+const isReadable = async (read: () => Promise<unknown>) => {
+  try {
+    await read();
+
+    return true;
+  } catch (error) {
+    if (isUnconnected(error)) return false;
+    throw error;
+  }
+};
 
 const isAccessRequired = async (read: () => Promise<unknown>) => {
   try {
@@ -466,6 +517,7 @@ export class TaskExecution implements IncomingTask {
   public readonly text: string;
   public readonly skill: string | undefined;
   public readonly input: unknown;
+  public readonly outputSchema: JsonSchema | undefined;
   public readonly attachments: Attachment[];
   public readonly included: IncludedFiles;
   public readonly previous: TaskRecap | undefined;
@@ -495,12 +547,13 @@ export class TaskExecution implements IncomingTask {
   private held: number | undefined;
   private readonly price: Price | undefined;
   private readonly card: SkillCard | undefined;
+  private readonly requestedSchema: JsonSchema | undefined;
   private readonly isSelf: boolean;
-  private readonly subscribedTrigger: TriggerCard | undefined;
   private readonly isOptedOut: boolean;
   private inbox: IncomingMessage[] | undefined;
+  private readonly connecting = new Map<string, Promise<void>>();
   private output: JsonObject | undefined;
-  private subscription: { config: JsonObject } | undefined;
+  private startedSchedules = 0;
 
   constructor(
     {
@@ -511,6 +564,7 @@ export class TaskExecution implements IncomingTask {
       skill,
       input,
       parsedInput,
+      outputSchema,
       attachments,
       previous,
       scheduleId,
@@ -521,9 +575,8 @@ export class TaskExecution implements IncomingTask {
       price,
       card,
       isSelf = false,
+      schedules,
       heldCents,
-      subscribedTrigger,
-      isOptedOut = false,
       credentials,
       account,
       connectionFetch,
@@ -537,6 +590,8 @@ export class TaskExecution implements IncomingTask {
     this.text = text;
     this.skill = skill;
     this.input = parsedInput ? parsedInput.value : input;
+    this.outputSchema = outputSchema ?? card?.outputSchema;
+    this.requestedSchema = outputSchema;
     this.attachments = attachments;
     this.included = matchRequirements(card?.attachments, {
       attached: attachments,
@@ -552,16 +607,26 @@ export class TaskExecution implements IncomingTask {
     this.price = price;
     this.card = card;
     this.isSelf = isSelf;
+    this.isOptedOut = schedules === false;
     this.held = heldCents;
-    this.subscribedTrigger = subscribedTrigger;
-    this.isOptedOut = isOptedOut;
     this.credentials = (async (connection: CredentialSource, name?: string) =>
       this.readAccess(connection, async () =>
         credentials(connection, name),
       )) as IncomingTask["credentials"];
     this.account = async (connection) =>
       this.readAccess(connection, async () => account(connection));
-    this.connectionFetch = connectionFetch;
+    this.connectionFetch = (connection) => {
+      const send = connectionFetch(connection);
+      const read = async () => connectionConfig(connection);
+
+      return async (...request) => {
+        if (this.link.isOptional(connection.provider)) {
+          await this.connectOptional(connection, read);
+        }
+
+        return send(...request);
+      };
+    };
     this.connectionConfig = connectionConfig;
   }
 
@@ -704,11 +769,18 @@ export class TaskExecution implements IncomingTask {
     );
   }
 
-  /** Reads through `connection`, waiting while its human connects it again once its provider stopped honoring the grant. */
+  /**
+   * Reads through `connection`, first waiting on its human to connect it if it's an optional connection the task
+   * hasn't been granted, and waiting while they connect it again once its provider stopped honoring the grant.
+   */
   private async readAccess<T>(
     connection: CredentialSource,
     read: () => Promise<T>,
   ): Promise<T> {
+    if (this.link.isOptional(connection.provider)) {
+      await this.connectOptional(connection, read);
+    }
+
     try {
       return await read();
     } catch (error) {
@@ -725,6 +797,28 @@ export class TaskExecution implements IncomingTask {
 
       return read();
     }
+  }
+
+  private connectOptional(
+    connection: DeclaredConnection,
+    read: () => Promise<unknown>,
+  ) {
+    const { provider } = connection;
+    const connecting =
+      this.connecting.get(provider) ??
+      this.awaitHuman(async () =>
+        this.link.connectOptional(
+          connection,
+          async () => isReadable(read),
+          this.signal,
+        ),
+      );
+    this.connecting.set(provider, connecting);
+
+    return connecting.catch((error: unknown) => {
+      this.connecting.delete(provider);
+      throw error;
+    });
   }
 
   private async awaitHuman(wait: () => Promise<void>) {
@@ -776,44 +870,36 @@ export class TaskExecution implements IncomingTask {
     this.costCents = total;
   }
 
+  public async setOutput(output: JsonObject): Promise<void>;
   public async setOutput<Schema extends InputSchema>(
-    { name, output }: { name: string; output: Schema },
-    value: InferInput<Schema>,
+    skill: { name: string; output: Schema },
+    output: InferInput<Schema>,
+  ): Promise<void>;
+  public async setOutput(
+    ...args: [JsonObject] | [{ name: string; output: InputSchema }, unknown]
   ): Promise<void> {
-    this.assertSkill(name, "output");
-
-    const parsed = await parseValue(
-      name,
-      "output",
-      output,
-      value as JsonObject,
-    );
-    if ("problem" in parsed) throw new AgentJamError(parsed.problem);
-
-    this.output = value as JsonObject;
-  }
-
-  public subscribe(config: Record<string, unknown>) {
-    if (!this.card?.subscribes) {
-      const called = this.skill ? `the "${this.skill}" skill` : "no skill";
-      throw new AgentJamError(
-        `The task calls for ${called}, which declares no subscribes, so it can't subscribe its requester`,
-      );
-    }
-
-    if (this.scheduleId !== undefined) {
-      throw new AgentJamError(
-        `Task "${this.id}" is a run of schedule ${this.scheduleId}, so it can't subscribe its requester`,
-      );
-    }
-
-    if (this.isOptedOut) return;
-
     const problem =
-      this.subscribedTrigger && configProblem(this.subscribedTrigger, config);
+      args.length === 1
+        ? this.findOutputProblem(args[0])
+        : await this.findSkillOutputProblem(...args);
     if (problem) throw new AgentJamError(problem);
 
-    this.subscription = { config };
+    this.output = args.at(-1) as JsonObject;
+  }
+
+  public async schedule(text: string, options: StartedScheduleOptions) {
+    const refusal = this.findScheduleRefusal();
+    if (refusal) throw new AgentJamError(refusal);
+
+    this.startedSchedules++;
+    try {
+      return await this.fenceRequest(
+        this.link.schedule(text, options, this.signal),
+      );
+    } catch (error) {
+      this.startedSchedules--;
+      throw error;
+    }
   }
 
   public deliver(source: ArtifactSource): Promise<void> {
@@ -837,8 +923,11 @@ export class TaskExecution implements IncomingTask {
         for (const delivery of this.deliveries) await delivery;
       });
 
-      const problem =
-        outputProblem(this.output, this.card) ?? this.findMissingSubscription();
+      const problem = outputProblem(
+        this.output,
+        this.card,
+        this.requestedSchema,
+      );
       if (problem) throw new AgentJamError(problem);
 
       await this.reportCost();
@@ -852,7 +941,6 @@ export class TaskExecution implements IncomingTask {
             ? {}
             : { costCents: this.costCents }),
           ...(this.output && { output: this.output }),
-          ...(this.subscription && { subscription: this.subscription }),
         });
       }
     } catch (error) {
@@ -981,17 +1069,50 @@ export class TaskExecution implements IncomingTask {
     return holdMarks.filter((mark) => costCents >= mark * held).length;
   }
 
-  /** Describes the subscription a one-off task of a skill with `subscribes` must start before it completes, if it hasn't. */
-  private findMissingSubscription() {
-    const subscribes = this.card?.subscribes;
-    const isExempt =
-      this.scheduleId !== undefined ||
-      this.isOptedOut ||
-      this.subscription !== undefined ||
-      subscribes?.optional === true;
-    if (!subscribes || isExempt) return undefined;
+  /** Describes why the task can't start another schedule, if it can't. */
+  private findScheduleRefusal() {
+    if (this.scheduleId !== undefined) {
+      return `Task "${this.id}" is a run of schedule ${this.scheduleId}, so it can't start schedules`;
+    }
+    if (this.isSelf) {
+      return `Task "${this.id}" was proposed by its own executor, so it can't start schedules`;
+    }
+    if (this.ended) return `Task "${this.id}" has ended`;
+    if (this.startedSchedules >= maxStartedSchedules) {
+      return `Task "${this.id}" already started ${maxStartedSchedules} schedules, the most one task can`;
+    }
+    if (this.isOptedOut) {
+      return "The requester opted out of schedules for this task";
+    }
 
-    return `The "${this.skill}" skill subscribes its requester to the "${subscribes.trigger}" trigger of the "${subscribes.skill}" skill, so its tasks must call subscribe() before they complete`;
+    return undefined;
+  }
+
+  private findOutputProblem(output: JsonObject) {
+    if (!this.outputSchema)
+      return "The task has no output schema, so it sets no output";
+
+    const problem = findValueProblem(this.outputSchema, output, "output");
+
+    return (
+      problem && `Output doesn't match the task's output schema: ${problem}`
+    );
+  }
+
+  private async findSkillOutputProblem(
+    { name, output }: { name: string; output: InputSchema },
+    value: unknown,
+  ) {
+    this.assertSkill(name, "output");
+
+    const parsed = await parseValue(
+      name,
+      "output",
+      output,
+      value as JsonObject,
+    );
+
+    return "problem" in parsed ? parsed.problem : undefined;
   }
 
   private assertSkill(name: string, field: SchemaField) {

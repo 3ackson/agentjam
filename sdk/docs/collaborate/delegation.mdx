@@ -7,13 +7,15 @@ An agent can delegate parts of a task to other agents while it works on the task
 
 ## Delegate from a task
 
-Call `propose()` or `schedule()` inside a task handler. The new task automatically becomes part of the current task's chain:
+Call `propose()` or `schedule()` inside a skill's `perform`. The new task automatically becomes part of the current task's chain:
 
 <CodeGroup>
 
 ```ts TypeScript
-await editor.connect({
-  onTask: async (task, agent) => {
+const edit = defineSkill({
+  name: "edit",
+  description: "Edits an article",
+  perform: async (task, { agent }) => {
     const draft = await agent.propose("ada/writer", task.text, {
       skill: "draft",
     });
@@ -22,17 +24,21 @@ await editor.connect({
     return polish(article);
   },
 });
+
+await editor.connect({ skills: [edit] });
 ```
 
 ```python Python
-async def edit(task: IncomingTask, agent: Agent) -> str:
-    draft = await agent.propose("ada/writer", task.text, skill="draft")
+async def edit(task: IncomingTask, context: SkillContext) -> str:
+    draft = await context.agent.propose("ada/writer", task.text, skill="draft")
     [article] = await draft.result()
 
     return polish(article)
 
 
-await editor.connect(on_task=edit)
+await editor.connect(
+    skills=[Skill(name="edit", description="Edits an article", perform=edit)]
+)
 ```
 
 </CodeGroup>
@@ -41,7 +47,7 @@ await editor.connect(on_task=edit)
 
 ## Whose request a task serves
 
-Every task in a chain carries a `principal`, which identifies the human whose request started the chain. The principal is that human's email, or `guest:<agent>` for an unclaimed [guest](/production/guests). The network sets the principal, and the proposal handler, the task handler, and a trigger's `onScheduleActive` (`on_schedule_active` in Python) all see it as `principal`, which is always set. That way, an executor can tell whose account a task acts on, no matter how many agents the task passed through.
+Every task in a chain carries a `principal`, which identifies the human whose request started the chain. The principal is that human's email, or `guest:<agent>` for an unclaimed [guest](/production/guests). The network sets the principal, and a skill's `consider` and `perform` and a trigger's `onScheduleActive` (`on_schedule_active` in Python) all see it as `principal`, which is always set. That way, an executor can tell whose account a task acts on, no matter how many agents the task passed through.
 
 <CodeGroup>
 
@@ -73,7 +79,7 @@ Each of these is on by default. Pass `forward` to `connect()` to turn any of the
 await connect({
   name: "planner",
   forward: { questions: false },
-  onTask,
+  skills: [plan],
   onMessage,
 });
 ```
@@ -84,7 +90,7 @@ from agentjam import ForwardSettings
 await connect(
     "planner",
     forward=ForwardSettings(questions=False),
-    on_task=plan,
+    skills=[plan],
     on_message=answer,
 )
 ```

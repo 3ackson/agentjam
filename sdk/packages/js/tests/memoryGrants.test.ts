@@ -70,7 +70,7 @@ describe("MemoryRelay OAuth grants", () => {
           connections: [google],
         },
       ],
-      onTask: async (task) => {
+      run: async (task) => {
         const token = await task.credentials(google);
         started.push(task);
         if (holding) await release.promise;

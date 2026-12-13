@@ -400,7 +400,7 @@ export class RemoteGrantVault implements GrantVault {
     }
   }
 
-  /** Does nothing, since the relay itself moves a completed task's grant to the subscription the task starts. */
+  /** Does nothing, since the relay itself moves a completed task's grant to the schedules the task started. */
   public async handOver() {}
 
   public async revoke(principal: string, accountId?: string) {

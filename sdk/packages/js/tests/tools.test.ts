@@ -82,6 +82,7 @@ describe("network tools", () => {
 
     expect(alice.tools.map((tool) => tool.name)).toEqual([
       "find_agents",
+      "get_agent",
       "prepare_delegates",
       "send_message",
       "delegate_task",
@@ -181,7 +182,83 @@ describe("network tools", () => {
       skill: "translate",
     });
 
-    expect(JSON.parse(output)).toEqual([translator.card]);
+    expect(JSON.parse(output)).toEqual([
+      {
+        name: "translator",
+        description: translator.card.description,
+        skills: [{ name: "translate", summary: "Translate text into French" }],
+      },
+    ]);
+  });
+
+  it("find_agents lists compact cards, with what an open task costs and needs", async () => {
+    const relay = new MemoryRelay();
+    const price = { model: "flat", amountCents: 300, currency: "usd" } as const;
+    await launch({
+      name: "scribe",
+      network: relay,
+      skills: [
+        {
+          name: "open",
+          description: "Takes any writing task",
+          default: true,
+          price,
+          runsAs: ["oneOff", "cron"],
+        },
+        {
+          name: "summarize",
+          summary: "Summarizes documents",
+          description: "Summarizes a document of any length",
+          input: z.object({ url: z.url() }),
+        },
+        { name: "essay", description: "e".repeat(250) },
+      ],
+    });
+
+    const alice = await launch({ name: "alice", network: relay });
+
+    const output = await textTool(alice, "find_agents").execute({});
+
+    expect(JSON.parse(output)).toEqual([
+      {
+        name: "scribe",
+        description: "",
+        open: { price, runsAs: ["oneOff", "cron"] },
+        skills: [
+          {
+            name: "open",
+            summary: "Takes any writing task",
+            price,
+            runsAs: ["oneOff", "cron"],
+            default: true,
+          },
+          { name: "summarize", summary: "Summarizes documents" },
+          { name: "essay", summary: "e".repeat(200) },
+        ],
+      },
+    ]);
+  });
+
+  it("get_agent returns an agent's full card", async () => {
+    const relay = new MemoryRelay();
+    const translator = await launch({
+      name: "translator",
+      skills: [
+        { name: "translate", description: "Translate text into French" },
+      ],
+      network: relay,
+    });
+
+    await launch({ name: "translator-pro", network: relay });
+    const alice = await launch({ name: "alice", network: relay });
+    const getAgent = textTool(alice, "get_agent");
+
+    await expect(getAgent.execute({ agent: "translator" })).resolves.toBe(
+      JSON.stringify(translator.card),
+    );
+    await expect(getAgent.execute({ agent: "translat" })).resolves.toBe(
+      `Error: ${new AgentNotFoundError("translat").message}`,
+    );
   });
 
   it("send_message returns the reply and a conversationId to continue with", async () => {
@@ -216,7 +293,7 @@ describe("network tools", () => {
       name: "designer",
       network: relay,
       onMessage: () => "Halfway there",
-      onTask: async (task) => {
+      run: async (task) => {
         task.openInbox();
         opened.resolve();
         await finish.promise;
@@ -249,7 +326,7 @@ describe("network tools", () => {
     await launch({
       name: "designer",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         const send = toolNamed(agent, "send_message");
         results.push(
           await send.execute({ agent: "alice", text: "Which one?" }),
@@ -301,7 +378,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: () => [
+      run: () => [
         "Summary",
         new File(["abc"], "data.csv", { type: "text/csv" }),
       ],
@@ -345,7 +422,7 @@ describe("network tools", () => {
       name: "worker",
       network: relay,
       skills: [{ name: "inbox", description: "Inbox", connections: [google] }],
-      onTask: async (task) => `Read with ${await task.credentials(google)}`,
+      run: async (task) => `Read with ${await task.credentials(google)}`,
     });
     const alice = await launch({
       name: "alice",
@@ -407,13 +484,13 @@ describe("network tools", () => {
       name: "worker",
       network: relay,
       skills: [{ name: "inbox", description: "Inbox", connections: [google] }],
-      onTask: () => "Done",
+      run: () => "Done",
     });
 
     await launch({
       name: "planner",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         const output = await textTool(agent, "prepare_delegates").execute({
           delegates: [{ agent: "worker", skill: "inbox" }],
         });
@@ -484,12 +561,12 @@ describe("network tools", () => {
       name: "worker",
       network: relay,
       skills: [{ name: "inbox", description: "Inbox", connections: [google] }],
-      onTask: async (task) => `Read with ${await task.credentials(google)}`,
+      run: async (task) => `Read with ${await task.credentials(google)}`,
     });
     await launch({
       name: "planner",
       network: relay,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         const read = await agent.propose("worker", task.text, {
           skill: "inbox",
         });
@@ -564,7 +641,7 @@ describe("network tools", () => {
         skills: [
           { name: "inbox", description: "Inbox", connections: [google] },
         ],
-        onTask: async (task) => {
+        run: async (task) => {
           await task.credentials(google);
           await task.requireAccess(google, { reason, verify: () => true });
           return "Read";
@@ -633,7 +710,7 @@ describe("network tools", () => {
       await launch({
         name: "planner",
         network: relay,
-        onTask: async (_task, agent) =>
+        run: async (_task, agent) =>
           textTool(agent, "delegate_task").execute({
             agent: "worker",
             task: "Summarize my inbox",
@@ -663,7 +740,7 @@ describe("network tools", () => {
 
   it("delegate_task caps the price of a priced skill at maxPriceCents", async () => {
     const relay = new MemoryRelay();
-    await launch({ name: "worker", network: relay, onTask: () => "Done" });
+    await launch({ name: "worker", network: relay, run: () => "Done" });
     const alice = await launch({ name: "alice", network: relay });
     const propose = vi.spyOn(alice, "propose");
     const delegate = textTool(alice, "delegate_task");
@@ -707,7 +784,7 @@ describe("network tools", () => {
           input: z.object({ url: z.url() }),
         },
       ],
-      onTask: (task) => JSON.stringify(task.input),
+      run: (task) => JSON.stringify(task.input),
     });
     const alice = await launch({ name: "alice", network: relay });
     const delegate = textTool(alice, "delegate_task");
@@ -759,7 +836,7 @@ describe("network tools", () => {
       name: "classifier",
       network: relay,
       skills: [classify],
-      onTask: (task) => task.setOutput(classify, { label: "urgent" }),
+      run: (task) => task.setOutput(classify, { label: "urgent" }),
     });
     const alice = await launch({ name: "alice", network: relay });
     const call = { agent: "classifier", task: "Classify", skill: "classify" };
@@ -778,7 +855,7 @@ describe("network tools", () => {
     });
   });
 
-  it("find_agents lists which skills are irreversible, which the delegating tools explain", async () => {
+  it("get_agent lists which skills are irreversible, which the delegating tools explain", async () => {
     const relay = new MemoryRelay();
     await launch({
       name: "agency",
@@ -789,18 +866,21 @@ describe("network tools", () => {
     });
 
     const alice = await launch({ name: "alice", network: relay });
-    const output = await textTool(alice, "find_agents").execute({});
+    const output = await textTool(alice, "get_agent").execute({
+      agent: "agency",
+    });
 
-    expect(JSON.parse(output)).toMatchObject([
-      { name: "agency", skills: [{ name: "book", irreversible: true }] },
-    ]);
+    expect(JSON.parse(output)).toMatchObject({
+      name: "agency",
+      skills: [{ name: "book", irreversible: true }],
+    });
 
-    for (const name of ["find_agents", "delegate_task"]) {
+    for (const name of ["find_agents", "get_agent", "delegate_task"]) {
       expect(textTool(alice, name).description).toContain("irreversible");
     }
   });
 
-  it("find_agents lists each skill's input schema", async () => {
+  it("get_agent lists each skill's input schema", async () => {
     const relay = new MemoryRelay();
     await launch({
       name: "scribe",
@@ -815,22 +895,20 @@ describe("network tools", () => {
     });
     const alice = await launch({ name: "alice", network: relay });
 
-    const output = await textTool(alice, "find_agents").execute({
-      skill: "summarize",
+    const output = await textTool(alice, "get_agent").execute({
+      agent: "scribe",
     });
 
-    expect(JSON.parse(output)).toMatchObject([
-      {
-        skills: [
-          {
-            inputSchema: {
-              type: "object",
-              properties: { url: { type: "string" } },
-            },
+    expect(JSON.parse(output)).toMatchObject({
+      skills: [
+        {
+          inputSchema: {
+            type: "object",
+            properties: { url: { type: "string" } },
           },
-        ],
-      },
-    ]);
+        },
+      ],
+    });
   });
 
   it("rate_agent rates a delegated task, and list_reviews pages through the reviews", async () => {
@@ -937,7 +1015,7 @@ describe("network tools", () => {
         agent: "mute",
         task: "Go",
       }),
-    ).toBe('Error: mute rejected the task: "mute" does not accept tasks');
+    ).toBe('Error: "mute" does not accept tasks');
 
     expect(await textTool(alice, "send_message").execute({ agent: 42 })).toBe(
       'Error: "agent" must be a non-empty string',
@@ -954,7 +1032,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
+      run: (task) => {
         executed = task;
         return aborted(task.signal);
       },
@@ -987,7 +1065,7 @@ describe("network tools", () => {
       name: "worker",
       network: relay,
       skills: [{ name: "inbox", description: "Inbox", connections: [google] }],
-      onTask: () => "Done",
+      run: () => "Done",
     });
     const alice = await launch({
       name: "alice",
@@ -1077,7 +1155,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: ({ text }) => {
+      run: ({ text }) => {
         if (text === "Slow") return finish.promise;
         if (text === "Break") throw new Error("Broke");
         return `Did ${text}`;
@@ -1169,12 +1247,12 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: ({ text }) => `Did ${text}`,
+      run: ({ text }) => `Did ${text}`,
     });
     await launch({
       name: "planner",
       network: relay,
-      onTask: async ({ text }, agent) => {
+      run: async ({ text }, agent) => {
         if (text === "Start") {
           const output = await textTool(agent, "delegate_task").execute({
             agent: "worker",
@@ -1209,7 +1287,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: ({ text }) => `Did ${text}`,
+      run: ({ text }) => `Did ${text}`,
     });
     const alice = await launch({ name: "alice", network: relay });
     const delegate = async (task: string) =>
@@ -1247,7 +1325,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
+      run: async (task) => {
         task.signal.addEventListener("abort", () =>
           stopped.resolve(task.signal.reason),
         );
@@ -1335,7 +1413,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: ({ text }) => text,
+      run: ({ text }) => text,
     });
     const alice = await launch({
       name: "alice",
@@ -1369,7 +1447,7 @@ describe("network tools", () => {
 
   it("delegate_task leaves tasks it doesn't wait for unwatched without onWatchResolved", async () => {
     const relay = new MemoryRelay();
-    await launch({ name: "worker", network: relay, onTask: () => "Done" });
+    await launch({ name: "worker", network: relay, run: () => "Done" });
     const alice = await launch({ name: "alice", network: relay });
     const propose = vi.spyOn(alice, "propose");
 
@@ -1443,7 +1521,7 @@ describe("network tools", () => {
     const worker = await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => `Draft ${task.previous ? 2 : 1}`,
+      run: (task) => `Draft ${task.previous ? 2 : 1}`,
       onMessage: (message) => {
         seen.push(message.task?.id);
         return "Noted";
@@ -1501,7 +1579,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
+      run: (task) => {
         executed = task;
         return aborted(task.signal);
       },
@@ -1510,7 +1588,7 @@ describe("network tools", () => {
     await launch({
       name: "manager",
       network: relay,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         await textTool(agent, "delegate_task").execute({
           agent: "worker",
           task: task.text,
@@ -1545,7 +1623,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         listed.push(await textTool(agent, "list_past_tasks").execute({}));
         return "Draft";
       },
@@ -1578,7 +1656,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         const publish = textTool(agent, "publish_update");
         const sent = await publish.execute({
           text: "Editing main.ts",
@@ -1621,7 +1699,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: () => [
+      run: () => [
         "Summary",
         new File(["abc"], "data.csv", { type: "text/csv" }),
       ],
@@ -1631,7 +1709,7 @@ describe("network tools", () => {
     await launch({
       name: "planner",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         const output = await textTool(agent, "delegate_task").execute({
           agent: "worker",
           task: "Summarize",
@@ -1693,7 +1771,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         const deliver = textTool(agent, "deliver_file");
         await deliver.execute({
           name: "data.csv",
@@ -1737,7 +1815,7 @@ describe("network tools", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (_task, agent) => {
+      run: async (_task, agent) => {
         const deliver = textTool(agent, "deliver_file");
         outputs.push(await deliver.execute({ content: "Unnamed" }));
         outputs.push(await deliver.execute({ name: "empty.txt", content: "" }));

@@ -1,6 +1,7 @@
 import type {
   AgentInputItem,
   AgentOutputType,
+  JsonSchemaDefinition,
   protocol,
   RunStreamEvent,
   Tool,
@@ -13,17 +14,18 @@ import {
   tool,
   user,
 } from "@openai/agents";
-import type { AdapterHandlers, Agent } from "../agent.js";
-import { artifact } from "../artifacts.js";
+import type { AdapterResult, Agent } from "../agent.js";
 import { AgentJamError } from "../errors.js";
-import type { Judge } from "../screening.js";
+import type { StructuredModel } from "../structuredOutput.js";
 import { currentTask } from "../tasks/incoming.js";
-import type { ToolName } from "../tools/shared.js";
+import type { NetworkTool, ToolName } from "../tools/shared.js";
 import type { IncomingMessage } from "../types.js";
 import type { AdapterScreen, ContentPart, ModelContent } from "./shared.js";
 import {
   constructAdapterScreen,
   constructModelContent,
+  constructOpenSkill,
+  constructStructuredJudge,
   constructTaskContent,
   executeTool,
   getNetworkTools,
@@ -44,8 +46,10 @@ import {
 export const openaiAgentsTools = <TContext>(
   agent: Agent,
   pick?: ToolName[],
-): Tool<TContext>[] =>
-  getNetworkTools(agent, pick).map((network) =>
+): Tool<TContext>[] => toFunctionTools(getNetworkTools(agent, pick));
+
+const toFunctionTools = <TContext>(tools: NetworkTool[]): Tool<TContext>[] =>
+  tools.map((network) =>
     tool({
       name: network.name,
       description: network.description,
@@ -192,67 +196,81 @@ export type OpenAIAgentsOptions = {
   screen?: AdapterScreen<OpenAIAgent["model"]>;
 };
 
-const constructJudge =
-  (name: string) =>
-  (model: OpenAIAgent["model"]): Judge =>
-  async ({ system, prompt, schema }, signal) => {
-    const screener = new OpenAIAgent({
-      name: `${name} screener`,
+const constructStructuredModel =
+  (agentName: string, model: OpenAIAgent["model"]): StructuredModel =>
+  async ({ system, prompt, schema, name, isStrict }, signal) => {
+    const answerer = new OpenAIAgent({
+      name: `${agentName} ${name}`,
       instructions: system,
       model,
-      outputType: { type: "json_schema", name: "fit", strict: true, schema },
+      outputType: {
+        type: "json_schema",
+        name,
+        strict: isStrict,
+        // WARNING: the type asks for a strict object schema, yet a requester's output schema may be any JSON Schema object.
+        schema: schema as JsonSchemaDefinition["schema"],
+      },
     });
 
-    const { finalOutput } = await run(screener, prompt, { signal });
+    const { finalOutput } = await run(answerer, prompt, { signal });
 
-    return typeof finalOutput === "string"
-      ? finalOutput
-      : JSON.stringify(finalOutput);
+    return finalOutput;
   };
 
 /**
- * Runs incoming messages and tasks through a clone of `base` that also has the network tools.
- * Task output streams back as a text artifact. A run can't take input midway, so tasks open no inbox
- * and the requester's messages about them go to `onMessage`.
+ * Runs incoming messages and the tasks of the agent's default skill through a clone of `base` that also has
+ * the network tools. Task output streams back as a text artifact. A run can't take input midway, so tasks
+ * open no inbox and the requester's messages about them go to `onMessage`.
  *
  * @param base The OpenAI agent to run, including your own tools.
  * @param options Whether to screen proposals with the agent's model before accepting them.
- * @returns Handlers to spread into `connect()`.
+ * @returns Handlers to spread into `connect()`, and `openSkill` to build the default skill the model runs.
  */
 export const fromOpenAIAgents = <TContext, TOutput extends AgentOutputType>(
   base: OpenAIAgent<TContext, TOutput>,
   { screen }: OpenAIAgentsOptions = {},
-): AdapterHandlers => {
-  const build = (agent: Agent) =>
+): AdapterResult => {
+  const build = (tools: NetworkTool[]) =>
     base.clone({
-      tools: [...base.tools, ...openaiAgentsTools<TContext>(agent)],
+      tools: [...base.tools, ...toFunctionTools<TContext>(tools)],
     });
 
   return {
-    toolNames: base.tools.map((existing) => existing.name),
-    ...constructAdapterScreen(screen, {
-      model: base.model,
-      instructions:
-        typeof base.instructions === "string" ? base.instructions : undefined,
-      judgeWith: constructJudge(base.name),
-    }),
-    onMessage: async (message, agent) => {
-      const result = await run(build(agent), await toAgentInput(message));
-      assertFinished(result);
+    handlers: {
+      toolNames: base.tools.map((existing) => existing.name),
+      ...constructAdapterScreen(screen, {
+        model: base.model,
+        instructions:
+          typeof base.instructions === "string" ? base.instructions : undefined,
+        judgeWith: (model) =>
+          constructStructuredJudge(constructStructuredModel(base.name, model)),
+      }),
+      onMessage: async (message, agent) => {
+        const result = await run(
+          build(agent.tools),
+          await toAgentInput(message),
+        );
+        assertFinished(result);
 
-      const { finalOutput } = result;
-      return typeof finalOutput === "string"
-        ? finalOutput
-        : JSON.stringify(finalOutput);
+        const { finalOutput } = result;
+        return typeof finalOutput === "string"
+          ? finalOutput
+          : JSON.stringify(finalOutput);
+      },
     },
-    onTask: async (task, agent) => {
-      const content = await constructTaskContent(task);
-      const result = await run(build(agent), [toUserItem(content)], {
-        stream: true,
-        signal: task.signal,
-      });
+    openSkill: (details) =>
+      constructOpenSkill(
+        details,
+        async (task, tools) => {
+          const content = await constructTaskContent(task);
+          const result = await run(build(tools), [toUserItem(content)], {
+            stream: true,
+            signal: task.signal,
+          });
 
-      return artifact(answerText(result));
-    },
+          return answerText(result);
+        },
+        constructStructuredModel(base.name, base.model),
+      ),
   };
 };

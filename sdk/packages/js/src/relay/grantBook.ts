@@ -148,7 +148,7 @@ const isFresh = ({ expiresAt }: Tokens, now: number) =>
 export class GrantBook {
   private readonly links = new Map<string, Link>();
   private readonly grants = new Set<Grant>();
-  /** The principal of each subscription a completed task handed its grants to, which the relay knows no chain of. */
+  /** The principal of each schedule a completed task handed its grants to, which the relay knows no chain of. */
   private readonly inherited = new Map<string, string>();
 
   /**
@@ -199,7 +199,7 @@ export class GrantBook {
     };
   }
 
-  /** Lets `to` hold every grant `from` holds, as a subscription keeps the accounts of the task that started it. */
+  /** Lets `to` hold every grant `from` holds, as a schedule keeps the accounts of the task that started it. */
   public handOver(from: ConnectionHolder, to: ConnectionHolder) {
     for (const grant of this.grants) {
       if (!grant.holders.some((held) => isSameHolder(held, from))) continue;

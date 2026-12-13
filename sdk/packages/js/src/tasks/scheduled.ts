@@ -68,22 +68,6 @@ export type ScheduleLink = {
   release: () => void;
 };
 
-/** The subscription a delegated task started, returned by `getSubscription()`: a schedule running on `skill`'s `trigger`. */
-export interface Subscription extends Schedule {
-  /** The executor's skill that declares the trigger. */
-  readonly skill: string;
-  /** The trigger whose events each start a run. */
-  readonly trigger: string;
-  /** When the subscription ends, unless either party ends it sooner. */
-  readonly expiresAt: Date;
-}
-
-/** What a subscription starts with: the trigger it runs on and when it expires. */
-export type SubscriptionDetails = Pick<
-  Subscription,
-  "skill" | "trigger" | "expiresAt"
->;
-
 /** What a schedule starts with: the actions it waits on, the task it was proposed as part of, and its expiry. */
 export type ScheduleDetails = {
   actions?: ProposalAction[];
@@ -284,22 +268,5 @@ export class ScheduleHandle implements Schedule {
   private notify() {
     this.changed.resolve();
     this.changed = Promise.withResolvers();
-  }
-}
-
-export class SubscriptionHandle extends ScheduleHandle implements Subscription {
-  declare public readonly expiresAt: Date;
-  public readonly skill: string;
-  public readonly trigger: string;
-
-  constructor(
-    id: string,
-    to: string,
-    link: ScheduleLink,
-    { skill, trigger, expiresAt }: SubscriptionDetails,
-  ) {
-    super(id, to, link, { expiresAt });
-    this.skill = skill;
-    this.trigger = trigger;
   }
 }

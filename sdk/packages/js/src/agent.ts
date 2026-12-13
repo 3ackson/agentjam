@@ -96,9 +96,9 @@ import {
 import {
   describeMissingSkill,
   findProposalProblem,
+  findProposedSkill,
   listVisibleSkills,
 } from "./skillChecks.js";
-import { constructSubscriptionId } from "./subscriptions.js";
 import type { AccessOptions } from "./tasks/access.js";
 import { AccessWaits } from "./tasks/access.js";
 import type {
@@ -114,14 +114,16 @@ import type {
   Schedule,
   ScheduleDetails,
   ScheduleLink,
-  SubscriptionDetails,
 } from "./tasks/scheduled.js";
-import { ScheduleHandle, SubscriptionHandle } from "./tasks/scheduled.js";
+import { ScheduleHandle } from "./tasks/scheduled.js";
 import { TriggerRunner } from "./tasks/triggers.js";
 import { ProgressForwarder, toUpdateEvent } from "./tasks/updates.js";
 import { TaskWatches } from "./tasks/watches.js";
 import { createNetworkTools, pickTools } from "./tools/network.js";
+import { createOpenSkillTools } from "./tools/openSkill.js";
+import { ScheduleTracker } from "./tools/schedules.js";
 import type { NetworkTool, ToolName } from "./tools/shared.js";
+import { ArtifactShelf } from "./tools/shared.js";
 import type {
   ActionRequest,
   AgentCard,
@@ -140,8 +142,10 @@ import type {
   HistoryQuery,
   IncomingMessage,
   JsonObject,
+  JsonSchema,
   Message,
   MessageReply,
+  ProfileSkill,
   Proposal,
   ProposeOptions,
   ReadCredentials,
@@ -156,6 +160,9 @@ import type {
   SecretConnection,
   SendOptions,
   SkillContext,
+  SkillDetails,
+  StartedSchedule,
+  StartedScheduleOptions,
   StoredAgent,
   TaskEnding,
   TaskOutcome,
@@ -164,6 +171,7 @@ import type {
   TaskRecap,
   TaskStatus,
   TaskSummary,
+  Trigger,
   TriggerCard,
   TriggerChoice,
   TriggerEvent,
@@ -192,6 +200,9 @@ type Judgment = {
 };
 
 type Preparation = { task: OutgoingTask; actions: ProposalAction[] };
+
+/** An agent to prepare and the skill it calls for, which the relay resolves to the agent's default skill when left out. */
+type PreparedTarget = Omit<Delegate, "skill"> & { skill?: string | undefined };
 
 /** What a proposal's skill and trigger schemas parsed of it, where this process runs them. */
 type ParsedProposal = {
@@ -391,17 +402,19 @@ const toProposal = (
     expiresAt,
     follows,
     previous,
-    subscribe,
+    schedules,
   }: ProposalEnvelope,
   attachments: Attachment[],
   files: FileReceiver,
   parsed: ParsedProposal,
+  outputSchema: JsonSchema | undefined,
 ): Proposal => ({
   from,
   principal: resolveChainPrincipal(principal, from),
   text,
   ...(skill === undefined ? {} : { skill }),
   input: parsed.input ? parsed.input.value : input,
+  ...(outputSchema && { outputSchema }),
   ...(cron === undefined
     ? {}
     : { cron: { ...cron, timeZone: cron.timeZone ?? DEFAULT_TIME_ZONE } }),
@@ -418,7 +431,30 @@ const toProposal = (
   ...(previous === undefined
     ? {}
     : { previous: recapFromWire(previous, files) }),
-  ...(subscribe === undefined ? {} : { subscribe }),
+  ...(schedules === undefined ? {} : { schedules }),
+});
+
+/** The fields of a schedule's draft beside its text: its cadence, skill, input, output schema, price, budget, follow-up and expiry. */
+const constructScheduleFields = ({
+  cron,
+  trigger,
+  budget,
+  skill,
+  input,
+  outputSchema,
+  maxPriceCents,
+  expiresAt,
+  then,
+}: StartedScheduleOptions) => ({
+  ...(cron === undefined ? {} : { cron }),
+  ...(trigger === undefined ? {} : { trigger }),
+  ...(budget === undefined ? {} : { budget }),
+  ...(skill === undefined ? {} : { skill }),
+  ...(input === undefined ? {} : { input }),
+  ...(outputSchema === undefined ? {} : { outputSchema }),
+  ...(maxPriceCents === undefined ? {} : { maxPriceCents }),
+  ...(expiresAt === undefined ? {} : { expiresAt: expiresAt.toISOString() }),
+  ...(then === undefined ? {} : { then }),
 });
 
 const warnRevoking = (
@@ -563,11 +599,20 @@ const actionKindOf = (source: CredentialSource): ProposalAction["kind"] =>
   isSecretSource(source) ? "credential_form" : "oauth";
 
 const sourcesOf = (
-  { name, connections = [] }: RunnableSkill,
+  { name, connections = [], optionalConnections = [] }: RunnableSkill,
   bindSecret: (connection: SecretConnection) => SecretSource,
-) =>
-  new Map<string, CredentialSource>(
-    connections.map((connection) => {
+) => {
+  const both = connections.find(({ provider }) =>
+    optionalConnections.some((optional) => optional.provider === provider),
+  );
+  if (both) {
+    throw new AgentJamError(
+      `The "${name}" skill lists its ${both.provider} connection in both connections and optionalConnections`,
+    );
+  }
+
+  return new Map<string, CredentialSource>(
+    [...connections, ...optionalConnections].map((connection) => {
       if (isSecretConnection(connection)) {
         return [connection.provider, bindSecret(connection)];
       }
@@ -581,6 +626,10 @@ const sourcesOf = (
       return [connection.provider, connection];
     }),
   );
+};
+
+const listOptionalProviders = ({ optionalConnections = [] }: RunnableSkill) =>
+  new Set(optionalConnections.map(({ provider }) => provider));
 
 const missingFrom = (card: AgentCard, part: string) =>
   new AgentJamError(
@@ -594,7 +643,14 @@ const staleSchema = (card: AgentCard, skill: string, field: SchemaField) =>
 
 const assertStored = (card: AgentCard, handlers: RunnableSkill[]) => {
   for (const handler of handlers) {
-    const { name, triggers = {}, connections = [], input, output } = handler;
+    const {
+      name,
+      triggers = {},
+      connections = [],
+      optionalConnections = [],
+      input,
+      output,
+    } = handler;
     const stored = card.skills.find((skill) => skill.name === name);
     if (!stored) throw missingFrom(card, `skill named "${name}"`);
     if (input && !isStoredSchema(name, "input", input, stored.inputSchema)) {
@@ -615,7 +671,7 @@ const assertStored = (card: AgentCard, handlers: RunnableSkill[]) => {
       throw missingFrom(card, `"${trigger}" trigger on its "${name}" skill`);
     }
 
-    const connection = connections.find(
+    const connection = [...connections, ...optionalConnections].find(
       ({ provider }) =>
         !stored.connections?.some((known) => known.provider === provider),
     );
@@ -666,12 +722,6 @@ export type AgentHandlers<Context extends object = object> = {
     proposal: Proposal,
     context: SkillContext<Context>,
   ) => Awaitable<Verdict | undefined>;
-  /**
-   * Runs an accepted task that names no skill, or names one without a `perform`, such as when an adapter's model runs
-   * tasks. Returns the final task output, which is delivered to the task's requester. Without it, `checkProposal()`
-   * rejects proposals that name no skill.
-   */
-  onTask?: (task: IncomingTask, agent: Agent) => Awaitable<TaskOutput>;
   /** Runs before each task this agent accepted starts, for cross-cutting work such as opening a trace. A throw fails the task. */
   onTaskStarted?: (
     task: IncomingTask,
@@ -709,7 +759,7 @@ export type ForwardSettings = {
 export type ConnectSettings<Context extends object = object> = {
   /**
    * The stored skills this process runs, with their `consider`, `perform`, triggers and connections. Each must exist on
-   * the relay, along with the triggers and connections it handles. Stored skills left out reach `onTask`.
+   * the relay, along with the triggers and connections it handles. Proposals of stored skills left out are rejected.
    */
   skills?: RunnableSkill<Context>[];
   /** What every skill's `consider` and `perform` receive along with the agent, such as a database client. Required once a skill reads one. */
@@ -742,11 +792,34 @@ export type ConnectSettings<Context extends object = object> = {
 };
 
 /** What adapters plug into `connect()`. */
-export type AdapterHandlers = Pick<
-  AgentHandlers,
-  "onMessage" | "onProposal" | "onTask"
-> &
+export type AdapterHandlers = Pick<AgentHandlers, "onMessage"> &
   Pick<ConnectSettings, "toolNames" | "screen">;
+
+/** What an adapter's `openSkill` publishes of the default skill it builds, which runs the adapter's tool loop. */
+export type OpenSkillDetails = Omit<SkillDetails, "default"> & {
+  /** The skill's name. Defaults to "open". */
+  name?: string;
+  /** Accounts the requester's human must connect before a task of the skill starts. */
+  connections?: DeclaredConnection[];
+  /** Accounts a task of the skill asks for only once it needs them. */
+  optionalConnections?: DeclaredConnection[];
+  /** Events requesters can schedule the skill to run on, by trigger name. */
+  triggers?: Record<string, Trigger>;
+} & OpenSkillToolOptions;
+
+/** Options for `getOpenSkillTools()`, which an adapter's `openSkill` also takes. */
+export type OpenSkillToolOptions = {
+  /** The skills `run_skill` may run, such as the ones the model can't do itself. Defaults to all of the agent's skills but the default one and the task's own, which it never runs. */
+  runnableSkills?: string[] | undefined;
+};
+
+/** What adapters return: handlers to spread into `connect()`, and a builder for the agent's default skill. */
+export type AdapterResult = {
+  /** Spread into `connect()`: `toolNames`, `screen`, `onMessage`. */
+  handlers: AdapterHandlers;
+  /** Builds the agent's default skill, named "open" unless `details.name` says otherwise, whose `perform` runs the adapter's tool loop. */
+  openSkill: (details: OpenSkillDetails) => ProfileSkill;
+};
 
 /** Requires the `context` that `skills` read, unless they read nothing beyond the agent. */
 type ContextOption<Context extends object> = object extends Context
@@ -827,6 +900,7 @@ export class Agent {
   private readonly connection: Promise<Connection>;
   private readonly requestedName: string;
   private readonly sources: Map<string, Map<string, CredentialSource>>;
+  private readonly optional: Map<string, Set<string>>;
   private readonly vaulted: Set<CredentialSource>;
   private readonly unwatch: (() => void)[];
   private readonly readiness = new Readiness();
@@ -841,11 +915,15 @@ export class Agent {
   private readonly forwarders = new Map<string, ProgressForwarder>();
   private readonly schedules = new Map<string, ScheduleHandle>();
   private readonly scheduling = new Set<string>();
+  /** The schedules each running one-off task started, by the task's requester and id, which its completion opens. */
+  private readonly started = new Map<string, StartedSchedule[]>();
   private readonly performed = new IdempotencyCache<void>(dedupeWindow);
   private readonly triggers: TriggerRunner;
   private readonly watches = new TaskWatches((outcomes) =>
     this.resolveWatch(outcomes),
   );
+  private readonly shelf = new ArtifactShelf();
+  private readonly tracker = new ScheduleTracker();
 
   private constructor(
     {
@@ -879,6 +957,9 @@ export class Agent {
     this.sources = new Map(
       skills.map((skill) => [skill.name, sourcesOf(skill, bindSecret)]),
     );
+    this.optional = new Map(
+      skills.map((skill) => [skill.name, listOptionalProviders(skill)]),
+    );
     assertLeavesUndeclared(this.allSources());
     this.vaulted = new Set(
       this.allSources().filter((source) => {
@@ -908,6 +989,8 @@ export class Agent {
     const tools = createNetworkTools(this, {
       watching: handlers.onWatchResolved !== undefined,
       forwarding: this.forward.files,
+      shelf: this.shelf,
+      tracker: this.tracker,
     });
 
     this.tools =
@@ -1025,7 +1108,7 @@ export class Agent {
   }
 
   /**
-   * Discovers other connected agents, optionally filtered by skill or free text.
+   * Discovers other connected agents, optionally filtered by name, skill or free text, with their full cards.
    *
    * @param query Filters to match agents against. Defaults to matching every agent.
    * @returns The cards of matching agents, excluding this one.
@@ -1037,7 +1120,7 @@ export class Agent {
   }
 
   /**
-   * Sends a message to another agent and resolves with its reply. Inside `onTask`, a message to the
+   * Sends a message to another agent and resolves with its reply. Inside a skill's `perform`, a message to the
    * task's requester is about that task, so it reaches the session that proposed it and waits for the
    * reply until the task ends, since a human may need to answer.
    *
@@ -1048,6 +1131,7 @@ export class Agent {
    * @throws {AgentJamError} If the message attaches files or steers without being about a task, or an attachment couldn't upload.
    * @throws {AgentNotFoundError} If no agent at `to` is connected.
    * @throws {MessagesNotAcceptedError} If the recipient connected without `onMessage`.
+   * @throws {RateLimitedError} If the message isn't about a task and the recipient took its limit of such messages for the hour.
    * @throws {MessageFailedError} If the recipient replies with an error, such as when its `onMessage` throws.
    * @throws {TimeoutError} If no reply arrives within the timeout, which a question to the requester of a task this agent runs only has when `options` sets one.
    */
@@ -1117,12 +1201,12 @@ export class Agent {
    *
    * @param to The address of the agent to delegate to, `username/agent-name`.
    * @param text A description of the task.
-   * @param options The skill the task calls for and its input, the most it may cost, how to watch it, the earlier task it follows up on, the files to attach and whether to take the skill's subscription, plus per-call request overrides.
+   * @param options The skill the task calls for and its input, the most it may cost, how to watch it, the earlier task it follows up on, the files to attach and whether its executor may start schedules for this agent, plus per-call request overrides.
    * @returns A handle for following the task's events and awaiting its result.
    * @throws {AgentJamError} If `watch` is set but the agent connected without `onWatchResolved`, an attachment couldn't upload, or `follows` names a task that isn't an ended one this agent delegated to `to`.
    * @throws {TaskRejectedError} If the agent declines the task.
    * @throws {PaymentRequiredError} If the skill is priced and the task couldn't be paid for.
-   * @throws {SkillRequiredError} If the agent charges for its skills and `skill` doesn't name one.
+   * @throws {SkillRequiredError} If `skill` is unset and the agent has no default skill.
    * @throws {InvalidInputError} If `input` doesn't match the skill's input schema, or is missing for a skill with one.
    * @throws {AgentNotFoundError} If no agent at `to` is connected.
    * @throws {TimeoutError} If no response arrives within the timeout.
@@ -1133,11 +1217,12 @@ export class Agent {
     {
       skill,
       input,
+      outputSchema,
       maxPriceCents,
       watch,
       attachments,
       follows,
-      subscribe,
+      schedules,
       idempotencyKey = crypto.randomUUID(),
       ...options
     }: ProposeOptions = {},
@@ -1156,12 +1241,13 @@ export class Agent {
       text,
       ...(skill === undefined ? {} : { skill }),
       ...(input === undefined ? {} : { input }),
+      ...(outputSchema === undefined ? {} : { outputSchema }),
       ...(maxPriceCents === undefined ? {} : { maxPriceCents }),
       ...(watch === undefined ? {} : { watch }),
       ...(refs === undefined ? {} : { attachments: refs }),
       ...(parent === undefined ? {} : { parent }),
       ...(follows === undefined ? {} : { follows }),
-      ...(subscribe === false ? { subscribe } : {}),
+      ...(schedules === false ? { schedules } : {}),
     };
 
     const proposal = this.request(draft, options, (response) => {
@@ -1194,7 +1280,7 @@ export class Agent {
    * @throws {AgentJamError} If an attachment couldn't upload.
    * @throws {TaskRejectedError} If the agent declines the schedule.
    * @throws {PaymentRequiredError} If the skill is priced and the schedule couldn't be paid for.
-   * @throws {SkillRequiredError} If the agent charges for its skills and `skill` doesn't name one.
+   * @throws {SkillRequiredError} If `skill` is unset and the agent has no default skill.
    * @throws {InvalidInputError} If `input` doesn't match the skill's input schema, or is missing for a skill with one.
    * @throws {AgentNotFoundError} If no agent at `to` is connected.
    * @throws {TimeoutError} If no response arrives within the timeout.
@@ -1203,38 +1289,24 @@ export class Agent {
     to: string,
     text: string,
     {
-      cron,
-      trigger,
-      budget,
-      skill,
-      input,
-      maxPriceCents,
-      expiresAt,
       attachments,
-      then,
       idempotencyKey = crypto.randomUUID(),
-      ...options
+      signal,
+      timeoutMs,
+      ...fields
     }: ScheduleOptions,
   ): Promise<Schedule> {
-    const refs = await this.uploadAttachments(attachments, options.signal);
+    const options = { signal, timeoutMs };
+    const refs = await this.uploadAttachments(attachments, signal);
     const parent = this.findParent();
     const draft: EnvelopeDraft = {
       type: "task.propose",
       id: idempotencyKey,
       to,
       text,
-      ...(cron === undefined ? {} : { cron }),
-      ...(trigger === undefined ? {} : { trigger }),
-      ...(budget === undefined ? {} : { budget }),
-      ...(skill === undefined ? {} : { skill }),
-      ...(input === undefined ? {} : { input }),
-      ...(maxPriceCents === undefined ? {} : { maxPriceCents }),
-      ...(expiresAt === undefined
-        ? {}
-        : { expiresAt: expiresAt.toISOString() }),
+      ...constructScheduleFields(fields),
       ...(refs === undefined ? {} : { attachments: refs }),
       ...(parent === undefined ? {} : { parent }),
-      ...(then === undefined ? {} : { then }),
     };
 
     const id = key(to, idempotencyKey);
@@ -1254,7 +1326,7 @@ export class Agent {
       return this.follow(to, idempotencyKey, {
         actions: actionsOf(response),
         parent,
-        expiresAt,
+        expiresAt: fields.expiresAt,
       });
     });
 
@@ -1723,6 +1795,7 @@ export class Agent {
         return this.reply(envelope);
 
       case "reply":
+      case "task.scheduled":
         this.requests.settle(envelope);
         return;
 
@@ -2000,20 +2073,24 @@ export class Agent {
         skill,
         input,
         parsedInput,
+        outputSchema: proposal.outputSchema,
         attachments,
         previous:
           proposal.previous && recapFromWire(proposal.previous, this.files),
         price: proposal.prepare ? undefined : this.priceOf(skill, from),
         card: proposal.prepare ? undefined : this.findSkillCard(skill),
         isSelf: from === this.name,
+        schedules: proposal.schedules,
         heldCents: proposal.heldCents,
         resumable: !proposal.prepare && this.isResumable(skill),
-        subscribedTrigger: this.findSubscribedTrigger(skill),
-        isOptedOut: proposal.subscribe === false,
         ...this.accessOf(skill, grant),
       },
       {
-        post: this.postForTask(skill, grant),
+        post: this.postForTask(grant),
+        schedule: this.scheduleFor({
+          ...grant,
+          principal: proposal.principal ?? from,
+        }),
         send: this.sendAbout(from, proposal.id),
         upload: this.uploadArtifact,
         prepare: this.prepareFor({
@@ -2134,7 +2211,13 @@ export class Agent {
     parsed: ParsedProposal,
   ) {
     const { id, from, principal, skill } = proposal;
-    const incoming = toProposal(proposal, attachments, this.files, parsed);
+    const incoming = toProposal(
+      proposal,
+      attachments,
+      this.files,
+      parsed,
+      this.findOutputSchema(proposal),
+    );
     const verdict = proposal.prepare ? accept() : await this.decide(incoming);
 
     if (!verdict.accepted) {
@@ -2153,7 +2236,7 @@ export class Agent {
     // WARNING: a proposal without a principal leaves each requester with its own grants.
     const grant = { requester: from, id, principal: principal ?? from };
     const [own, prepared] = await Promise.all([
-      this.actionsFor(skill, grant, proposal.input),
+      this.actionsFor(skill, grant, proposal.input, verdict.require),
       this.prepareDelegates(proposal, incoming),
     ]);
 
@@ -2184,7 +2267,7 @@ export class Agent {
   private async pickDelegates(
     proposal: ProposalEnvelope,
     incoming: Proposal,
-  ): Promise<Delegate[]> {
+  ): Promise<PreparedTarget[]> {
     const { skill, prepare, then } = proposal;
     const delegates = this.findSkill(skill)?.delegates;
     const followUp = then ? [{ agent: then.to, skill: then.skill }] : [];
@@ -2202,14 +2285,14 @@ export class Agent {
   }
 
   private prepareFor(parent: ParentRef) {
-    return async (delegates: Delegate[]) => {
+    return async (delegates: PreparedTarget[]) => {
       await this.prepareEach(delegates, parent);
     };
   }
 
   /** Sends each delegate a preparation under `parent`, reporting the ones that can't prepare to `onError`. */
   private async prepareEach(
-    delegates: Delegate[],
+    delegates: PreparedTarget[],
     parent: ParentRef,
   ): Promise<Preparation[]> {
     const prepared = await Promise.all(
@@ -2225,17 +2308,18 @@ export class Agent {
   }
 
   private prepare(
-    { agent, skill }: Delegate,
+    { agent, skill }: PreparedTarget,
     parent: ParentRef,
   ): Promise<Preparation> {
     const id = crypto.randomUUID();
     const origin = { requester: this.name, taskId: id, executor: agent };
+    const named = skill === undefined ? "default" : `"${skill}"`;
     const draft: EnvelopeDraft = {
       type: "task.propose",
       id,
       to: agent,
-      text: `Connect the accounts the "${skill}" skill needs ahead of the work on ${parent.id}`,
-      skill,
+      text: `Connect the accounts the ${named} skill needs ahead of the work on ${parent.id}`,
+      ...(skill !== undefined && { skill }),
       prepare: true,
       parent,
     };
@@ -2261,21 +2345,17 @@ export class Agent {
   /**
    * Runs the checks a proposal must pass before it reaches `onProposal`. It rejects proposals that name a skill the
    * agent doesn't advertise or a trigger its skill doesn't declare, ones the skill's `runsAs` rules out, and ones that
-   * name no skill or a skill this process has no `perform` for while the agent has no `onTask`.
+   * name no skill or a skill this process has no `perform` for.
    *
    * @param proposal The proposal to check.
    * @returns Whether the proposal passes the checks.
    */
   public checkProposal(proposal: Proposal): Verdict {
     const { skill, trigger } = proposal;
-    const skills = listVisibleSkills(this.card, proposal.from);
+    if (skill === undefined) {
+      const skills = listVisibleSkills(this.card, proposal.from);
 
-    if (skill === undefined && !this.handlers.onTask) {
-      return reject(
-        skills.length > 0
-          ? describeMissingSkill(this.name, skills)
-          : `"${this.name}" does not accept tasks`,
-      );
+      return reject(describeMissingSkill(this.name, skills));
     }
 
     const problem = findProposalProblem(this.card, proposal, {
@@ -2284,11 +2364,7 @@ export class Agent {
     });
     if (problem) return reject(problem);
 
-    if (
-      skill !== undefined &&
-      !this.findSkill(skill)?.perform &&
-      !this.handlers.onTask
-    ) {
+    if (!this.findSkill(skill)?.perform) {
       return reject(`"${this.name}" does not run the "${skill}" skill`);
     }
 
@@ -2308,6 +2384,27 @@ export class Agent {
     return Array.isArray(delegates) ? delegates : [];
   }
 
+  /**
+   * Builds the tools an adapter's open skill gives its model beside the network tools, for a model loop of your own
+   * running `task`: `run_skill`, which runs another of the agent's skills as a subtask, offered while one is runnable,
+   * and `schedule_for_requester`, which starts a schedule for the task's requester, offered unless the task is a
+   * schedule run or this agent's own.
+   *
+   * @param task The task the loop runs.
+   * @param options Which skills `run_skill` may run.
+   * @returns The tools, in the SDK-neutral form `agent.tools` uses.
+   * @throws {AgentJamError} If `runnableSkills` names the default skill or a skill the agent doesn't have.
+   */
+  public getOpenSkillTools(
+    task: IncomingTask,
+    options: OpenSkillToolOptions = {},
+  ): NetworkTool[] {
+    return createOpenSkillTools(this, task, {
+      shelf: this.shelf,
+      runnableSkills: options.runnableSkills,
+    });
+  }
+
   /** @internal Reports an error that can't reach another agent to `onError`. */
   public reportError(error: unknown) {
     this.onError(error);
@@ -2325,7 +2422,9 @@ export class Agent {
       return verdict;
     }
 
-    return screenProposal(proposal, this, this.screen);
+    const screened = await screenProposal(proposal, this, this.screen);
+
+    return screened.accepted ? verdict : screened;
   }
 
   /** Asks `onProposal`, then the skill's `consider`, about a proposal `checkProposal()` accepted. */
@@ -2335,7 +2434,9 @@ export class Agent {
 
     const skill = this.findSkill(proposal.skill);
 
-    return skill?.consider ? skill.consider(proposal, this.context) : checked;
+    return skill?.consider
+      ? skill.consider(proposal, this.context)
+      : (gated ?? checked);
   }
 
   private async parseTriggerConfig({ skill, trigger }: ProposalEnvelope) {
@@ -2353,7 +2454,9 @@ export class Agent {
     const schema = this.findSkill(skill)?.input;
     if (skill === undefined || !schema) return undefined;
 
-    return parseValue(skill, "input", schema, input);
+    const fallback = this.findSkillCard(skill)?.default ? {} : undefined;
+
+    return parseValue(skill, "input", schema, input ?? fallback);
   }
 
   private priceOf(skill: string | undefined, requester: string) {
@@ -2366,15 +2469,9 @@ export class Agent {
     return this.card.skills.find(({ name }) => name === skill);
   }
 
-  private findSubscribedTrigger(skill: string | undefined) {
-    const subscribes = this.findSkillCard(skill)?.subscribes;
-
-    return (
-      subscribes &&
-      this.findSkillCard(subscribes.skill)?.triggers?.find(
-        ({ name }) => name === subscribes.trigger,
-      )
-    );
+  /** Finds the schema a proposal's output must match: the requester's, else its skill's. */
+  private findOutputSchema({ outputSchema, skill }: ProposalEnvelope) {
+    return outputSchema ?? this.findSkillCard(skill)?.outputSchema;
   }
 
   private async restartTriggers(connection: Promise<Connection>) {
@@ -2427,6 +2524,7 @@ export class Agent {
         skill,
         input,
         parsedInput,
+        outputSchema: recur.outputSchema,
         attachments,
         scheduleId,
         run,
@@ -2441,6 +2539,11 @@ export class Agent {
       },
       {
         post: this.postTo(from),
+        schedule: this.scheduleFor({
+          requester: from,
+          id: scheduleId,
+          principal: principal ?? from,
+        }),
         send: this.sendAbout(from, taskId),
         upload: this.uploadArtifact,
         prepare: this.prepareFor(parent),
@@ -2536,19 +2639,20 @@ export class Agent {
         skill,
         input,
         parsedInput,
+        outputSchema: proposal.outputSchema,
         attachments,
         attempt,
         price: this.priceOf(skill, from),
         card: this.findSkillCard(skill),
         isSelf: from === this.name,
+        schedules: proposal.schedules,
         heldCents: proposal.heldCents,
         resumable: true,
-        subscribedTrigger: this.findSubscribedTrigger(skill),
-        isOptedOut: proposal.subscribe === false,
         ...this.accessOf(skill, grant),
       },
       {
-        post: this.postForTask(skill, grant),
+        post: this.postForTask(grant),
+        schedule: this.scheduleFor({ ...grant, principal: principal ?? from }),
         send: this.sendAbout(from, taskId),
         upload: this.uploadArtifact,
         prepare: this.prepareFor(parent),
@@ -2643,6 +2747,7 @@ export class Agent {
   ) {
     if (this.incoming.get(id) !== task) return;
 
+    this.started.delete(id);
     this.forgetIncoming(id);
     this.release(grant, this.sourcesFor(task.skill).values());
   }
@@ -2672,7 +2777,7 @@ export class Agent {
     }
   }
 
-  /** Runs a task with its skill's `perform`, or `onTask` without one, between the task lifecycle hooks, once `prepare` resolves. */
+  /** Runs a task with its skill's `perform` between the task lifecycle hooks, once `prepare` resolves. */
   private async executeSkill(
     task: TaskExecution,
     cleanup: () => void,
@@ -2693,10 +2798,16 @@ export class Agent {
 
   private runTask(task: IncomingTask) {
     const skill = this.findSkill(task.skill);
+    if (!skill?.perform) {
+      throw new AgentJamError(
+        `"${this.name}" does not run the "${task.skill}" skill`,
+      );
+    }
 
-    return skill?.perform
-      ? skill.perform(task as IncomingTask<never, never, never>, this.context)
-      : this.handlers.onTask?.(task, this);
+    return skill.perform(
+      task as IncomingTask<never, never, never>,
+      this.context,
+    );
   }
 
   private findSkill(name: string | undefined) {
@@ -2733,13 +2844,35 @@ export class Agent {
     );
   }
 
+  private isOptional(skill: string | undefined, provider: string) {
+    return (
+      skill !== undefined && this.optional.get(skill)?.has(provider) === true
+    );
+  }
+
+  /** Links the requester's human must open before the work starts: the skill's connections, plus the optional ones `require` names. */
   private async actionsFor(
     skill: string | undefined,
     grant: ConnectionGrant,
     input: unknown,
+    require: DeclaredConnection[] = [],
   ): Promise<ProposalAction[]> {
+    const unknown = require.find(
+      ({ provider }) => !this.isOptional(skill, provider),
+    );
+    if (unknown) {
+      throw new AgentJamError(
+        `The "${skill}" skill has no optional ${unknown.provider} connection, so accept() can't require it`,
+      );
+    }
+
+    const required = new Set(require.map(({ provider }) => provider));
+    const sources = Array.from(this.sourcesFor(skill).values()).filter(
+      ({ provider }) =>
+        !this.isOptional(skill, provider) || required.has(provider),
+    );
     const links = await Promise.all(
-      Array.from(this.sourcesFor(skill).values(), async (source) => ({
+      sources.map(async (source) => ({
         kind: actionKindOf(source),
         provider: source.provider,
         url: await source.authorize(grant, { input }),
@@ -2842,6 +2975,22 @@ export class Agent {
           locate,
           signal,
           { asked: grant.id === proposalId },
+        );
+      },
+      isOptional: (provider: string) => this.isOptional(skill, provider),
+      connectOptional: async (
+        { provider }: DeclaredConnection,
+        verify: () => Promise<boolean>,
+        signal: AbortSignal,
+      ) => {
+        const url = await this.sourceOf(skill, provider).authorize(grant);
+        if (url === undefined) return;
+
+        const reason = `Connect your ${provider} account, which the task asks for now that it needs it`;
+        await this.awaitAccess(
+          { grant, proposalId, provider, reason, verify },
+          async () => url,
+          signal,
         );
       },
     };
@@ -3360,21 +3509,19 @@ export class Agent {
     return schedule;
   }
 
-  /** Follows the subscription a delegated task started, handing its runs to `onRun` unless a reader takes them right away. */
-  private followSubscription(
+  /** Follows a schedule a delegated task started, handing its runs to `onRun` unless a reader takes them right away. */
+  private followStarted(
     to: string,
     scheduleId: string,
-    details: SubscriptionDetails,
+    details: ScheduleDetails,
   ) {
     const existing = this.schedules.get(key(to, scheduleId));
-    if (existing instanceof SubscriptionHandle) return existing;
+    if (existing) return existing;
 
-    const link = this.constructScheduleLink(to, scheduleId);
-    const subscription = new SubscriptionHandle(scheduleId, to, link, details);
-    this.schedules.set(key(to, scheduleId), subscription);
-    setTimeout(() => subscription.stopHolding(), 0);
+    const schedule = this.follow(to, scheduleId, details);
+    setTimeout(() => schedule.stopHolding(), 0);
 
-    return subscription;
+    return schedule;
   }
 
   private constructScheduleLink(to: string, scheduleId: string): ScheduleLink {
@@ -3514,8 +3661,8 @@ export class Agent {
             requester: this.name,
             taskId,
           }),
-        follow: (scheduleId, subscription) =>
-          this.followSubscription(to, scheduleId, subscription),
+        follow: (scheduleId, started) =>
+          this.followStarted(to, scheduleId, started),
       },
       { ...details, actions },
     );
@@ -3573,26 +3720,127 @@ export class Agent {
       this.post({ ...body, id: crypto.randomUUID(), to });
   }
 
-  /** Posts for a one-off task, handing its accounts over to the subscription its completion starts before sending it. */
-  private postForTask(skill: string | undefined, task: ConnectionHolder) {
+  /**
+   * Starts schedules for the requester of the one-off task `grant` names, each once the skill it calls for accepts it
+   * as a proposal from that requester, with the links its connections need the task's grant to cover.
+   */
+  private scheduleFor(grant: ConnectionGrant) {
+    return async (
+      text: string,
+      options: StartedScheduleOptions,
+      signal: AbortSignal,
+    ): Promise<StartedSchedule> => {
+      const fields = constructScheduleFields(options);
+      const { proposal, require } = await this.considerStarted(
+        grant,
+        text,
+        fields,
+      );
+      const actions = await this.actionsFor(
+        proposal.skill,
+        grant,
+        options.input,
+        require,
+      );
+      const draft: EnvelopeDraft = {
+        type: "task.schedule",
+        id: crypto.randomUUID(),
+        to: grant.requester,
+        taskId: grant.id,
+        text,
+        ...fields,
+        ...(actions.length > 0 && { actions }),
+      };
+
+      return this.request(draft, { signal }, (response) => {
+        if (response.type !== "task.scheduled") throw unexpected(response);
+
+        const { scheduleId, skill, requiresAction } = response;
+        const started = this.started.get(key(grant.requester, grant.id)) ?? [];
+        this.started.set(key(grant.requester, grant.id), [
+          ...started,
+          { scheduleId, skill, requiresAction },
+        ]);
+
+        return { scheduleId, skill, requiresAction };
+      });
+    };
+  }
+
+  /**
+   * Runs a schedule a task starts for its requester past the checks and `consider` of the skill it calls for, as a
+   * proposal from that requester.
+   *
+   * @returns The proposal, naming the skill it resolved to, and the optional connections its verdict requires.
+   * @throws {AgentJamError} If the skill's input or trigger schema refuses it, or the skill rejects it.
+   */
+  private async considerStarted(
+    { requester, id, principal }: ConnectionGrant,
+    text: string,
+    fields: ReturnType<typeof constructScheduleFields>,
+  ) {
+    const named: ProposalEnvelope = {
+      type: "task.propose",
+      id: `${id}:schedule`,
+      from: requester,
+      to: this.name,
+      principal,
+      text,
+      ...fields,
+    };
+    const skill = findProposedSkill(this.card, named)?.name ?? named.skill;
+    const proposal = skill === undefined ? named : { ...named, skill };
+
+    const [input, config] = await Promise.all([
+      this.parseSkillInput(proposal.skill, proposal.input),
+      this.parseTriggerConfig(proposal),
+    ]);
+    if (input && "problem" in input) throw new AgentJamError(input.problem);
+    if (config && "problem" in config) throw new AgentJamError(config.problem);
+
+    const verdict = await this.decide(
+      toProposal(
+        proposal,
+        [],
+        this.files,
+        { input, config },
+        this.findOutputSchema(proposal),
+      ),
+    );
+    if (!verdict.accepted) throw new AgentJamError(verdict.reason);
+
+    return { proposal, require: verdict.require };
+  }
+
+  /** Posts for a one-off task, handing its accounts over to the schedules it started before its completion opens them. */
+  private postForTask(task: ConnectionHolder) {
     const post = this.postTo(task.requester);
 
     return async (body: DraftBody) => {
-      const isSubscribing =
-        body.type === "task.complete" && body.subscription !== undefined;
-      if (!isSubscribing) return post(body);
+      const isEnding =
+        body.type === "task.complete" || body.type === "task.fail";
+      const started = isEnding
+        ? this.started.get(key(task.requester, task.id))
+        : undefined;
+      if (isEnding) this.started.delete(key(task.requester, task.id));
+      if (body.type !== "task.complete" || !started) return post(body);
 
-      const { requester, id } = task;
-      const subscription = { requester, id: constructSubscriptionId(id) };
-      const sources = [...this.sourcesFor(skill).values()];
+      const handovers = started.map(({ scheduleId, skill }) => ({
+        holder: { requester: task.requester, id: scheduleId },
+        sources: [...this.sourcesFor(skill).values()],
+      }));
 
       try {
         await Promise.all(
-          sources.map(async (source) => source.handOver?.(task, subscription)),
+          handovers.flatMap(({ holder, sources }) =>
+            sources.map(async (source) => source.handOver?.(task, holder)),
+          ),
         );
         await post(body);
       } catch (error) {
-        this.release(subscription, sources);
+        for (const { holder, sources } of handovers) {
+          this.release(holder, sources);
+        }
         throw error;
       }
     };

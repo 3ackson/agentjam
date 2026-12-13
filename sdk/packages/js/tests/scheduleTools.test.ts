@@ -56,7 +56,7 @@ const setup = async (
   const executor = await launch({
     name: "reporter",
     network: relay,
-    onTask: report,
+    run: report,
     skills: [
       { name: "digest", description: "Writes a digest" },
       {
@@ -160,7 +160,7 @@ describe("schedule tools", () => {
     const finish = Promise.withResolvers<void>();
     let runs = 0;
     const { requester } = await setup({
-      onTask: async () => {
+      run: async () => {
         runs += 1;
         if (runs === 1) throw new AgentJamError("The feed was down");
 
@@ -191,7 +191,7 @@ describe("schedule tools", () => {
   it("cancel_task stops a run of a schedule that's still working", async () => {
     const stopped = Promise.withResolvers<void>();
     const { requester } = await setup({
-      onTask: async (task) => {
+      run: async (task) => {
         task.signal.addEventListener("abort", () => stopped.resolve());
         await stopped.promise;
         return "Done";
@@ -295,7 +295,7 @@ describe("schedule tools", () => {
   it("end_schedule stops a schedule from running again", async () => {
     const executed: string[] = [];
     const { requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task.id);
         return report(task);
       },
@@ -329,7 +329,7 @@ describe("schedule tools", () => {
     const listSchedules = vi.fn<NonNullable<Connection["listSchedules"]>>();
     const { requester } = await setup(
       {
-        onTask: (task) => {
+        run: (task) => {
           executed.push(task.id);
           return report(task);
         },

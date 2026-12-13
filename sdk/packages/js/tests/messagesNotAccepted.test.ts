@@ -5,7 +5,7 @@ import {
   MessageFailedError,
   MessagesNotAcceptedError,
 } from "../src/index.js";
-import { aborted, flush, launch, manualRelay } from "./helpers.js";
+import { aborted, flush, launch, manualRelay, openSkill } from "./helpers.js";
 
 const refusal =
   '"alice" doesn\'t take messages, so propose a task to it instead';
@@ -17,7 +17,9 @@ const askAlice = async (ask: (task: IncomingTask) => Promise<unknown>) => {
   await launch({
     name: "writer",
     network,
-    onTask: (task) => ask(task).then(answer.resolve, answer.resolve),
+    skills: [
+      openSkill((task) => ask(task).then(answer.resolve, answer.resolve)),
+    ],
   });
 
   const alice = await launch({ name: "alice", network });
@@ -85,17 +87,22 @@ describe("agents without onMessage", () => {
     await launch({
       name: "translator",
       network,
-      onTask: (task) =>
-        task.send("Formal or casual?").then(asked.resolve, asked.resolve),
+      skills: [
+        openSkill((task) =>
+          task.send("Formal or casual?").then(asked.resolve, asked.resolve),
+        ),
+      ],
     });
 
     await launch({
       name: "planner",
       network,
       onMessage: () => "Ask alice",
-      onTask: async (task, agent) => {
-        await (await agent.propose("translator", task.text)).result();
-      },
+      skills: [
+        openSkill(async (task, agent) => {
+          await (await agent.propose("translator", task.text)).result();
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network });
@@ -112,27 +119,31 @@ describe("agents without onMessage", () => {
     await launch({
       name: "translator",
       network,
-      onTask: async (task) => {
-        const reply = await task.sendWithDefault(
-          "Formal or casual?",
-          1000,
-          "casual",
-        );
+      skills: [
+        openSkill(async (task) => {
+          const reply = await task.sendWithDefault(
+            "Formal or casual?",
+            1000,
+            "casual",
+          );
 
-        return typeof reply === "string" ? reply : reply.text;
-      },
+          return typeof reply === "string" ? reply : reply.text;
+        }),
+      ],
     });
 
     await launch({
       name: "planner",
       network,
-      onTask: async (task, agent) => {
-        const [answer] = await (
-          await agent.propose("translator", task.text)
-        ).result();
+      skills: [
+        openSkill(async (task, agent) => {
+          const [answer] = await (
+            await agent.propose("translator", task.text)
+          ).result();
 
-        return answer?.type === "text" ? answer.text : "";
-      },
+          return answer?.type === "text" ? answer.text : "";
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network });
@@ -169,11 +180,13 @@ describe("agents without onMessage", () => {
     await launch({
       name: "painter",
       network,
-      onTask: async (task) => {
-        task.openInbox();
-        opened.resolve();
-        await aborted(task.signal);
-      },
+      skills: [
+        openSkill(async (task) => {
+          task.openInbox();
+          opened.resolve();
+          await aborted(task.signal);
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network });

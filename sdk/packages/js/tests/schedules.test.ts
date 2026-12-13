@@ -18,7 +18,14 @@ import {
   TaskFailedError,
   TaskRejectedError,
 } from "../src/index.js";
-import { card, drain, join, launch, type LaunchOptions } from "./helpers.js";
+import {
+  card,
+  drain,
+  join,
+  launch,
+  type LaunchOptions,
+  openCard,
+} from "./helpers.js";
 
 const hour = 60 * 60 * 1000;
 const day = 24 * hour;
@@ -47,7 +54,7 @@ const setup = async (
   const executor = await launch({
     name: "reporter",
     network: relay,
-    onTask: report,
+    run: report,
     ...reporter,
   });
 
@@ -74,7 +81,7 @@ describe("schedule", () => {
   it("runs the task on each match of its cron, the first once the next match comes", async () => {
     const executed: IncomingTask[] = [];
     const { requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return report(task);
       },
@@ -225,6 +232,7 @@ describe("schedule", () => {
         from: "alice",
         principal: "guest:alice",
         text: "Weekly digest",
+        skill: "open",
         cron: { expression: "0 9 * * 1", timeZone: "America/New_York" },
         expiresAt,
         attachments: [],
@@ -249,7 +257,7 @@ describe("schedule", () => {
   it("runs on its cron's matches in its time zone", async () => {
     const executed: IncomingTask[] = [];
     const { requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return report(task);
       },
@@ -269,7 +277,7 @@ describe("schedule", () => {
     const executed: IncomingTask[] = [];
     const { requester } = await setup({
       onProposal: () => reject("Busy"),
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return report(task);
       },
@@ -303,7 +311,7 @@ describe("schedule", () => {
   it("stops running once the requester ends it", async () => {
     const executed: string[] = [];
     const { requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task.id);
         return report(task);
       },
@@ -323,7 +331,7 @@ describe("schedule", () => {
   it("stops running once the requester ends it by id, after the session holding its handle closed", async () => {
     const executed: string[] = [];
     const { relay, requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task.id);
         return report(task);
       },
@@ -373,7 +381,10 @@ describe("schedule", () => {
 
   it("tells the executor why the requester ended it by id", async () => {
     const relay = new MemoryRelay();
-    const { connection, inbox } = await join(relay, card("reporter"));
+    const { connection, inbox } = await join(
+      relay,
+      card("reporter", [openCard]),
+    );
     const alice = await launch({ name: "alice", network: relay });
 
     await alice.endSchedule("reporter", "digest", "Retiring");
@@ -391,7 +402,10 @@ describe("schedule", () => {
 
   it("closes once the executor ends it", async () => {
     const relay = new MemoryRelay();
-    const { connection, inbox } = await join(relay, card("reporter"));
+    const { connection, inbox } = await join(
+      relay,
+      card("reporter", [openCard]),
+    );
     const alice = await launch({ name: "alice", network: relay });
 
     const scheduling = alice.schedule("reporter", "Digest", { cron: daily });
@@ -418,8 +432,8 @@ describe("schedule", () => {
 
   it("tells each party that ends it of its own ending, once", async () => {
     const relay = new MemoryRelay();
-    const reporter = await join(relay, card("reporter"));
-    const alice = await join(relay, card("alice"));
+    const reporter = await join(relay, card("reporter", [openCard]));
+    const alice = await join(relay, card("alice", [openCard]));
     const ending = { type: "schedule.end", scheduleId: "digest" } as const;
     await alice.connection.send({
       type: "task.propose",
@@ -462,7 +476,7 @@ describe("disconnects", () => {
   it("end the schedule for the executor once the requester closes", async () => {
     const executed: string[] = [];
     const { relay, requester } = await setup({
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task.id);
         return report(task);
       },
@@ -492,9 +506,9 @@ describe("disconnects", () => {
 
   it("forget a schedule still being proposed, and leave other agents' schedules alone", async () => {
     const relay = new MemoryRelay();
-    const reporter = await join(relay, card("reporter"));
-    const alice = await join(relay, card("alice"));
-    const carol = await join(relay, card("carol"));
+    const reporter = await join(relay, card("reporter", [openCard]));
+    const alice = await join(relay, card("alice", [openCard]));
+    const carol = await join(relay, card("carol", [openCard]));
     const propose = (requester: typeof alice, id: string) =>
       requester.connection.send({
         type: "task.propose",
@@ -528,8 +542,8 @@ describe("disconnects", () => {
 describe("trigger subscriptions", () => {
   it("are refused for a schedule the sender doesn't run or that runs on a cron", async () => {
     const relay = new MemoryRelay();
-    const reporter = await join(relay, card("reporter"));
-    const alice = await join(relay, card("alice"));
+    const reporter = await join(relay, card("reporter", [openCard]));
+    const alice = await join(relay, card("alice", [openCard]));
     await alice.connection.send({
       type: "task.propose",
       id: "digest",

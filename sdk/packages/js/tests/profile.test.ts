@@ -9,9 +9,10 @@ import {
   MemoryRelay,
   oauthConnection,
   skillsWith,
+  TaskRejectedError,
   update,
 } from "../src/index.js";
-import { launch } from "./helpers.js";
+import { launch, performing } from "./helpers.js";
 
 const translate: Skill = {
   name: "translate",
@@ -258,10 +259,11 @@ describe("create()", () => {
           triggers: {
             email: { description: "A new email", config: {}, onScheduleActive },
           },
+          perform: () => "Triaged",
         },
       ],
     });
-    const agent = await handle.connect({ onTask: () => "Triaged" });
+    const agent = await handle.connect();
     const alice = await launch({ name: "alice", network });
 
     await alice.schedule("inbox", "Triage", {
@@ -280,13 +282,13 @@ describe("create()", () => {
       input: z.object({ text: z.string() }),
       perform: (task, { suffix }) => task.input.text.toUpperCase() + suffix,
     });
-    const skills: ProfileSkill[] = [translate, shout];
+    const skills: ProfileSkill[] = [
+      performing(translate, () => "Translated"),
+      shout,
+    ];
     const network = new MemoryRelay();
     const handle = await create({ name: "echo", network, skills });
-    const agent = await handle.connect({
-      context: { suffix: "!" },
-      onTask: () => "Translated",
-    });
+    const agent = await handle.connect({ context: { suffix: "!" } });
     const alice = await launch({ name: "alice", network });
 
     const task = await alice.propose("echo", "Shout", {
@@ -460,23 +462,22 @@ describe("connect()", () => {
     },
   );
 
-  it("handles proposals for stored skills it has no handlers for", async () => {
+  it("rejects proposals for stored skills this process doesn't run", async () => {
     const network = new MemoryRelay();
     await create({ name: "translator", network, skills: [translate] });
-    const translator = await connect({
-      name: "translator",
-      network,
-      onTask: (task) => `Translated: ${task.text}`,
-    });
+    const translator = await connect({ name: "translator", network });
     const alice = await launch({ name: "alice", network });
 
-    const task = await alice.propose("translator", "Hola", {
+    const proposal = alice.propose("translator", "Hola", {
       skill: "translate",
     });
 
-    await expect(task.result()).resolves.toMatchObject([
-      { type: "text", text: "Translated: Hola" },
-    ]);
+    await expect(proposal).rejects.toThrow(
+      new TaskRejectedError(
+        "translator",
+        '"translator" does not run the "translate" skill',
+      ),
+    );
     await Promise.all([translator.close(), alice.close()]);
   });
 

@@ -602,7 +602,7 @@ describe("a Slack agent", () => {
           connections: [slack],
         },
       ],
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return "Replied in the thread";
       },

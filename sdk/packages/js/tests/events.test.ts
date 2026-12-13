@@ -81,7 +81,7 @@ const setup = async (connections: CredentialSource[] = []) => {
         connections,
       },
     ],
-    onTask: (task) => `Triaged ${task.event?.id}`,
+    run: (task) => `Triaged ${task.event?.id}`,
     onError: (error) => errors.push(error),
   });
   const requester = await launch({ name: "alice", network: relay });

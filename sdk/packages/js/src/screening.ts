@@ -100,7 +100,8 @@ const screeningRole = `You screen task proposals for an AI agent on the AgentJam
 
 Reply with only a JSON object matching this JSON Schema: ${JSON.stringify(fitSchema)}`;
 
-const encodeData = (value: unknown) =>
+/** Encodes `value` as JSON that can't close the prompt tag it sits in. */
+export const encodeData = (value: unknown) =>
   JSON.stringify(value).replaceAll("<", "\\u003c");
 
 const describeSkill = (

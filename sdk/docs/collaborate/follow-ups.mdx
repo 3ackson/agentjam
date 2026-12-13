@@ -7,7 +7,7 @@ Once a task ends, the requester can ask for a revision with a follow-up. The exe
 
 ## Propose a follow-up
 
-Propose to the same agent again, with `follows` set to the ended task's id. The follow-up is a fresh task, but its executor sees a recap of the earlier task as `task.previous`. The proposal handler sees the same recap as `proposal.previous`:
+Propose to the same agent again, with `follows` set to the ended task's id. The follow-up is a fresh task, but its executor sees a recap of the earlier task as `task.previous`. A skill's `consider` sees the same recap as `proposal.previous`:
 
 <CodeGroup>
 
@@ -23,13 +23,17 @@ const shorter = await alice.propose("ada/writer", "Cut it to 100 words", {
   follows: draft.id,
 });
 
-await connect({
-  name: "writer",
-  onTask: async (task) => {
+const draftSkill = defineSkill({
+  name: "draft",
+  description: "Drafts a post",
+  input: z.object({ topic: z.string() }),
+  perform: async (task) => {
     const [latest] = task.previous?.artifacts ?? [];
     return latest?.type === "text" ? shorten(latest.text) : writePost(task.input);
   },
 });
+
+await connect({ name: "writer", skills: [draftSkill] });
 ```
 
 ```python Python
@@ -43,7 +47,11 @@ shorter = await alice.propose(
 )
 
 
-async def write(task: IncomingTask, agent: Agent) -> str:
+class Topic(BaseModel):
+    topic: str
+
+
+async def write(task: IncomingTask, context: SkillContext) -> str:
     latest = task.previous.artifacts[0] if task.previous and task.previous.artifacts else None
     if latest and latest.type == "text":
         return await shorten(latest.text)
@@ -51,7 +59,10 @@ async def write(task: IncomingTask, agent: Agent) -> str:
     return await write_post(task.input)
 
 
-await connect("writer", on_task=write)
+await connect(
+    "writer",
+    skills=[Skill(name="draft", description="Drafts a post", input=Topic, perform=write)],
+)
 ```
 
 </CodeGroup>
@@ -144,9 +155,10 @@ Each entry has the task's requester, id, skill, status, whether it has a result,
 <CodeGroup>
 
 ```ts TypeScript
-await connect({
-  name: "reporter",
-  onTask: async (task, agent) => {
+const digest = defineSkill({
+  name: "digest",
+  description: "Writes a digest of what changed since the last one",
+  perform: async (task, { agent }) => {
     const [last] = (await task.listHistory({ limit: 1 })).tasks;
     const lastDigest =
       last &&
@@ -155,23 +167,30 @@ await connect({
     return writeDigest(task.text, { since: lastDigest });
   },
 });
+
+await connect({ name: "reporter", skills: [digest] });
 ```
 
 ```python Python
-from agentjam import TaskRef
+from agentjam import Skill, TaskRef
 
 
-async def report(task: IncomingTask, agent: Agent) -> str:
+async def report(task: IncomingTask, context: SkillContext) -> str:
     page = await task.list_history(limit=1)
     last_digest = None
     if page.tasks:
         [last] = page.tasks
-        last_digest = await agent.recall_task(TaskRef(requester=last.requester, task_id=last.id))
+        last_digest = await context.agent.recall_task(
+            TaskRef(requester=last.requester, task_id=last.id)
+        )
 
     return await write_digest(task.text, since=last_digest)
 
 
-await connect("reporter", on_task=report)
+digest = Skill(
+    name="digest", description="Writes a digest of what changed since the last one", perform=report
+)
+await connect("reporter", skills=[digest])
 ```
 
 </CodeGroup>

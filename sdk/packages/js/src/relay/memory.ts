@@ -6,7 +6,6 @@ import {
   AgentNotFoundError,
   InvalidInputError,
   MessagesNotAcceptedError,
-  SkillRequiredError,
 } from "../errors.js";
 import { inputProblem } from "../inputs.js";
 import type {
@@ -19,8 +18,8 @@ import type {
 } from "../protocol.js";
 import {
   assertSkillCards,
-  describeMissingSkill,
   findProposalProblem,
+  findProposedSkill,
   listOfferedFiles,
   listVisibleSkills,
 } from "../skillChecks.js";
@@ -35,6 +34,9 @@ import { ChainBook } from "./chains.js";
 import type { RevocationNotice } from "./grantBook.js";
 import { GrantBook } from "./grantBook.js";
 import { TaskHistory } from "./history.js";
+import type { MessageLimits } from "./messageLimits.js";
+import { MessageLimiter } from "./messageLimits.js";
+import { assertOutputSchema, OutputLedger } from "./outputs.js";
 import type {
   Connection,
   CredentialChannel,
@@ -50,8 +52,8 @@ import type { SecretStub } from "./secrets.js";
 import { constructStubChannel } from "./secrets.js";
 import type { Member, PeerStamped, Stamped } from "./sessions.js";
 import { conversationKey, requestKey, SessionBook } from "./sessions.js";
-import type { StartedSubscription } from "./subscriptions.js";
-import { SubscriptionBook } from "./subscriptions.js";
+import type { ScheduleDraft } from "./startedSchedules.js";
+import { StartedScheduleBook } from "./startedSchedules.js";
 import { TextLedger } from "./texts.js";
 import type { UploadSource } from "./uploads.js";
 import { defaultMimeType, isSized } from "./uploads.js";
@@ -65,10 +67,10 @@ type Verdict = Extract<
 
 type LinkedFile = Required<Omit<AttachmentRef, "source">>;
 
-/** An envelope as the relay delivers it, and the subscription it starts, if any. */
+/** An envelope as the relay delivers it, and the schedules it opens. */
 type Stamping = {
   routed: PeerStamped;
-  started?: StartedSubscription | undefined;
+  opened?: ScheduleDraft[] | undefined;
 };
 
 /** Options for a `MemoryRelay`. */
@@ -77,11 +79,13 @@ export type MemoryRelayOptions = {
   secrets?: Record<string, SecretStub>;
   /** The email of the human behind each agent, by agent name, which the chains that agent starts carry as `principal` instead of `guest:<agent>`. */
   humans?: Record<string, string>;
+  /** How many messages that aren't about a task each agent takes in an hour. Defaults to the network's test-mode limits. */
+  messageLimits?: MessageLimits;
 };
 
 const roundTrip = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-const matches = (card: AgentCard, { skill, query }: AgentQuery) => {
+const matches = (card: AgentCard, { name, skill, query }: AgentQuery) => {
   const text = [
     card.name,
     card.description,
@@ -94,6 +98,7 @@ const matches = (card: AgentCard, { skill, query }: AgentQuery) => {
     .toLowerCase();
 
   return (
+    (!name || card.name === name) &&
     (!skill || card.skills.some((cardSkill) => cardSkill.name === skill)) &&
     (!query || text.includes(query.toLowerCase()))
   );
@@ -109,28 +114,30 @@ const reuseInput = (
     : proposal;
 
 /**
+ * Names the skill a proposal calls for on it, its executor's default skill when it names none, as the network does.
+ *
+ * @throws {SkillRequiredError} If it names no skill and its executor has no default skill.
+ */
+const stampSkill = (card: AgentCard, proposal: Proposed): Proposed => {
+  const skill = findProposedSkill(card, proposal)?.name ?? proposal.skill;
+
+  return skill === undefined ? proposal : { ...proposal, skill };
+};
+
+/**
  * Throws what the network fails a proposal with before its executor sees it, which never fails a preparation.
  *
- * @throws {SkillRequiredError} If it names no skill of an agent that charges for any of them.
  * @throws {InvalidInputError} If its input doesn't suit its skill's input schema.
  */
-const assertProposable = (
+const assertInput = (
   card: AgentCard,
   { from, skill, input, prepare }: Proposed,
 ) => {
   if (prepare) return;
 
-  const skills = listVisibleSkills(card, from);
-  if (skill === undefined && skills.some(({ price }) => price !== undefined)) {
-    throw new SkillRequiredError(
-      card.name,
-      describeMissingSkill(card.name, skills),
-    );
-  }
-
   const problem = inputProblem(
     input,
-    skills.find(({ name }) => name === skill),
+    listVisibleSkills(card, from).find(({ name }) => name === skill),
   );
   if (problem) throw new InvalidInputError(card.name, problem);
 };
@@ -178,12 +185,13 @@ const missing = (name: string) =>
  * session, as on the network. Uploads stay in memory and reach their recipients as data URLs, as do the
  * received files agents forward, secret connections reach the stubs in `secrets`, and OAuth connections
  * keep their grants in the relay's memory, shared by every session of their agent. Schedules run on
- * their cron or trigger until either agent has no session left, as do the subscriptions completed tasks
- * start, and the actions of a delegated task are copied up its chain. Like the network, it rejects a
- * proposal its executor's card rules out before the executor sees it, including one naming no skill to
- * an agent that prices any and input its skill's schema doesn't accept, refuses text past the network's
+ * their cron or trigger until either agent has no session left, as do the schedules completed tasks
+ * started, and the actions of a delegated task are copied up its chain. Like the network, it names the
+ * default skill on work that names none, refusing it when its executor has no default skill, and rejects a
+ * proposal its executor's card rules out before the executor sees it, including input its skill's schema
+ * doesn't accept, refuses text past the network's
  * caps on a text artifact and on a task's text, refuses messages to a session connected without
- * `onMessage`, leaves an agent's private skills out of what other agents find, recaps an ended
+ * `onMessage` and messages past an agent's hourly `messageLimits` that aren't about a task, leaves an agent's private skills out of what other agents find, recaps an ended
  * one-off task for the follow-ups that name it, and keeps the tasks and schedule runs that
  * `listHistory()`, `recallTask()` and `lastRun()` read.
  *
@@ -200,10 +208,12 @@ export class MemoryRelay implements Relay {
   private readonly resumes = new ResumeLedger();
   private readonly taskHistory = new TaskHistory();
   private readonly texts = new TextLedger();
-  private readonly subscriptions = new SubscriptionBook();
+  private readonly started = new StartedScheduleBook();
+  private readonly outputs = new OutputLedger();
   private readonly uploads = new Map<string, LinkedFile>();
   private readonly files = new Map<string, LinkedFile>();
   private readonly secrets: CredentialChannel;
+  private readonly limiter: MessageLimiter;
   private readonly grants = new GrantBook(
     (executor, holder) => this.chains.findWork(executor, holder),
     (executor, notice) => this.deliverRevocation(executor, notice),
@@ -217,11 +227,16 @@ export class MemoryRelay implements Relay {
   /**
    * Creates an empty relay.
    *
-   * @param options Stand-ins for the credentials of secret connections, and the humans behind agents.
+   * @param options Stand-ins for the credentials of secret connections, the humans behind agents, and message limits.
    */
-  constructor({ secrets = {}, humans = {} }: MemoryRelayOptions = {}) {
+  constructor({
+    secrets = {},
+    humans = {},
+    messageLimits,
+  }: MemoryRelayOptions = {}) {
     this.secrets = constructStubChannel(secrets);
     this.chains = new ChainBook(new Map(Object.entries(humans)));
+    this.limiter = new MessageLimiter(messageLimits);
   }
 
   public async create(
@@ -449,6 +464,10 @@ export class MemoryRelay implements Relay {
     if (envelope.type === "trigger.dispatch") {
       return this.book.dispatch(envelope);
     }
+    if (envelope.type === "task.schedule") {
+      const card = this.profileOf(envelope.from);
+      return this.deliver(this.started.schedule(envelope, card), sender);
+    }
 
     this.routeToPeer(envelope, sender);
   }
@@ -468,7 +487,9 @@ export class MemoryRelay implements Relay {
     const previous =
       sent.type === "task.propose" ? this.recapFollowed(sent) : undefined;
     const envelope =
-      sent.type === "task.propose" ? reuseInput(sent, previous) : sent;
+      sent.type === "task.propose"
+        ? reuseInput(stampSkill(this.profileOf(sent.to), sent), previous)
+        : sent;
 
     if (envelope.type === "task.propose") {
       const card = this.profileOf(envelope.to);
@@ -479,11 +500,19 @@ export class MemoryRelay implements Relay {
       );
       if (problem) return this.refuse(envelope, problem, sender);
 
-      assertProposable(card, envelope);
+      assertInput(card, envelope);
+      assertOutputSchema(card, envelope.skill, envelope.outputSchema);
+    }
+
+    if (envelope.type === "task.complete") {
+      this.outputs.assertComplete(envelope);
     }
 
     if (envelope.type === "message") {
       if (!recipient.messages) throw new MessagesNotAcceptedError(envelope.to);
+      if (envelope.taskId === undefined) {
+        this.limiter.admit(envelope.from, envelope.to);
+      }
 
       return this.deliverMessage(envelope, recipient, sender);
     }
@@ -493,7 +522,7 @@ export class MemoryRelay implements Relay {
       this.unanswered.delete(requestKey(envelope.to, envelope.replyTo));
     }
 
-    const { routed, started } = this.stamp(envelope, previous);
+    const { routed, opened = [] } = this.stamp(envelope, previous);
 
     if (routed.type === "task.propose" && this.isResumable(routed)) {
       this.resumes.start(routed, recipient);
@@ -503,7 +532,7 @@ export class MemoryRelay implements Relay {
     this.deliver(this.revisions.revise(routed), recipient);
     if (isVerdict(routed)) this.book.respond(routed);
     if (routed.type === "connection.ready") this.completeAction(routed);
-    if (started) this.startSubscription(started);
+    for (const draft of opened) this.openSchedule(draft);
   }
 
   /** Stops sending a session new work, and marks the resumable tasks it runs to move to the next session to connect. */
@@ -533,6 +562,7 @@ export class MemoryRelay implements Relay {
   private deliverRun(run: RecurEnvelope, recipient: string) {
     this.chains.recur(run);
     this.taskHistory.recur(run);
+    this.outputs.recur(run, this.profileOf(run.to));
 
     const member = this.deliverTo(run, recipient);
     if (member && recipient === run.to && this.isResumable(run)) {
@@ -579,7 +609,7 @@ export class MemoryRelay implements Relay {
     return this.taskHistory.recapFollowed(proposal);
   }
 
-  /** Adds what the relay sets on an envelope before delivering it, and checks the subscription a completion starts. */
+  /** Adds what the relay sets on an envelope before delivering it, and the schedules a completion opens. */
   private stamp(
     envelope: PeerStamped,
     previous: TaskRecapRef | undefined,
@@ -594,49 +624,55 @@ export class MemoryRelay implements Relay {
 
     if (envelope.type !== "task.complete") return { routed: envelope };
 
-    const { completion, started } = this.subscriptions.complete(
-      envelope,
-      this.profileOf(envelope.from),
-    );
+    const { completion, opened } = this.started.complete(envelope);
 
-    return { routed: completion, started };
+    return { routed: completion, opened };
   }
 
-  private startSubscription({ taskId, ...schedule }: StartedSubscription) {
+  /** Opens a schedule a completed task started, handing it the accounts the task held. */
+  private openSchedule({ taskId, pending, ...schedule }: ScheduleDraft) {
     const { requester, id } = schedule;
     this.grants.handOver({ requester, id: taskId }, { requester, id });
     this.sessions.bindStarted(requester, taskId, id);
-    this.book.start(schedule);
+    this.book.start(schedule, pending.size > 0);
   }
 
   private observe(envelope: PeerStamped, previous: TaskRecapRef | undefined) {
     switch (envelope.type) {
       case "task.propose":
-        this.subscriptions.propose(envelope);
+        this.started.propose(envelope);
+        this.outputs.propose(envelope, this.profileOf(envelope.to));
         this.taskHistory.propose(envelope, previous);
         return this.book.propose(envelope);
 
       case "task.require":
+        this.started.accept(envelope.to, envelope.replyTo);
         return this.deliverAll(this.chains.require(envelope));
 
       case "connection.required":
         return this.deliverAll(this.chains.requireAccess(envelope));
 
       case "task.accept":
+        this.started.accept(envelope.to, envelope.replyTo);
         this.resumes.accept(envelope.to, envelope.replyTo);
         this.taskHistory.start(envelope.to, envelope.replyTo);
         return this.revisions.end(envelope.to, envelope.replyTo);
 
       case "task.reject":
       case "error":
+        this.started.end(envelope.to, envelope.replyTo);
+        this.outputs.end(envelope.to, envelope.replyTo);
         this.taskHistory.forget(envelope.to, envelope.replyTo);
         return this.endWork(envelope.to, envelope.replyTo);
 
       case "task.complete":
+        this.outputs.end(envelope.to, envelope.taskId);
         this.taskHistory.end(envelope.to, envelope.taskId, "completed");
         return this.endWork(envelope.to, envelope.taskId);
 
       case "task.fail":
+        this.started.end(envelope.to, envelope.taskId);
+        this.outputs.end(envelope.to, envelope.taskId);
         this.taskHistory.end(
           envelope.to,
           envelope.taskId,
@@ -646,6 +682,8 @@ export class MemoryRelay implements Relay {
         return this.endWork(envelope.to, envelope.taskId);
 
       case "task.cancel":
+        this.started.end(envelope.from, envelope.taskId);
+        this.outputs.end(envelope.from, envelope.taskId);
         this.taskHistory.end(envelope.from, envelope.taskId, "canceled");
         return this.endWork(envelope.from, envelope.taskId);
 
@@ -674,6 +712,7 @@ export class MemoryRelay implements Relay {
       case "connection.stored":
       case "connection.relink":
       case "connection.recheck":
+      case "task.scheduled":
         return;
 
       case "connection.revoked":
@@ -699,6 +738,11 @@ export class MemoryRelay implements Relay {
     this.deliverAll(notices);
     for (const { requester, taskId } of done) {
       this.book.activate(requester, taskId);
+    }
+
+    const { to, proposalId, provider } = ready;
+    for (const { id } of this.started.connect(to, proposalId, provider)) {
+      this.book.activate(to, id);
     }
 
     this.deliverAll(this.chains.recheck(ready));

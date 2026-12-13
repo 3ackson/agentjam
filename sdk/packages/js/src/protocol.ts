@@ -3,6 +3,7 @@ import type {
   Cron,
   FollowUp,
   JsonObject,
+  JsonSchema,
   Message,
   Price,
   RecapOmission,
@@ -51,7 +52,7 @@ export type TaskEndCode =
 
 /**
  * Why the relay ended a schedule itself, such as once it reached its expiry, or `subscription_refused` once it couldn't
- * start the subscription a completed task started, which its executor may never have seen start.
+ * open a schedule a completed task started, which its executor may never have seen start.
  */
 export type ScheduleEndCode =
   | "expired"
@@ -155,25 +156,19 @@ export type ParentRef = {
   id: string;
 };
 
-/**
- * A completed task's subscription: as its executor sends it, the config of the trigger the skill's `subscribes` names,
- * and as the relay delivers it to the requester, the schedule it started on `skill`'s `trigger`, which ends at `expiresAt`.
- */
-export type SubscriptionRef =
-  | {
-      config: Record<string, unknown>;
-      scheduleId?: undefined;
-      skill?: undefined;
-      trigger?: undefined;
-      expiresAt?: undefined;
-    }
-  | {
-      scheduleId: string;
-      skill: string;
-      trigger: string;
-      expiresAt: string;
-      config?: undefined;
-    };
+/** A schedule a completed task started for its requester, as the relay tells the requester it opened. */
+export type StartedScheduleRef = {
+  scheduleId: string;
+  /** The skill each run calls for. */
+  skill: string;
+  cron?: Cron;
+  /** The name of the trigger whose events start runs. */
+  trigger?: string;
+  /** When the schedule stops running, as an ISO 8601 timestamp. */
+  expiresAt?: string;
+  /** Whether the requester's human must connect accounts before the first run. */
+  requiresAction: boolean;
+};
 
 /** A task delegated to another agent: the agent running it and the task's id. */
 export type DelegatedTask = {
@@ -227,6 +222,8 @@ export type Envelope = Routing &
         skill?: string;
         /** The structured input the relay validates against the skill's input schema. */
         input?: JsonObject;
+        /** The JSON Schema the task's output must match, which only a skill without an output schema of its own takes. */
+        outputSchema?: JsonSchema;
         /** The most the requester will pay, in cents, which may be a fraction of a cent. */
         maxPriceCents?: number;
         /** Makes the proposal a schedule, which runs the task on each match of the cron after it's accepted. */
@@ -261,8 +258,8 @@ export type Envelope = Routing &
         follows?: string;
         /** A recap of the task named by `follows`, set by the relay before delivering it. */
         previous?: TaskRecapRef;
-        /** Opts the requester out of the subscription the skill's `subscribes` starts once the one-off task completes. */
-        subscribe?: false;
+        /** Opts the requester out of the schedules the one-off task may start for it. */
+        schedules?: false;
         /** Marks a task of a resumable skill that the relay moved from a departed session of the executor, set by the relay. */
         resumed?: true;
         /** Which attempt at a resumed task this is, 2 for its first resumption, set by the relay. */
@@ -278,6 +275,15 @@ export type Envelope = Routing &
      */
     | { type: "task.require"; replyTo: string; actions: ProposalAction[] }
     | { type: "task.reject"; replyTo: string; reason: string }
+    /** Sent by the relay on behalf of `from`, the requester, once it checked the `task.schedule` draft `replyTo`. */
+    | {
+        type: "task.scheduled";
+        replyTo: string;
+        scheduleId: string;
+        /** The skill each run calls for, as the relay resolved it. */
+        skill: string;
+        requiresAction: boolean;
+      }
     | {
         type: "task.update";
         taskId: string;
@@ -325,8 +331,8 @@ export type Envelope = Routing &
         output?: JsonObject;
         /** Set by the relay: what the requester was charged for the task, in cents, once its payment settled. */
         chargedCents?: number;
-        /** The subscription a one-off task of a skill with `subscribes` starts for its requester. */
-        subscription?: SubscriptionRef;
+        /** Set by the relay: the schedules the task started for its requester, in the order it started them. */
+        schedules?: StartedScheduleRef[];
       }
     | {
         type: "task.fail";
@@ -470,6 +476,8 @@ export type Envelope = Routing &
         text: string;
         skill?: string;
         input?: JsonObject;
+        /** The JSON Schema the run's output must match, which the requester set on the schedule. */
+        outputSchema?: JsonSchema;
         /** The `id` of the trigger event that started the run. */
         eventId?: string;
         summary?: string;
@@ -515,6 +523,28 @@ type RelayDraft = Omit<Routing, "from"> &
     | { type: "task.reattach"; taskId: string }
     /** Reports the whole charge so far, in cents, of the metered task `taskId` this agent runs for `to`. */
     | { type: "task.cost"; taskId: string; costCents: number }
+    /**
+     * Starts a schedule `to` holds with this agent, which the relay checks as a schedule `to` proposed, opening it once
+     * the one-off task `taskId` this agent runs for `to` completes. Each run asks for `text`.
+     */
+    | {
+        type: "task.schedule";
+        taskId: string;
+        text: string;
+        skill?: string;
+        input?: JsonObject;
+        /** The JSON Schema each run's output must match, which only a skill without an output schema of its own takes. */
+        outputSchema?: JsonSchema;
+        cron?: Cron;
+        trigger?: TriggerChoice;
+        budget?: Budget;
+        then?: ScheduleFollowUp;
+        /** When the schedule stops running, as an ISO 8601 timestamp. */
+        expiresAt?: string;
+        maxPriceCents?: number;
+        /** The links `to`'s human must still open before the first run, as `task.require` carries them. */
+        actions?: ProposalAction[];
+      }
   );
 
 /** Starts a run of each active trigger schedule the sender executes that subscribed to one of `eventKeys`, once per schedule and `eventId`. */

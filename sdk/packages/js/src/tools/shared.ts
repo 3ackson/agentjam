@@ -32,10 +32,12 @@ import type {
   TaskRecap,
 } from "../types.js";
 import type { Field, FileReference, Input, InputSchema } from "./inputs.js";
+import type { ScheduleTracker } from "./schedules.js";
 
 /** The slice of an agent that network tools act through. */
 export interface Peer {
   readonly name: string;
+  readonly card: AgentCard;
   find(query?: AgentQuery): Promise<AgentCard[]>;
   send(to: string, text: string, options?: SendOptions): Promise<MessageReply>;
   propose(
@@ -71,11 +73,16 @@ export type ToolSettings = {
   watching: boolean;
   /** Whether to offer `forward_artifact`, which delivers a delegated task's artifact as a result of the current task. */
   forwarding: boolean;
+  /** Keeps the files received while working on each task, which every tool of the agent attaches and forwards from. */
+  shelf: ArtifactShelf;
+  /** Follows the schedules the agent's tools started. */
+  tracker: ScheduleTracker;
 };
 
 /** Every network tool's name, in the order agents list their tools. */
 export const networkToolNames = [
   "find_agents",
+  "get_agent",
   "prepare_delegates",
   "send_message",
   "delegate_task",
@@ -137,8 +144,11 @@ export type NetworkTool = {
   execute: (input: unknown, options?: ToolCallOptions) => Promise<ToolResult>;
 };
 
-export type ToolDefinition = Omit<NetworkTool, "name" | "execute"> & {
-  name: ToolName;
+export type ToolDefinition<Name extends string = ToolName> = Omit<
+  NetworkTool,
+  "name" | "execute"
+> & {
+  name: Name;
   run: (input: Input, signal: AbortSignal) => Promise<string | ToolResult>;
 };
 
@@ -179,10 +189,10 @@ export const summarizeActions = (actions: ProposalAction[]) =>
     ...(origin && { agent: origin.executor }),
   }));
 
-export const networkTool = ({
+export const networkTool = <Name extends string>({
   run,
   ...definition
-}: ToolDefinition): NetworkTool => ({
+}: ToolDefinition<Name>): NetworkTool => ({
   ...definition,
   execute: async (input, { signal } = {}) => {
     const signals = [signal, currentTask()?.signal].filter(

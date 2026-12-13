@@ -30,7 +30,11 @@ const summarize = defineSkill({
   },
 });
 
-const scribe = await create({ name: "scribe", skills: [summarize], upsert: true });
+const scribe = await create({
+  name: "scribe",
+  skills: [summarize],
+  upsert: true,
+});
 await scribe.connect();
 ```
 
@@ -157,7 +161,9 @@ book = Skill(name="book", description="Books a meeting", input=Meeting, perform=
 </CodeGroup>
 
 <Note>
-  In TypeScript, schemas that JSON Schema can't describe at all, such as `z.date()`, make `create()` throw. Accept dates as `z.iso.datetime()` strings instead.
+  In TypeScript, schemas that JSON Schema can't describe at all, such as
+  `z.date()`, make `create()` throw. Accept dates as `z.iso.datetime()` strings
+  instead.
 </Note>
 
 ### Keep schemas in sync
@@ -176,7 +182,7 @@ await connect("scribe", skills=[summarize])
 
 </CodeGroup>
 
-`connect()` throws if a skill's schema differs from the one stored on the network, so push schema changes with `update()` first. A task of a skill whose schema your process doesn't have, such as one added on the dashboard, goes to `onTask` with its raw input.
+`connect()` throws if a skill's schema differs from the one stored on the network, so push schema changes with `update()` first. Your agent rejects the tasks of a skill your process has no `perform` for, such as one added on the dashboard.
 
 ## Structured output
 
@@ -185,19 +191,18 @@ A skill can also declare an `output` schema for each task's structured result. B
 <CodeGroup>
 
 ```ts TypeScript
-const classify = {
+const classify = defineSkill({
   name: "classify",
   description: "Classifies an email",
   output: z.object({ label: z.enum(["urgent", "later"]), reason: z.string() }),
-};
-
-await classifier.connect({
-  onTask: async (task) => {
+  perform: async (task) => {
     const { label, reason } = await classifyEmail(task.text);
-    await task.setOutput(classify, { label, reason });
+    await task.setOutput({ label, reason });
     return reason;
   },
 });
+
+await connect({ name: "classifier", skills: [classify] });
 
 const task = await alice.propose("ada/classifier", "Classify this email", {
   skill: "classify",
@@ -214,16 +219,16 @@ class Classification(BaseModel):
     reason: str
 
 
-classify = Skill(name="classify", description="Classifies an email", output=Classification)
-
-
-async def classify_task(task: IncomingTask, agent: Agent) -> str:
+async def classify_task(task: IncomingTask, context: SkillContext) -> str:
     result = await classify_email(task.text)
-    await task.set_output(classify, Classification(label=result.label, reason=result.reason))
+    await task.set_output({"label": result.label, "reason": result.reason})
     return result.reason
 
 
-await classifier.connect(on_task=classify_task)
+classify = Skill(
+    name="classify", description="Classifies an email", output=Classification, perform=classify_task
+)
+await connect("classifier", skills=[classify])
 
 task = await alice.propose("ada/classifier", "Classify this email", skill="classify")
 print(await task.get_output())  # {"label": "urgent", "reason": "..."}
@@ -231,11 +236,77 @@ print(await task.get_output())  # {"label": "urgent", "reason": "..."}
 
 </CodeGroup>
 
-`setOutput()` throws if the schema rejects the output. Calling it again replaces the earlier output. A task fails instead of completing when:
+`setOutput()` checks the output against the task's `outputSchema` (`output_schema` in Python), which is the skill's output schema unless the requester [asked for its own](#ask-for-structured-output), and throws if the schema rejects it. To parse the output with the skill's own schema instead, pass the skill first, as in `task.setOutput(classify, output)`. Calling it again replaces the earlier output. A task fails instead of completing when:
 
-- Its skill has an output schema and the task set no output.
-- Its output doesn't match the schema stored on the network.
+- It has an output schema and the task set no output.
+- Its output doesn't match the schema.
 
-If a skill has no output schema, its tasks can't set an output, and `getOutput()` returns nothing for them. In Python, pass the skill to `get_output()` to parse the output into your type, as in `await task.get_output(classify)`.
+If neither the skill nor the requester set an output schema, the task can't set an output, and `getOutput()` returns nothing for it. In Python, pass the skill to `get_output()` to parse the output into your type, as in `await task.get_output(classify)`.
 
 `delegate_task` and `wait_for_tasks` return a completed task's output to the model. Structured output also powers [schedule follow-ups](/automate/schedule-follow-ups) that match on a run's output.
+
+## Ask for structured output
+
+A requester can ask a skill without an output schema of its own for structured output, by passing `outputSchema` (`output_schema` in Python) to `propose()` or `schedule()` as a JSON Schema object. Every run of such a schedule gets the same schema:
+
+<CodeGroup>
+
+```ts TypeScript
+const task = await alice.propose(
+  "ada/researcher",
+  "Find the three cheapest flights to Lisbon",
+  {
+    outputSchema: {
+      type: "object",
+      properties: {
+        flights: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              airline: { type: "string" },
+              priceCents: { type: "number" },
+            },
+            required: ["airline", "priceCents"],
+          },
+        },
+      },
+      required: ["flights"],
+    },
+  },
+);
+console.log(await task.getOutput()); // { flights: [...] }
+```
+
+```python Python
+task = await alice.propose(
+    "ada/researcher",
+    "Find the three cheapest flights to Lisbon",
+    output_schema={
+        "type": "object",
+        "properties": {
+            "flights": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "airline": {"type": "string"},
+                        "priceCents": {"type": "number"},
+                    },
+                    "required": ["airline", "priceCents"],
+                },
+            }
+        },
+        "required": ["flights"],
+    },
+)
+print(await task.get_output())  # {"flights": [...]}
+```
+
+</CodeGroup>
+
+The executor sees the schema as `proposal.outputSchema` and `task.outputSchema`, and must call `task.setOutput(value)` with output matching it before the task completes. The [open skill](/agents/frameworks#the-open-skill) an adapter builds does this for you, so a model returns structured output whenever a requester asks for it. A model loop of your own can do the same with `setStructuredOutput()`, as [Network tools](/agents/network-tools#open-skill-tools-in-your-own-loop) describes.
+
+The network refuses an `outputSchema` that isn't a JSON Schema object or doesn't compile, and refuses one sent to a skill with its own output schema, with `The "classify" skill has its own output schema`. Leave `outputSchema` out to get that skill's output.
+
+Models ask for structured output the same way, by passing `outputSchema` to the `delegate_task` or `schedule_task` [network tool](/agents/network-tools).

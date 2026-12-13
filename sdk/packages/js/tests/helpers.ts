@@ -3,23 +3,28 @@ import type * as cronModule from "../src/cron.js";
 import { computeNextRun } from "../src/cron.js";
 import type { SourceEvent } from "../src/events.js";
 import type {
+  AdapterResult,
+  Agent,
   AgentCard,
   AgentHandlers,
   AgentIdentity,
   AgentJamError,
   AgentProfile,
   AttachmentSource,
+  Awaitable,
   ConnectHandlers,
   Connection,
   ConnectSettings,
   Cron,
   Envelope,
   EnvelopeDraft,
+  IncomingTask,
   MessageReply,
   ProfileUpdate,
   Relay,
   SessionEvents,
   SkillCard,
+  TaskOutput,
 } from "../src/index.js";
 import { AgentExistsError, create, MemoryRelay } from "../src/index.js";
 import type {
@@ -113,19 +118,71 @@ export const bodyText = (init: RequestInit | undefined) => {
   return init.body;
 };
 
+/** Runs a task with the agent running it, as a default skill's `perform` does. */
+export type TaskRunner = (
+  task: IncomingTask,
+  agent: Agent,
+) => Awaitable<TaskOutput>;
+
 export type LaunchOptions<Context extends object = object> = AgentIdentity &
   AgentHandlers<Context> &
   Omit<ConnectSettings<Context>, "skills"> &
   Omit<AgentProfile, "skills"> & {
     skills?: (ProfileSkill & RunnableSkill<Context>)[];
+    /** Runs every skill that has no `perform` of its own, and the tasks naming no skill unless a skill is the default. */
+    run?: TaskRunner;
   };
 
+/** The card of a default skill named "open", as `openSkill()` publishes it. */
+export const openCard: SkillCard = {
+  name: "open",
+  description: "Takes any task",
+  default: true,
+};
+
+/** Runs `skill`'s tasks with `run`, which receives the agent running them. */
+export const performing = <Profiled extends ProfileSkill>(
+  skill: Profiled,
+  run: TaskRunner,
+): Profiled => ({ ...skill, perform: (task, { agent }) => run(task, agent) });
+
+/** A default skill named "open" that runs the tasks naming no skill with `run`, with `details` over its own. */
+export const openSkill = (
+  run: TaskRunner,
+  details: Partial<ProfileSkill> = {},
+): ProfileSkill => performing({ ...openCard, ...details } as ProfileSkill, run);
+
+/** An adapter's handlers along with its default skill, for an agent whose model takes any task. */
+export const adapted = ({ handlers, openSkill: build }: AdapterResult) => ({
+  ...handlers,
+  skills: [build({ description: "Takes any task" })],
+});
+
+/** Gives each of `skills` without a `perform` of its own `run`, adding a default skill unless one of them is. */
+export const performEvery = (
+  skills: ProfileSkill[],
+  run: TaskRunner,
+): ProfileSkill[] => {
+  const performed = skills.map((skill) =>
+    skill.perform ? skill : performing(skill, run),
+  );
+
+  return performed.some((skill) => skill.default)
+    ? performed
+    : [...performed, openSkill(run)];
+};
+
 /** Creates the agent with its profile, then connects it with the rest of `options`. */
-export const launch = async <Context extends object = object>(
-  options: LaunchOptions<Context>,
-) => {
-  const handle = await create(options);
-  return handle.connect(options as ConnectHandlers<Context>);
+export const launch = async <Context extends object = object>({
+  run,
+  ...options
+}: LaunchOptions<Context>) => {
+  const settings = run
+    ? { ...options, skills: performEvery(options.skills ?? [], run) }
+    : options;
+  const handle = await create(settings);
+
+  return handle.connect(settings as ConnectHandlers<Context>);
 };
 
 /** Connects `worker` to a fresh relay, along with an "alice" agent, handled by `requester`, to send it requests. */
@@ -154,13 +211,15 @@ export const askRequester = async (
   await launch({
     name: "designer",
     network,
-    onTask: async (task) => {
-      for (const { text, attachments } of questions) {
-        replies.push(await task.send(text, { attachments }));
-      }
+    skills: [
+      openSkill(async (task) => {
+        for (const { text, attachments } of questions) {
+          replies.push(await task.send(text, { attachments }));
+        }
 
-      return "Done";
-    },
+        return "Done";
+      }),
+    ],
   });
 
   const alice = await launch({ ...requester, name: "alice", network });

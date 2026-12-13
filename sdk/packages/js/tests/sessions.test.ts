@@ -14,7 +14,7 @@ const busyAlice = async () => {
     name: "alice",
     network: manual.relay,
     onError,
-    onTask: (task) => {
+    run: (task) => {
       started.resolve(task);
       return forever();
     },
@@ -37,6 +37,7 @@ const busyAlice = async () => {
     from: "carol",
     to: "alice",
     text: "Translate",
+    skill: "open",
   });
 
   const incoming = await started.promise;

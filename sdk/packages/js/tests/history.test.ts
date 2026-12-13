@@ -89,7 +89,7 @@ const recallLastRun = async (network: ScriptedRelay, scheduled: boolean) => {
   await launch({
     name: "reporter",
     network,
-    onTask: async (task: IncomingTask) => {
+    run: async (task: IncomingTask) => {
       recalled.resolve(await task.lastRun());
     },
   });
@@ -125,7 +125,7 @@ describe("listHistory", () => {
     await launch({
       name: "designer",
       network,
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         const found = await task.listHistory({ limit: 1 });
         const [past] = found.tasks;
         const recalled = await agent.recallTask({
@@ -165,7 +165,7 @@ describe("history on a MemoryRelay", () => {
       skills: [logo, icon],
       onProposal: (proposal) =>
         proposal.text === "Rejected" ? reject("Busy") : accept(),
-      onTask: async (task, agent) => {
+      run: async (task, agent) => {
         if (task.text !== "Latest") return `Design for ${task.text}`;
 
         const found = await task.listHistory();
@@ -218,7 +218,7 @@ describe("history on a MemoryRelay", () => {
       name: "reporter",
       network,
       skills: [watchFeed(fires)],
-      onTask: async (task) => {
+      run: async (task) => {
         if (task.run !== 3) return `Report ${task.run}`;
 
         found.resolve([await task.listHistory(), await task.lastRun()]);
@@ -255,7 +255,7 @@ describe("history on a MemoryRelay", () => {
       name: "designer",
       network,
       skills: [logo],
-      onTask: async (task) => {
+      run: async (task) => {
         if (task.text !== "Latest") return "Design";
 
         const first = await task.listHistory({ limit: 1 });
@@ -287,7 +287,7 @@ describe("history on a MemoryRelay", () => {
       name: "designer",
       network,
       skills: [logo],
-      onTask: () => "Design",
+      run: () => "Design",
     });
     const alice = await launch({ name: "alice", network });
     const intruder = await launch({ name: "intruder", network });

@@ -813,7 +813,7 @@ const reviewerOptions = (
       connections: [githubAccount],
     },
   ],
-  onTask: (task: IncomingTask) => {
+  run: (task: IncomingTask) => {
     executed.push(task);
     return `Reviewed ${String(task.event?.data?.number)}`;
   },

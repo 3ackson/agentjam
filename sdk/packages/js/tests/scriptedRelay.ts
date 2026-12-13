@@ -10,7 +10,6 @@ import type {
 import { MemoryRelay } from "../src/index.js";
 import { RemoteCredentials } from "../src/relay/credentials.js";
 import type { RevocationNotice } from "../src/relay/grantBook.js";
-import { constructSubscriptionId } from "../src/subscriptions.js";
 import type { FakeGateway } from "./gateway.js";
 
 type Sent = EnvelopeDraft & { from: string };
@@ -79,14 +78,17 @@ export class ScriptedRelay extends MemoryRelay {
     this.requestRefusals.push(error);
   }
 
-  /** Keeps the executor from hearing that the next schedule the relay starts, such as a subscription, started. */
+  /** Keeps the executor from hearing that the next schedule the relay starts, such as one a task started, started. */
   public withholdNextStart() {
     this.isWithholdingStart = true;
   }
 
-  /** Tells the executor that the network couldn't start the subscription that the completed task `taskId` started. */
-  public refuseSubscription({ requester, taskId, executor }: TaskParties) {
-    const scheduleId = constructSubscriptionId(taskId);
+  /** Tells the executor that the network couldn't open a schedule that a completed task started. */
+  public refuseStartedSchedule({
+    requester,
+    executor,
+    scheduleId,
+  }: ScheduleRef) {
     this.deliverTo(
       {
         type: "schedule.end",
@@ -94,7 +96,7 @@ export class ScriptedRelay extends MemoryRelay {
         from: requester,
         to: executor,
         scheduleId,
-        reason: "The network couldn't start the subscription",
+        reason: "The network couldn't open the schedule",
         code: "subscription_refused",
       },
       executor,

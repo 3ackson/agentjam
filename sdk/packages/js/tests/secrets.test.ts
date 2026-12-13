@@ -45,7 +45,7 @@ const setup = async (
     name: "factory",
     network: relay,
     skills: [investigateSkill()],
-    onTask: async (task) => {
+    run: async (task) => {
       const response = await task.connectionFetch(grafana)("/api/search");
       return `${response.status} ${await response.text()}`;
     },
@@ -209,7 +209,7 @@ describe("a secret connection", () => {
     const { investigate } = await setup(
       { baseUrl: "https://tools.acme.com/grafana", fetch },
       {
-        onTask: async (task) => {
+        run: async (task) => {
           const send = task.connectionFetch(grafana);
           const response = await send(
             new Request("https://tools.acme.com/grafana/api/ds/query", {
@@ -236,7 +236,7 @@ describe("a secret connection", () => {
     const { investigate } = await setup(
       { config },
       {
-        onTask: async (task) =>
+        run: async (task) =>
           JSON.stringify(await task.connectionConfig(grafana)),
       },
     );
@@ -248,7 +248,7 @@ describe("a secret connection", () => {
     const { investigate } = await setup(
       {},
       {
-        onTask: async (task) =>
+        run: async (task) =>
           JSON.stringify(await task.connectionConfig(grafana)),
       },
     );
@@ -262,7 +262,7 @@ describe("a secret connection", () => {
     const { investigate } = await setup(
       {},
       {
-        onTask: async (task) =>
+        run: async (task) =>
           task
             // @ts-expect-error A secret connection has no token to get.
             .credentials(grafana)
@@ -288,7 +288,7 @@ describe("a secret connection", () => {
       name: "factory",
       network: relay,
       skills: [investigateSkill(custom)],
-      onTask: async (task) => {
+      run: async (task) => {
         const response = await task.connectionFetch(custom)("/pages");
         return `${response.status} ${await response.text()}`;
       },
@@ -312,7 +312,7 @@ describe("a secret connection", () => {
     const { relay, investigate } = await setup(
       { fetch },
       {
-        onTask: async (task) =>
+        run: async (task) =>
           task
             .connectionFetch(grafana)("/api/admin/users")
             .then(() => "sent", describeRefusal),
@@ -337,7 +337,7 @@ describe("a secret connection", () => {
     const { investigate } = await setup(
       {},
       {
-        onTask: async (task) => {
+        run: async (task) => {
           try {
             task.connectionFetch(datadogConnection());
             return "sent";
@@ -373,7 +373,7 @@ describe("a secret connection", () => {
     await launch({
       name: "factory",
       network: relay,
-      onTask: () => "investigated",
+      run: () => "investigated",
       skills: [
         {
           ...investigateSkill(),

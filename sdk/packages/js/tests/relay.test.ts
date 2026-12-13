@@ -4,7 +4,7 @@ import {
   AgentNotFoundError,
   MemoryRelay,
 } from "../src/index.js";
-import { card, flush, join, launch } from "./helpers.js";
+import { card, flush, join, launch, openCard } from "./helpers.js";
 
 const messageTo = (to: string, id: string, text = id) => ({
   type: "message" as const,
@@ -48,10 +48,10 @@ const findHolder = (sessions: Joined[], id: string) => {
 /** Connects "alice" and two sessions of "bob". */
 const joinSessions = async () => {
   const relay = new MemoryRelay();
-  const alice = await join(relay, card("alice"));
+  const alice = await join(relay, card("alice", [openCard]));
   const sessions = [
-    await join(relay, card("bob")),
-    await join(relay, card("bob")),
+    await join(relay, card("bob", [openCard])),
+    await join(relay, card("bob", [openCard])),
   ];
 
   return { relay, alice, sessions };
@@ -60,8 +60,8 @@ const joinSessions = async () => {
 describe("MemoryRelay", () => {
   it("delivers envelopes stamped with the sender's name", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
 
     await alice.connection.send(messageTo("bob", "1", "hi"));
     await flush();
@@ -81,8 +81,8 @@ describe("MemoryRelay", () => {
 
   it("round-trips envelopes through JSON so recipients never share references", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
     const envelope = messageTo("bob", "1", "a");
 
     await alice.connection.send(envelope);
@@ -94,8 +94,8 @@ describe("MemoryRelay", () => {
 
   it("preserves per-sender ordering", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
 
     for (const id of ["1", "2", "3"]) {
       await alice.connection.send(messageTo("bob", id));
@@ -108,7 +108,7 @@ describe("MemoryRelay", () => {
 
   it("rejects envelopes addressed to unknown agents", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
+    const alice = await join(relay, card("alice", [openCard]));
 
     await expect(
       alice.connection.send({
@@ -125,8 +125,8 @@ describe("MemoryRelay", () => {
     const connect = () =>
       relay.connect("alice", async () => {}, {}, { instanceId: "worker-1" });
 
-    await join(relay, card("alice"));
-    await join(relay, card("alice"));
+    await join(relay, card("alice", [openCard]));
+    await join(relay, card("alice", [openCard]));
     await connect();
 
     await expect(connect()).rejects.toThrow(
@@ -136,8 +136,8 @@ describe("MemoryRelay", () => {
 
   it("unregisters the agent and frees its name once its connection closes", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
 
     await bob.connection.close();
 
@@ -150,16 +150,16 @@ describe("MemoryRelay", () => {
       }),
     ).rejects.toBeInstanceOf(AgentNotFoundError);
 
-    await expect(join(relay, card("bob"))).resolves.toBeDefined();
+    await expect(join(relay, card("bob", [openCard]))).resolves.toBeDefined();
   });
 
   it("stops a closed connection from sending or evicting a newer agent with the same name", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const stale = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const stale = await join(relay, card("bob", [openCard]));
 
     await stale.connection.close();
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
     await stale.connection.close();
 
     await expect(
@@ -173,8 +173,8 @@ describe("MemoryRelay", () => {
 
   it("attaches each conversation's answered turns to its messages", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
     const message = { type: "message" as const, conversationId: "c" };
 
     await alice.connection.send({ ...message, id: "m1", to: "bob", text: "1" });
@@ -210,8 +210,8 @@ describe("MemoryRelay", () => {
 
   it("records a turn once, and only after it's answered", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
     const message = {
       type: "message" as const,
       to: "bob",
@@ -244,8 +244,8 @@ describe("MemoryRelay", () => {
 
   it("lets a message's recipient answer it again once it's answered", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
     const reply = { type: "reply" as const, to: "alice", replyTo: "m" };
 
     await alice.connection.send(messageTo("bob", "m", "hi"));
@@ -258,9 +258,9 @@ describe("MemoryRelay", () => {
 
   it("tells the sessions a departed session worked with what it abandoned", async () => {
     const relay = new MemoryRelay();
-    const alice = await join(relay, card("alice"));
-    const carol = await join(relay, card("carol"));
-    const bob = await join(relay, card("bob"));
+    const alice = await join(relay, card("alice", [openCard]));
+    const carol = await join(relay, card("carol", [openCard]));
+    const bob = await join(relay, card("bob", [openCard]));
 
     await alice.connection.send(proposalTo("bob", "t"));
     await alice.connection.send(messageTo("bob", "m"));
@@ -288,7 +288,7 @@ describe("MemoryRelay", () => {
       description: "Translate text into French",
     };
 
-    const alice = await join(relay, card("alice"));
+    const alice = await join(relay, card("alice", [openCard]));
     await join(relay, card("translator", [translate]));
     await join(
       relay,
@@ -320,7 +320,7 @@ describe("MemoryRelay", () => {
           price: { model: "flat", amountCents: 500, currency: "usd" },
         },
       ],
-      onTask: () => "A painting",
+      run: () => "A painting",
     });
     const alice = await launch({ name: "alice", network: relay });
 
@@ -352,7 +352,7 @@ describe("MemoryRelay", () => {
       },
     };
     const inbox = await join(relay, card("inbox", [triage]));
-    const alice = await join(relay, card("alice"));
+    const alice = await join(relay, card("alice", [openCard]));
 
     await alice.connection.send({
       ...proposalTo("inbox", "p"),
@@ -365,8 +365,8 @@ describe("MemoryRelay", () => {
 
   it("refuses a preparation of a skill the agent doesn't have", async () => {
     const relay = new MemoryRelay();
-    await join(relay, card("inbox"));
-    const alice = await join(relay, card("alice"));
+    await join(relay, card("inbox", [openCard]));
+    const alice = await join(relay, card("alice", [openCard]));
 
     await alice.connection.send({
       ...proposalTo("inbox", "p"),
@@ -385,8 +385,8 @@ describe("MemoryRelay", () => {
 
   it("refuses a schedule with a follow-up", async () => {
     const relay = new MemoryRelay();
-    await join(relay, card("reporter"));
-    const alice = await join(relay, card("alice"));
+    await join(relay, card("reporter", [openCard]));
+    const alice = await join(relay, card("alice", [openCard]));
     const then = {
       when: { condition: "Any bugs?" },
       to: "carol",
@@ -490,7 +490,7 @@ describe("MemoryRelay sessions", () => {
 
   it("sends a message about a task to the session on its other side, and only from a party to it", async () => {
     const { relay, alice, sessions } = await joinSessions();
-    const carol = await join(relay, card("carol"));
+    const carol = await join(relay, card("carol", [openCard]));
 
     await alice.connection.send(proposalTo("bob", "t"));
     await flush();

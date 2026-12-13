@@ -2,7 +2,6 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import type {
   Connection,
-  ConnectOptions,
   EnvelopeDraft,
   IncomingMessage,
   IncomingTask,
@@ -42,8 +41,12 @@ import {
   launch,
   type LaunchOptions,
   manualRelay,
+  openCard,
+  openSkill,
+  performing,
   serve,
   sleep,
+  type TaskRunner,
 } from "./helpers.js";
 import { ScriptedRelay } from "./scriptedRelay.js";
 
@@ -58,6 +61,7 @@ const offer = {
   id: "p",
   from: "alice",
   text: "Go",
+  skill: "open",
 };
 
 describe("propose", () => {
@@ -67,10 +71,12 @@ describe("propose", () => {
     await launch({
       name: "translator",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return `Bonjour (${task.text})`;
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return `Bonjour (${task.text})`;
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -86,21 +92,7 @@ describe("propose", () => {
     expect(executed).toMatchObject({
       from: "alice",
       text: "Hello",
-      skill: undefined,
-    });
-  });
-
-  it("is rejected by default when the recipient has no onTask handler", async () => {
-    const relay = new MemoryRelay();
-    await launch({ name: "mute", network: relay });
-    const alice = await launch({ name: "alice", network: relay });
-
-    const proposal = alice.propose("mute", "Do something");
-
-    await expect(proposal).rejects.toBeInstanceOf(TaskRejectedError);
-    await expect(proposal).rejects.toMatchObject({
-      agent: "mute",
-      reason: '"mute" does not accept tasks',
+      skill: "open",
     });
   });
 
@@ -109,10 +101,13 @@ describe("propose", () => {
     await launch({
       name: "translator",
       skills: [
-        { name: "translate", description: "Translate text into French" },
+        {
+          name: "translate",
+          description: "Translate text into French",
+          perform: (task) => task.skill,
+        },
       ],
       network: relay,
-      onTask: (task) => task.skill ?? "none",
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -134,10 +129,10 @@ describe("propose", () => {
       name: "translator",
       skills: [
         { name: "translate", description: "Translate text into French" },
+        openSkill(() => "Bonjour"),
       ],
       network: relay,
       onProposal,
-      onTask: () => "Bonjour",
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -148,24 +143,19 @@ describe("propose", () => {
     expect(onProposal).not.toHaveBeenCalled();
   });
 
-  it("rejects every proposal without an onTask before onProposal sees it", async () => {
-    const relay = new MemoryRelay();
-    const onProposal = vi.fn<() => Verdict>(() => accept());
-    await launch({ name: "mute", network: relay, onProposal });
-    const alice = await launch({ name: "alice", network: relay });
-
-    await expect(alice.propose("mute", "Do something")).rejects.toThrow(
-      '"mute" does not accept tasks',
-    );
-    expect(onProposal).not.toHaveBeenCalled();
-  });
-
   it("lets onProposal decide, passing it the proposal and the context with the agent", async () => {
     const relay = new MemoryRelay();
     const proposals: Proposal[] = [];
     await launch({
       name: "reporter",
-      skills: [{ name: "pdf", description: "Builds PDF reports" }],
+      skills: [
+        {
+          name: "pdf",
+          description: "Builds PDF reports",
+          perform: () => "report",
+        },
+        openSkill(() => "report"),
+      ],
       network: relay,
       onProposal: (proposal, { agent }) => {
         proposals.push(proposal);
@@ -173,7 +163,6 @@ describe("propose", () => {
           ? accept()
           : reject(`${agent.name} only builds PDFs`);
       },
-      onTask: () => "report",
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -193,6 +182,7 @@ describe("propose", () => {
         from: "alice",
         principal: "guest:alice",
         text: "Draw a chart",
+        skill: "open",
         attachments: [],
       },
       {
@@ -213,7 +203,7 @@ describe("propose", () => {
       onProposal: () => {
         throw new Error("policy service is down");
       },
-      onTask: () => "Hi",
+      skills: [openSkill(() => "Hi")],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -233,10 +223,12 @@ describe("propose", () => {
         await sleep(30);
         return accept();
       },
-      onTask: (task) => {
-        executed = task;
-        return aborted(task.signal);
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return aborted(task.signal);
+        }),
+      ],
     });
 
     const alice = await launch({
@@ -257,10 +249,12 @@ describe("propose", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async () => {
-        await sleep(30);
-        return "done";
-      },
+      skills: [
+        openSkill(async () => {
+          await sleep(30);
+          return "done";
+        }),
+      ],
     });
 
     const alice = await launch({
@@ -281,11 +275,13 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        await task.update("Starting");
-        await reportProgress();
-        return "Done";
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.update("Starting");
+          await reportProgress();
+          return "Done";
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -307,17 +303,22 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        const edit = await task.update("Editing main.ts", {
-          status: "working",
-          group: "files",
-        });
+      skills: [
+        openSkill(async (task) => {
+          const edit = await task.update("Editing main.ts", {
+            status: "working",
+            group: "files",
+          });
 
-        await task.update("Running tests", { status: "working", key: "tests" });
-        await edit.update("Editing main.ts (2/3)");
-        await edit.complete("Edited main.ts");
-        await task.update("Tests failed", { status: "failed", key: "tests" });
-      },
+          await task.update("Running tests", {
+            status: "working",
+            key: "tests",
+          });
+          await edit.update("Editing main.ts (2/3)");
+          await edit.complete("Edited main.ts");
+          await task.update("Tests failed", { status: "failed", key: "tests" });
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -365,12 +366,14 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        editing = await task.update("Editing", { status: "working" });
-      },
+      skills: [
+        openSkill(async (task) => {
+          editing = await task.update("Editing", { status: "working" });
+        }),
+      ],
     });
 
-    const client = await join(relay, card("client"));
+    const client = await join(relay, card("client", [openCard]));
     await client.connection.send({
       type: "task.propose",
       id: "p1",
@@ -397,15 +400,17 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        const lines = await task.step("Reading the logs", async () => 42, {
-          done: "Read the logs",
-          key: "logs",
-          group: "evidence",
-        });
+      skills: [
+        openSkill(async (task) => {
+          const lines = await task.step("Reading the logs", async () => 42, {
+            done: "Read the logs",
+            key: "logs",
+            group: "evidence",
+          });
 
-        return `${lines} lines`;
-      },
+          return `${lines} lines`;
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -440,11 +445,13 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        await task.step("Checking fares", async () => undefined, {
-          key: "fares",
-        });
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.step("Checking fares", async () => undefined, {
+            key: "fares",
+          });
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -472,15 +479,17 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        await task.step(
-          "Booking the flight",
-          async () => {
-            throw new Error("Sold out");
-          },
-          { done: "Booked the flight", key: "booking" },
-        );
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.step(
+            "Booking the flight",
+            async () => {
+              throw new Error("Sold out");
+            },
+            { done: "Booked the flight", key: "booking" },
+          );
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -503,13 +512,15 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        await task.step(
-          "Searching airlines",
-          async (search) => search.complete("Found 3 offers"),
-          { done: "Searched airlines", key: "search" },
-        );
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.step(
+            "Searching airlines",
+            async (search) => search.complete("Found 3 offers"),
+            { done: "Searched airlines", key: "search" },
+          );
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -539,15 +550,19 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        void (async () => {
-          await stepped;
-          await task.step("Late", async () => undefined, { done: "Too late" });
-        })();
-      },
+      skills: [
+        openSkill((task) => {
+          void (async () => {
+            await stepped;
+            await task.step("Late", async () => undefined, {
+              done: "Too late",
+            });
+          })();
+        }),
+      ],
     });
 
-    const client = await join(relay, card("client"));
+    const client = await join(relay, card("client", [openCard]));
     await client.connection.send({
       type: "task.propose",
       id: "p1",
@@ -573,10 +588,12 @@ describe("task events", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        await task.update("Working");
-        return "Done";
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.update("Working");
+          return "Done";
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -592,15 +609,17 @@ describe("task events", () => {
     expect(currentTask()).toBeUndefined();
   });
 
-  it("fails the task after its earlier events when onTask throws", async () => {
+  it("fails the task after its earlier events when perform throws", async () => {
     const relay = new MemoryRelay();
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        await task.update("Trying");
-        throw new Error("model overloaded");
-      },
+      skills: [
+        openSkill(async (task) => {
+          await task.update("Trying");
+          throw new Error("model overloaded");
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -626,10 +645,12 @@ describe("cancel", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return aborted(task.signal);
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return aborted(task.signal);
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -649,10 +670,12 @@ describe("cancel", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return aborted(task.signal);
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return aborted(task.signal);
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -672,25 +695,25 @@ describe("cancel", () => {
 describe("idempotency", () => {
   it("answers a retried proposal with the task it already started", async () => {
     const relay = new MemoryRelay();
-    const onTask = vi.fn<(task: IncomingTask) => Promise<void>>((task) =>
+    const run = vi.fn<(task: IncomingTask) => Promise<void>>((task) =>
       aborted(task.signal),
     );
 
-    await launch({ name: "worker", network: relay, onTask });
+    await launch({ name: "worker", network: relay, skills: [openSkill(run)] });
     const alice = await launch({ name: "alice", network: relay });
 
     const first = await alice.propose("worker", "Go", { idempotencyKey: "k" });
     const retry = await alice.propose("worker", "Go", { idempotencyKey: "k" });
 
     expect(retry).toBe(first);
-    expect(onTask).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
     await first.cancel();
   });
 
   it("starts a fresh task when a key is retried after its task ended", async () => {
     const relay = new MemoryRelay();
-    const onTask = vi.fn<() => string>(() => "done");
-    await launch({ name: "worker", network: relay, onTask });
+    const run = vi.fn<() => string>(() => "done");
+    await launch({ name: "worker", network: relay, skills: [openSkill(run)] });
     const alice = await launch({ name: "alice", network: relay });
 
     const first = await alice.propose("worker", "Go", { idempotencyKey: "k" });
@@ -701,7 +724,7 @@ describe("idempotency", () => {
 
     expect(retry).not.toBe(first);
     expect([first.id, retry.id]).toEqual(["k", "k"]);
-    expect(onTask).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it("remembers the verdict on a rejected proposal", async () => {
@@ -711,7 +734,7 @@ describe("idempotency", () => {
       name: "worker",
       network: relay,
       onProposal,
-      onTask: () => "done",
+      skills: [openSkill(() => "done")],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -729,7 +752,7 @@ describe("idempotency", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: () => finish.promise,
+      skills: [openSkill(() => finish.promise)],
     });
     let acknowledged = false;
 
@@ -762,8 +785,16 @@ describe("idempotency", () => {
   it("resumes a redelivered proposal under the same task id after a restart", async () => {
     const before = manualRelay();
     const after = manualRelay();
-    await launch({ name: "worker", network: before.relay, onTask: forever });
-    await launch({ name: "worker", network: after.relay, onTask: forever });
+    await launch({
+      name: "worker",
+      network: before.relay,
+      skills: [openSkill(forever)],
+    });
+    await launch({
+      name: "worker",
+      network: after.relay,
+      skills: [openSkill(forever)],
+    });
 
     void before.deliver({ ...offer, to: "worker" });
     void after.deliver({ ...offer, to: "worker" });
@@ -812,7 +843,7 @@ describe("task wire protocol", () => {
   it("ignores repeated task envelopes", async () => {
     const relay = new MemoryRelay();
     const alice = await launch({ name: "alice", network: relay });
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
 
     const proposal = alice.propose("bob", "Go");
     await flush();
@@ -845,7 +876,7 @@ describe("task wire protocol", () => {
   it("starts over when the executor accepts the task again", async () => {
     const relay = new MemoryRelay();
     const alice = await launch({ name: "alice", network: relay });
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
 
     const proposal = alice.propose("bob", "Go", { idempotencyKey: "p" });
     await flush();
@@ -896,7 +927,7 @@ describe("task wire protocol", () => {
   it("discards keyed artifacts and numbers revisions afresh when the executor starts over", async () => {
     const relay = new MemoryRelay();
     const alice = await launch({ name: "alice", network: relay });
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
 
     const proposal = alice.propose("bob", "Go", { idempotencyKey: "p" });
     await flush();
@@ -953,7 +984,7 @@ describe("task wire protocol", () => {
   it("fails an accepted task that the restarted executor rejects", async () => {
     const relay = new MemoryRelay();
     const alice = await launch({ name: "alice", network: relay });
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
     const reply = { to: "alice", replyTo: "p" };
 
     const proposal = alice.propose("bob", "Go", { idempotencyKey: "p" });
@@ -975,7 +1006,7 @@ describe("task wire protocol", () => {
   it("cancels progress on tasks it isn't tracking", async () => {
     const relay = new MemoryRelay();
     const alice = await launch({ name: "alice", network: relay });
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
     const routing = { to: "alice", taskId: "ghost" };
 
     const proposal = alice.propose("bob", "Go", { idempotencyKey: "ghost" });
@@ -1012,13 +1043,15 @@ describe("task wire protocol", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return "done";
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return "done";
+        }),
+      ],
     });
 
-    const client = await join(relay, card("client"));
+    const client = await join(relay, card("client", [openCard]));
 
     await client.connection.send({
       type: "task.propose",
@@ -1077,10 +1110,12 @@ describe("task wire protocol", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return aborted(task.signal);
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return aborted(task.signal);
+        }),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -1105,10 +1140,12 @@ describe("task wire protocol", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return aborted(task.signal);
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return aborted(task.signal);
+        }),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -1141,7 +1178,7 @@ describe("close", () => {
     const worker = await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => aborted(task.signal),
+      skills: [openSkill((task) => aborted(task.signal))],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -1155,7 +1192,7 @@ describe("close", () => {
   it("fails outgoing tasks when the executor's connection drops", async () => {
     const relay = new MemoryRelay();
     const alice = await launch({ name: "alice", network: relay });
-    const bob = await join(relay, card("bob"));
+    const bob = await join(relay, card("bob", [openCard]));
 
     const proposal = alice.propose("bob", "Go");
     await flush();
@@ -1177,7 +1214,7 @@ describe("close", () => {
   it("runs a task whose requester left before it was accepted", async () => {
     const relay = new MemoryRelay();
     const onError = vi.fn<(error: unknown) => void>();
-    const onTask = vi.fn<() => string>(() => "done");
+    const run = vi.fn<() => string>(() => "done");
     await launch({
       name: "worker",
       network: relay,
@@ -1186,10 +1223,10 @@ describe("close", () => {
         await sleep(10);
         return accept();
       },
-      onTask,
+      skills: [openSkill(run)],
     });
 
-    const client = await join(relay, card("client"));
+    const client = await join(relay, card("client", [openCard]));
 
     await client.connection.send({
       type: "task.propose",
@@ -1200,7 +1237,7 @@ describe("close", () => {
 
     await client.connection.close();
 
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalled());
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
     await flush();
 
     expect(onError).not.toHaveBeenCalled();
@@ -1212,13 +1249,15 @@ describe("close", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) => {
-        executed = task;
-        return aborted(task.signal);
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return aborted(task.signal);
+        }),
+      ],
     });
 
-    const client = await join(relay, card("client"));
+    const client = await join(relay, card("client", [openCard]));
 
     await client.connection.send({
       type: "task.propose",
@@ -1243,10 +1282,12 @@ describe("close", () => {
       name: "worker",
       network: relay,
       onError,
-      onTask: (task) => {
-        executed = task;
-        return finish.promise;
-      },
+      skills: [
+        openSkill((task) => {
+          executed = task;
+          return finish.promise;
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -1390,16 +1431,12 @@ describe("collect", () => {
   });
 });
 
-const work = async (
-  onTask: NonNullable<ConnectOptions["onTask"]>,
-  skill?: Skill,
-) => {
+const work = async (run: TaskRunner, skill?: Skill) => {
   const { relay, deliver, sent } = manualRelay();
   await launch({
     name: "worker",
     network: relay,
-    onTask,
-    ...(skill && { skills: [skill] }),
+    skills: [skill ? performing(skill, run) : openSkill(run)],
   });
 
   await deliver({
@@ -1498,17 +1535,14 @@ describe("incrementCost", () => {
   });
 
   it("reports what a helper adds through the task from perform's finally block", async () => {
-    const outcome = await work(() => undefined, {
-      ...metered,
-      perform: (task) => {
-        try {
-          recordStep(task, 0.0137);
-          return "done";
-        } finally {
-          recordStep(task, 0.0042);
-        }
-      },
-    });
+    const outcome = await work((task) => {
+      try {
+        recordStep(task, 0.0137);
+        return "done";
+      } finally {
+        recordStep(task, 0.0042);
+      }
+    }, metered);
 
     expect(outcome).toMatchObject({ type: "task.complete" });
     expect(outcome?.type === "task.complete" && outcome.costCents).toBeCloseTo(
@@ -1555,12 +1589,13 @@ const startMetered = async (
   await launch({
     name: "worker",
     network: relay,
-    skills: [skill],
-    onTask: async (task) => {
-      started.resolve(task);
-      await done.promise;
-      return "done";
-    },
+    skills: [
+      performing(skill, async (task) => {
+        started.resolve(task);
+        await done.promise;
+        return "done";
+      }),
+    ],
   });
 
   const outcome = deliver({
@@ -1717,12 +1752,13 @@ describe("cost reports", () => {
     await launch({
       name: "worker",
       network,
-      skills: [metered],
-      onTask: (task) => {
-        held = task.heldCents;
-        task.incrementCost(1);
-        return "done";
-      },
+      skills: [
+        performing(metered, (task) => {
+          held = task.heldCents;
+          task.incrementCost(1);
+          return "done";
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network });
@@ -1740,11 +1776,15 @@ const booking: Skill = {
 };
 
 const bookOnce = async (
-  onTask: NonNullable<ConnectOptions["onTask"]>,
+  run: TaskRunner,
   skill = booking,
   relay: Relay = new MemoryRelay(),
 ) => {
-  await launch({ name: "agency", network: relay, skills: [skill], onTask });
+  await launch({
+    name: "agency",
+    network: relay,
+    skills: [performing(skill, run)],
+  });
   const alice = await launch({ name: "alice", network: relay });
 
   return alice.propose("agency", "Book my flight", { skill: skill.name });
@@ -1802,13 +1842,14 @@ describe("commit", () => {
     await launch({
       name: "agency",
       network: relay,
-      skills: [booking],
-      onTask: async (incoming) => {
-        await incoming.commit();
-        committed.resolve(incoming);
+      skills: [
+        performing(booking, async (incoming) => {
+          await incoming.commit();
+          committed.resolve(incoming);
 
-        return forever();
-      },
+          return forever();
+        }),
+      ],
     });
 
     const alice = await launch({ name: "alice", network: relay });
@@ -1919,13 +1960,14 @@ describe("commit", () => {
       await launch({
         name: "worker",
         network: relay,
-        skills: [purchase],
-        onTask: async (task) => {
-          task.incrementCost(100);
-          await task.commit({ costCents: 400 });
+        skills: [
+          performing(purchase, async (task) => {
+            task.incrementCost(100);
+            await task.commit({ costCents: 400 });
 
-          return "Booked";
-        },
+            return "Booked";
+          }),
+        ],
       });
 
       await deliver({ ...offer, to: "worker", skill: purchase.name });
@@ -1966,18 +2008,19 @@ describe("commit", () => {
       await launch({
         name: "worker",
         network: relay,
-        skills: [reversible],
-        onTask: async (task) => {
-          task.incrementCost(100);
-          refusal = await task
-            .commit({ costCents: 400 })
-            .catch((error: unknown) => error);
+        skills: [
+          performing(reversible, async (task) => {
+            task.incrementCost(100);
+            refusal = await task
+              .commit({ costCents: 400 })
+              .catch((error: unknown) => error);
 
-          return "done";
-        },
+            return "done";
+          }),
+        ],
       });
 
-      const client = await join(relay, card("client"));
+      const client = await join(relay, card("client", [openCard]));
       await client.connection.send({
         type: "task.propose",
         id: "p",
@@ -2021,11 +2064,12 @@ describe("commit", () => {
     await launch({
       name: "worker",
       network: relay,
-      skills: [booking],
-      onTask: async (task) => {
-        await task.commit({ costCents: 400 });
-        return "Booked";
-      },
+      skills: [
+        performing(booking, async (task) => {
+          await task.commit({ costCents: 400 });
+          return "Booked";
+        }),
+      ],
     });
 
     await deliver({ ...offer, to: "worker", skill: booking.name });
@@ -2179,10 +2223,12 @@ describe("task messages", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (task) => {
-        const reply = await task.send("Which format?");
-        answered.resolve(reply.text);
-      },
+      skills: [
+        openSkill(async (task) => {
+          const reply = await task.send("Which format?");
+          answered.resolve(reply.text);
+        }),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -2207,10 +2253,12 @@ describe("task messages", () => {
       name: "worker",
       network: relay,
       timeoutMs: 10,
-      onTask: async (task) => {
-        const reply = await task.send("Which format?");
-        answered.resolve(reply.text);
-      },
+      skills: [
+        openSkill(async (task) => {
+          const reply = await task.send("Which format?");
+          answered.resolve(reply.text);
+        }),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -2227,8 +2275,11 @@ describe("task messages", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) =>
-        task.send("Which format?").then(answer.resolve, answer.resolve),
+      skills: [
+        openSkill((task) =>
+          task.send("Which format?").then(answer.resolve, answer.resolve),
+        ),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -2250,10 +2301,13 @@ describe("task messages", () => {
     await launch({
       name: "worker",
       network: relay,
-      onTask: (task) =>
-        task
-          .send("Which format?", { timeoutMs: 10 })
-          .then(answer.resolve, answer.resolve),
+      skills: [
+        openSkill((task) =>
+          task
+            .send("Which format?", { timeoutMs: 10 })
+            .then(answer.resolve, answer.resolve),
+        ),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -2261,17 +2315,20 @@ describe("task messages", () => {
     await expect(answer.promise).resolves.toBeInstanceOf(TimeoutError);
   });
 
-  it("keeps the timeout for messages to other agents inside onTask", async () => {
+  it("keeps the timeout for messages to other agents inside perform", async () => {
     const { relay, deliver } = manualRelay();
     const answer = Promise.withResolvers<unknown>();
     await launch({
       name: "worker",
       network: relay,
       timeoutMs: 10,
-      onTask: (_task, agent) =>
-        agent
-          .send("carol", "Can you help?")
-          .then(answer.resolve, answer.resolve),
+      skills: [
+        openSkill((_task, agent) =>
+          agent
+            .send("carol", "Can you help?")
+            .then(answer.resolve, answer.resolve),
+        ),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -2279,16 +2336,18 @@ describe("task messages", () => {
     await expect(answer.promise).resolves.toBeInstanceOf(TimeoutError);
   });
 
-  it("scopes a message sent inside onTask to the task when it goes to the requester", async () => {
+  it("scopes a message sent inside perform to the task when it goes to the requester", async () => {
     const { relay, deliver, sent } = manualRelay();
     await launch({
       name: "worker",
       network: relay,
-      onTask: async (_task, agent) => {
-        void agent.send("alice", "Still with me?");
-        void agent.send("carol", "Can you help?");
-        await forever();
-      },
+      skills: [
+        openSkill(async (_task, agent) => {
+          void agent.send("alice", "Still with me?");
+          void agent.send("carol", "Can you help?");
+          await forever();
+        }),
+      ],
     });
 
     void deliver({ ...offer, to: "worker" });
@@ -2374,15 +2433,17 @@ const steer = async ({
     name: "worker",
     network: relay,
     onMessage,
-    onTask: async (task) => {
-      await open;
-      const inbox = task.openInbox();
-      opened.resolve();
-      await take.promise;
-      taken.resolve([inbox.take(), inbox.take()]);
+    skills: [
+      openSkill(async (task) => {
+        await open;
+        const inbox = task.openInbox();
+        opened.resolve();
+        await take.promise;
+        taken.resolve([inbox.take(), inbox.take()]);
 
-      return "Done";
-    },
+        return "Done";
+      }),
+    ],
   });
 
   const alice = await launch({ name: "alice", network: relay });
@@ -2485,6 +2546,8 @@ describe("task inbox", () => {
   });
 });
 
+const echoInput: TaskRunner = (task) => JSON.stringify(task.input ?? null);
+
 describe("structured input", () => {
   const summarize = defineSkill({
     name: "summarize",
@@ -2497,13 +2560,17 @@ describe("structured input", () => {
 
   const document = { url: "https://example.com/report", maxWords: 100 };
 
-  const launchScribe = async (options: Partial<LaunchOptions> = {}) => {
+  const launchScribe = async ({
+    skills = [summarize, translate],
+    ...options
+  }: Partial<LaunchOptions> = {}) => {
     const network = new MemoryRelay();
     await launch({
       name: "scribe",
       network,
-      skills: [summarize, translate],
-      onTask: (task) => JSON.stringify(task.input ?? null),
+      skills: skills.map((skill) =>
+        skill.perform ? skill : performing(skill, echoInput),
+      ),
       ...options,
     });
 
@@ -2610,13 +2677,18 @@ describe("structured input", () => {
     ]);
   });
 
-  it("hands onTask the raw input of a skill this process has no schema for", async () => {
+  it("hands perform the raw input of a skill whose schema this process doesn't declare", async () => {
     const network = new MemoryRelay();
     await create({ name: "scribe", network, skills: [summarize] });
     await connect({
       name: "scribe",
       network,
-      onTask: (task) => JSON.stringify(task.input),
+      skills: [
+        {
+          name: summarize.name,
+          perform: (task) => JSON.stringify(task.input),
+        },
+      ],
     });
     const alice = await launch({ name: "alice", network });
 
@@ -2645,17 +2717,17 @@ describe("structured output", () => {
 
   const verdict = { label: "urgent", score: 0.9 } as const;
 
-  const launchClassifier = async (options: Partial<LaunchOptions> = {}) => {
+  const launchClassifier = async (
+    run: TaskRunner = async (task) => {
+      await task.setOutput(classify, verdict);
+      return "Urgent";
+    },
+  ) => {
     const network = new MemoryRelay();
     await launch({
       name: "classifier",
       network,
-      skills: [classify, translate],
-      onTask: async (task) => {
-        await task.setOutput(classify, verdict);
-        return "Urgent";
-      },
-      ...options,
+      skills: [classify, translate].map((skill) => performing(skill, run)),
     });
 
     return launch({ name: "alice", network });
@@ -2673,7 +2745,7 @@ describe("structured output", () => {
   });
 
   it("has no output for a task whose skill has no output schema", async () => {
-    const alice = await launchClassifier({ onTask: () => "Hola" });
+    const alice = await launchClassifier(() => "Hola");
 
     const task = await alice.propose("classifier", "Translate it", {
       skill: "translate",
@@ -2683,9 +2755,9 @@ describe("structured output", () => {
   });
 
   it("fails the task when its output doesn't match the skill's schema", async () => {
-    const alice = await launchClassifier({
-      onTask: (task) => task.setOutput(classify, { label: "urgent", score: 3 }),
-    });
+    const alice = await launchClassifier((task) =>
+      task.setOutput(classify, { label: "urgent", score: 3 }),
+    );
 
     const task = await alice.propose("classifier", "Classify it", {
       skill: "classify",
@@ -2699,7 +2771,7 @@ describe("structured output", () => {
   });
 
   it("fails a task whose skill has an output schema when it completes without output", async () => {
-    const alice = await launchClassifier({ onTask: () => "Urgent" });
+    const alice = await launchClassifier(() => "Urgent");
 
     const task = await alice.propose("classifier", "Classify it", {
       skill: "classify",
@@ -2733,7 +2805,11 @@ describe("structured output", () => {
     await connect({
       name: "classifier",
       network,
-      onTask: (task) => task.setOutput(loose, { label: "spam" }),
+      skills: [
+        performing(classify, (task) =>
+          task.setOutput(loose, { label: "spam" }),
+        ),
+      ],
     });
     const alice = await launch({ name: "alice", network });
 

@@ -138,7 +138,7 @@ const launchInbox = async (connection: OAuthConnection) => {
         connections: [connection],
       },
     ],
-    onTask: async (task) => {
+    run: async (task) => {
       const token = await task.credentials(connection);
       await Promise.race([finish.promise, aborted(task.signal)]);
 

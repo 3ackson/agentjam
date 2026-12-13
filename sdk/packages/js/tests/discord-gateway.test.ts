@@ -682,7 +682,7 @@ describe("a Discord bot", () => {
           connections: [discord],
         },
       ],
-      onTask: (task) => {
+      run: (task) => {
         executed.push(task);
         return "Replied in the channel";
       },

@@ -8,6 +8,7 @@ import {
   InvalidInputError,
   MessagesNotAcceptedError,
   PaymentRequiredError,
+  RateLimitedError,
   SkillRequiredError,
   TaskCommittedError,
   UncoveredCostError,
@@ -93,6 +94,7 @@ export type FailureCode =
   | "reassigned"
   | "committed"
   | "uncovered_cost"
+  | "rate_limited"
   | "internal";
 
 export type WireReview = Omit<Review, "id"> & { _id: string };
@@ -152,6 +154,8 @@ export type ServerFrame =
       reason?: string;
       setupUrl?: string;
       requiredCents?: number;
+      /** How long until a `rate_limited` request may go again, in milliseconds. */
+      retryAfterMs?: number;
     }
   | { type: "found"; ref: string; cards: AgentCard[] }
   | { type: "rated"; ref: string; review: WireReview }
@@ -349,6 +353,11 @@ export const failureError = (failure: FailedFrame, request: RequestFrame) => {
             failure.reason as LimitCode,
           );
 
+    case "rate_limited":
+      return to === undefined || failure.retryAfterMs === undefined
+        ? new AgentJamError(failure.message)
+        : new RateLimitedError(to, failure.retryAfterMs);
+
     case "invalid_frame":
     case "forbidden":
     case "conflict":
@@ -370,6 +379,7 @@ const failureCodes: [new (...args: never[]) => Error, FailureCode][] = [
   [InvalidInputError, "invalid_input"],
   [ReassignedError, "reassigned"],
   [TaskCommittedError, "committed"],
+  [RateLimitedError, "rate_limited"],
   [AgentExistsError, "conflict"],
   [AgentJamError, "invalid_frame"],
 ];
@@ -377,11 +387,17 @@ const failureCodes: [new (...args: never[]) => Error, FailureCode][] = [
 /** Describes an error a relay hit while answering a request as the failure `failureError()` turns back into it. */
 export const failureOf = (
   error: unknown,
-): Pick<FailedFrame, "code" | "message"> => {
+): Pick<FailedFrame, "code" | "message" | "retryAfterMs"> => {
   const [, code = "internal"] =
     failureCodes.find(([type]) => error instanceof type) ?? [];
 
-  return { code, message: describeError(error) };
+  return {
+    code,
+    message: describeError(error),
+    ...(error instanceof RateLimitedError && {
+      retryAfterMs: error.retryAfterMs,
+    }),
+  };
 };
 
 export const fromWire = ({ _id, ...review }: WireReview): Review => ({

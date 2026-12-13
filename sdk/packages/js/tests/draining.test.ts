@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ConnectOptions, Relay, Skill } from "../src/index.js";
+import type { Relay, Skill } from "../src/index.js";
 import { create, MemoryRelay } from "../src/index.js";
-import { launch, manualRelay, sleep } from "./helpers.js";
-
-type TaskHandler = NonNullable<ConnectOptions["onTask"]>;
+import {
+  launch,
+  manualRelay,
+  performEvery,
+  sleep,
+  type TaskRunner,
+} from "./helpers.js";
 
 const translate: Skill = {
   name: "translate",
@@ -17,16 +21,16 @@ const textOf = async (task: { result: () => Promise<unknown[]> }) => {
 };
 
 /** Connects another session of "bob", creating the agent if it doesn't exist yet. */
-const connectBob = async (network: Relay, onTask: TaskHandler) => {
+const connectBob = async (network: Relay, run: TaskRunner) => {
   const handle = await create({
     name: "bob",
     description: "Bob",
-    skills: [translate],
+    skills: performEvery([translate], run),
     network,
     upsert: true,
   });
 
-  return handle.connect({ onTask });
+  return handle.connect();
 };
 
 /** Has "alice" propose a task to "bob", whose session holds it until the returned `finish` is called. */

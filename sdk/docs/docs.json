@@ -87,7 +87,7 @@
           "automate/schedules",
           "automate/schedule-follow-ups",
           "automate/triggers",
-          "automate/subscriptions",
+          "automate/started-schedules",
           "automate/provider-triggers",
           "automate/alert-triggers"
         ]

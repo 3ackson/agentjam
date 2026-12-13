@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  ConnectOptions,
   EnvelopeDraft,
   IncomingTask,
   OutgoingTask,
@@ -13,9 +12,14 @@ import {
   ReassignedError,
   TaskFailedError,
 } from "../src/index.js";
-import { aborted, launch, manualRelay, sleep } from "./helpers.js";
-
-type TaskHandler = NonNullable<ConnectOptions["onTask"]>;
+import {
+  aborted,
+  launch,
+  manualRelay,
+  performEvery,
+  sleep,
+  type TaskRunner,
+} from "./helpers.js";
 
 const translate: Skill = {
   name: "translate",
@@ -97,14 +101,14 @@ const reassigningRelay = () => {
 };
 
 /** Connects "bob" with a resumable skill to a relay the test drives by hand. */
-const launchBob = async (onTask: TaskHandler) => {
+const launchBob = async (run: TaskRunner) => {
   const manual = reassigningRelay();
   const onError = vi.fn<(error: unknown) => void>();
   const bob = await launch({
     name: "bob",
     network: manual.relay,
     skills: [translate],
-    onTask,
+    run,
     onError,
   });
 
@@ -141,28 +145,28 @@ describe("resumed proposals", () => {
   });
 
   it("ignores a repeat of an attempt it's already running", async () => {
-    const onTask = vi.fn<TaskHandler>(forever);
-    const { deliver } = await launchBob(onTask);
+    const run = vi.fn<TaskRunner>(forever);
+    const { deliver } = await launchBob(run);
 
     void deliver(resumed());
     void deliver(resumed());
     await sleep(10);
 
-    expect(onTask).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("abandons an older attempt for a later one, aborting it as reassigned", async () => {
-    const onTask = vi.fn<TaskHandler>(forever);
-    const { deliver } = await launchBob(onTask);
+    const run = vi.fn<TaskRunner>(forever);
+    const { deliver } = await launchBob(run);
 
     void deliver(resumed());
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
     void deliver(resumed({ attempt: 3 }));
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
 
-    const [older] = onTask.mock.calls[0]!;
+    const [older] = run.mock.calls[0]!;
     expect(older.signal.reason).toBeInstanceOf(ReassignedError);
-    expect(onTask.mock.calls[1]![0].attempt).toBe(3);
+    expect(run.mock.calls[1]![0].attempt).toBe(3);
   });
 
   it("follows the children a resumed task delegated, handing them back when it proposes them again", async () => {
@@ -238,6 +242,7 @@ describe("resumed proposals", () => {
       from: "alice",
       to: "bob",
       text: "Proofread",
+      skill: "open",
     });
     await vi.waitFor(() => expect(typesOf(sent)).toContain("task.accept"));
 
@@ -279,42 +284,42 @@ describe("resumed runs", () => {
   });
 
   it("abandons the fresh attempt it's running for the resumed one, aborting it as reassigned", async () => {
-    const onTask = vi.fn<TaskHandler>(forever);
-    const { deliver } = await launchBob(onTask);
+    const run = vi.fn<TaskRunner>(forever);
+    const { deliver } = await launchBob(run);
 
     void deliver(recurred());
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
     void deliver(recurred({ resumed: true, attempt: 2 }));
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
 
-    const [fresh] = onTask.mock.calls[0]!;
-    const [resumedRun] = onTask.mock.calls[1]!;
+    const [fresh] = run.mock.calls[0]!;
+    const [resumedRun] = run.mock.calls[1]!;
     expect(fresh.attempt).toBe(1);
     expect(fresh.signal.reason).toBeInstanceOf(ReassignedError);
     expect(resumedRun).toMatchObject({ attempt: 2, resumed: true });
   });
 
   it("ignores a repeat of a resumed run's attempt it's already running", async () => {
-    const onTask = vi.fn<TaskHandler>(forever);
-    const { deliver } = await launchBob(onTask);
+    const run = vi.fn<TaskRunner>(forever);
+    const { deliver } = await launchBob(run);
 
     void deliver(recurred({ resumed: true, attempt: 2 }));
     void deliver(recurred({ resumed: true, attempt: 2 }));
     await sleep(10);
 
-    expect(onTask).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("leaves a run of a resumable skill for another session when it closes", async () => {
-    const onTask = vi.fn<TaskHandler>(forever);
-    const { deliver, sent, bob } = await launchBob(onTask);
+    const run = vi.fn<TaskRunner>(forever);
+    const { deliver, sent, bob } = await launchBob(run);
     void deliver(recurred());
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
 
     await bob.close();
 
     expect(typesOf(sent)).not.toContain("task.fail");
-    expect(onTask.mock.calls[0]![0].handedOver).toBe(true);
+    expect(run.mock.calls[0]![0].handedOver).toBe(true);
   });
 });
 
@@ -411,16 +416,16 @@ describe("fencing", () => {
 
 describe("handedOver", () => {
   it("is set on an attempt a later one replaced, and not on the later one", async () => {
-    const onTask = vi.fn<TaskHandler>(forever);
-    const { deliver } = await launchBob(onTask);
+    const run = vi.fn<TaskRunner>(forever);
+    const { deliver } = await launchBob(run);
 
     void deliver(resumed());
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
     void deliver(resumed({ attempt: 3 }));
-    await vi.waitFor(() => expect(onTask).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
 
-    expect(onTask.mock.calls[0]![0].handedOver).toBe(true);
-    expect(onTask.mock.calls[1]![0].handedOver).toBe(false);
+    expect(run.mock.calls[0]![0].handedOver).toBe(true);
+    expect(run.mock.calls[1]![0].handedOver).toBe(false);
   });
 
   it("is set by the time finally runs on a resumable task close() leaves to move, but not on one it fails", async () => {
@@ -440,6 +445,7 @@ describe("handedOver", () => {
       from: "alice",
       to: "bob",
       text: "Proofread",
+      skill: "open",
     });
     await vi.waitFor(() => expect(typesOf(sent)).toContain("task.accept"));
     await bob.close();
@@ -488,17 +494,17 @@ describe("handedOver", () => {
 /** Connects another session of "bob", with resumable `skill`, creating the agent if it doesn't exist yet. */
 const connectBob = async (
   network: MemoryRelay,
-  onTask: TaskHandler,
+  run: TaskRunner,
   skill = translate,
 ) => {
   const handle = await create({
     name: "bob",
-    skills: [skill],
+    skills: performEvery([skill], run),
     network,
     upsert: true,
   });
 
-  return handle.connect({ onTask });
+  return handle.connect();
 };
 
 describe("resumable tasks on a MemoryRelay", () => {
@@ -572,7 +578,7 @@ describe("resumable tasks on a MemoryRelay", () => {
   it("fail once their session closes after they moved 3 times", async () => {
     const network = new MemoryRelay();
     const attempts: number[] = [];
-    const runAttempt: TaskHandler = async (task) => {
+    const runAttempt: TaskRunner = async (task) => {
       attempts.push(task.attempt);
       await aborted(task.signal);
     };
@@ -651,7 +657,7 @@ describe("resumable tasks on a MemoryRelay", () => {
     const first = await launch({
       name: "bob",
       network,
-      onTask: async (task) => {
+      run: async (task) => {
         started.resolve();
         await aborted(task.signal);
       },

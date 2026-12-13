@@ -676,7 +676,7 @@ describe("a GitHub agent", () => {
           connections: [githubAccount],
         },
       ],
-      onTask: async (task: IncomingTask) => {
+      run: async (task: IncomingTask) => {
         const { payload } = await readGitHubEvent(task, githubAccount);
         payloads.push(payload);
 

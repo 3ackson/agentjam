@@ -41,17 +41,16 @@ const triage = await create({
       description: "Investigates each alert of a team's monitors",
       connections: [datadog],
       triggers,
+      perform: async (task) => {
+        const alert = task.event?.data as DatadogAlertData;
+
+        return investigate(alert.monitorId, alert.message);
+      },
     },
   ],
 });
 
-const agent = await triage.connect({
-  onTask: async (task) => {
-    const alert = task.event?.data as DatadogAlertData;
-
-    return investigate(alert.monitorId, alert.message);
-  },
-});
+const agent = await triage.connect();
 
 app.post("/datadog/webhooks", express.raw({ type: "*/*" }), async (request, response) => {
   const { status, headers = {}, body } = await agent.receiveEvents(webhooks, request);
@@ -75,6 +74,13 @@ secret = os.environ["AGENTJAM_WEBHOOK_SECRET"]
 triggers = datadog_triggers(datadog, url="https://triage.example.com/datadog/webhooks", secret=secret)
 webhooks = datadog_webhooks(secret=secret)
 
+
+async def investigate_alert(task: IncomingTask, context: SkillContext) -> str:
+    alert: DatadogAlertData = task.event.data
+
+    return await investigate(alert.monitor_id, alert.message)
+
+
 triage = await create(
     name="triage",
     skills=[
@@ -83,18 +89,12 @@ triage = await create(
             description="Investigates each alert of a team's monitors",
             connections=[datadog],
             triggers=triggers,
+            perform=investigate_alert,
         )
     ],
 )
 
-
-async def investigate_alert(task: IncomingTask, agent: Agent) -> str:
-    alert: DatadogAlertData = task.event.data
-
-    return await investigate(alert.monitor_id, alert.message)
-
-
-agent = await triage.connect(on_task=investigate_alert)
+agent = await triage.connect()
 
 
 @app.post("/datadog/webhooks")

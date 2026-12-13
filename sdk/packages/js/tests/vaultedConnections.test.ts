@@ -138,7 +138,7 @@ describe("an OAuth connection whose grants the network holds", () => {
           connections: [google],
         },
       ],
-      onTask: async (task) => `Token ${await task.credentials(google)}`,
+      run: async (task) => `Token ${await task.credentials(google)}`,
       ...executor,
     });
 
@@ -211,13 +211,13 @@ describe("an OAuth connection whose grants the network holds", () => {
   const watching = async () => {
     await vault.storeGrant("google", "alice", { scopes: { default: [gmail] } });
     const canceled = Promise.withResolvers<unknown>();
-    const onTask = async (task: IncomingTask) => {
+    const run = async (task: IncomingTask) => {
       await aborted(task.signal);
       canceled.resolve(task.signal.reason);
       return undefined;
     };
 
-    return { canceled, onTask };
+    return { canceled, run };
   };
 
   beforeAll(async () => {
@@ -735,7 +735,7 @@ describe("an OAuth connection whose grants the network holds", () => {
         account: { id: "ada@example.com" },
       });
       const { google, requester } = await setup(googleOf(), {
-        onTask: async (task) => (await task.account(google))?.id,
+        run: async (task) => (await task.account(google))?.id,
       });
 
       const task = await propose(requester);
@@ -1031,8 +1031,8 @@ describe("an OAuth connection whose grants the network holds", () => {
 
   describe("revoking", () => {
     it("revokes through the vault and the provider, telling each requester whose work held the grant", async () => {
-      const { canceled, onTask } = await watching();
-      const { google, requester } = await setup(googleOf(), { onTask });
+      const { canceled, run } = await watching();
+      const { google, requester } = await setup(googleOf(), { run });
       const events = watchEvents(google);
       const task = await propose(requester);
       await vi.waitFor(() =>
@@ -1077,8 +1077,8 @@ describe("an OAuth connection whose grants the network holds", () => {
     });
 
     it("leaves ending the work to the relay when the network's notice arrives", async () => {
-      const { canceled, onTask } = await watching();
-      const { google, requester } = await setup(googleOf(), { onTask });
+      const { canceled, run } = await watching();
+      const { google, requester } = await setup(googleOf(), { run });
       const events = watchEvents(google);
       const task = await propose(requester);
       await vi.waitFor(() =>

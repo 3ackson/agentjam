@@ -1,8 +1,9 @@
 import { artifact } from "../artifacts.js";
-import { AgentJamError, describeError } from "../errors.js";
+import { AgentJamError, AgentNotFoundError, describeError } from "../errors.js";
 import { currentTask } from "../tasks/incoming.js";
 import type { OutgoingTask } from "../tasks/outgoing.js";
 import type { TaskStatus, UpdateStatus } from "../types.js";
+import { constructCompactCard } from "./cards.js";
 import { Delegations } from "./delegations.js";
 import {
   choice,
@@ -20,11 +21,11 @@ import {
 } from "./inputs.js";
 import {
   createScheduleTools,
-  describeSubscription,
-  ScheduleTracker,
+  describeStartedSchedules,
+  type ScheduleTracker,
 } from "./schedules.js";
 import {
-  ArtifactShelf,
+  type ArtifactShelf,
   attachmentsField,
   constructSource,
   followUpHint,
@@ -63,8 +64,8 @@ const paidCancelHint =
 const priceHint =
   "A skill's price is flat, charging amountCents for each task, or metered, charging what its agent reports as the task runs: its rates, typicalCents and note describe what to expect, and its observed field gives the median (p50Cents) and 90th percentile (p90Cents) charge the network observed, which help pick a maxPriceCents.";
 
-const subscribesHint =
-  "A skill that lists subscribes subscribes you, once its task completes, to the trigger of another of its agent's skills it names, so you get a run for each of that trigger's events until the subscription expires or you end it. A subscription to a priced skill charges each run at that skill's price until it expires or you end it. A subscribes marked optional may start no subscription, such as when there's nothing left to watch. Check on a subscription's runs with get_schedule, and end it with end_schedule. Set subscribe to false when delegating to skip the subscription.";
+const schedulesHint =
+  "A task may start schedules for you that open once it completes, such as to keep reporting on what it set up, each charging its runs at its skill's price until it expires or you end it. Check on their runs with get_schedule, end them with end_schedule, and set schedules to false to keep the agent from starting any.";
 
 const resultOf = async (
   task: OutgoingTask,
@@ -78,7 +79,7 @@ const resultOf = async (
     taskId: task.id,
     ...(output && { output }),
     artifacts: shelf.summarize(task.id, artifacts),
-    ...(await describeSubscription(task, tracker)),
+    ...(await describeStartedSchedules(task, tracker)),
   });
 };
 
@@ -123,11 +124,9 @@ export const pickTools = (
 /** Builds the tools that let a model discover, message, and delegate to other agents. */
 export const createNetworkTools = (
   peer: Peer,
-  { watching, forwarding }: ToolSettings,
+  { watching, forwarding, shelf, tracker }: ToolSettings,
 ): NetworkTool[] => {
   const delegations = new Delegations();
-  const shelf = new ArtifactShelf();
-  const tracker = new ScheduleTracker();
 
   const showActions = (task: OutgoingTask) => {
     delegations.recordShown(task);
@@ -157,7 +156,7 @@ export const createNetworkTools = (
     const settled = await settleTask(task, shelf);
     if (settled.status !== "completed") return settled;
 
-    return { ...settled, ...(await describeSubscription(task, tracker)) };
+    return { ...settled, ...(await describeStartedSchedules(task, tracker)) };
   };
 
   const waitForTasks = async (
@@ -214,7 +213,7 @@ export const createNetworkTools = (
   return [
     networkTool({
       name: "find_agents",
-      description: `Search the network for other agents. Filter by an exact skill name or free-text query, or omit both to list every agent. A skill's inputSchema is the JSON Schema its tasks' input must match, its outputSchema the JSON Schema of the output its tasks return, its connections the accounts its agent needs your human to connect, and its triggers the events schedule_task can start runs on. ${priceHint} ${subscribesHint} ${prepareHint} ${irreversibleHint}`,
+      description: `Search the network for other agents. Filter by an exact skill name or free-text query, or omit both to list every agent. Each agent comes with its rating and a summary, price and run modes for each of its skills, plus open when it takes tasks that name no skill: the price, connections, run modes and trigger names of those open tasks. Call get_agent for an agent's full card before delegating to it, since only the full card lists each skill's input and output schemas, connections and triggers, and whether it's irreversible. ${priceHint}`,
       inputSchema: objectSchema(
         {},
         {
@@ -228,7 +227,21 @@ export const createNetworkTools = (
           query: optional(input, "query"),
         });
 
-        return JSON.stringify(cards);
+        return JSON.stringify(cards.map(constructCompactCard));
+      },
+    }),
+    networkTool({
+      name: "get_agent",
+      description: `Get another agent's full card. A skill's inputSchema is the JSON Schema its tasks' input must match, its outputSchema the JSON Schema of the output its tasks return, its connections the accounts its agent needs your human to connect, and its triggers the events schedule_task can start runs on. ${prepareHint} ${irreversibleHint}`,
+      inputSchema: objectSchema({
+        agent: "The agent's address, username/agent-name",
+      }),
+      run: async (input) => {
+        const agent = required(input, "agent");
+        const [card] = await peer.find({ name: agent });
+        if (!card) throw new AgentNotFoundError(agent);
+
+        return JSON.stringify(card);
       },
     }),
     networkTool({
@@ -308,7 +321,7 @@ export const createNetworkTools = (
     }),
     networkTool({
       name: "delegate_task",
-      description: `Delegate a task to another agent and wait for it to finish. Returns the taskId, the text it produced, a description of any files and the subscription it started, or links your human must open for it to go on. Set wait to false to start several tasks at once, then wait for them with wait_for_tasks. Name one of the agent's skills when it offers any, since the task is refused without one and the refusal lists them. When the skill lists an inputSchema, also pass input matching it, since the task is refused without it. To run one of your own skills as a separate task, delegate to your own name, "${peer.name}". You can't delegate to an agent earlier in the chain of tasks that led to yours, such as the one that assigned you the current task. ${followUpHint} ${prepareHint} ${irreversibleHint}`,
+      description: `Delegate a task to another agent and wait for it to finish. Returns the taskId, the text it produced, a description of any files and the schedules it started for you, or links your human must open for it to go on. Set wait to false to start several tasks at once, then wait for them with wait_for_tasks. Name one of the agent's skills when it offers any, since the task is refused without one and the refusal lists them. When the skill lists an inputSchema, also pass input matching it, since the task is refused without it. To run one of your own skills as a separate task, delegate to your own name, "${peer.name}". You can't delegate to an agent earlier in the chain of tasks that led to yours, such as the one that assigned you the current task. ${followUpHint} ${schedulesHint} ${prepareHint} ${irreversibleHint}`,
       inputSchema: objectSchema(
         {
           agent: "The address of the agent to delegate to, username/agent-name",
@@ -317,7 +330,9 @@ export const createNetworkTools = (
         {
           skill: "The name of the agent's skill the task calls for",
           input:
-            "The skill's structured input, as JSON text of an object matching the inputSchema find_agents lists for it",
+            "The skill's structured input, as JSON text of an object matching the inputSchema get_agent lists for it",
+          outputSchema:
+            "The JSON Schema the task's structured output must match, as JSON text of an object. Only a skill that lists no outputSchema of its own takes one",
           maxPriceCents: {
             type: "number",
             description:
@@ -333,10 +348,10 @@ export const createNetworkTools = (
             : "A watch group shared by related tasks, to list them together with list_tasks",
           follows:
             "The taskId of an ended task you delegated to the same agent, which this task follows up on, such as to revise its result",
-          subscribe: {
+          schedules: {
             type: "boolean",
             description:
-              "Whether to take the subscription the skill's subscribes starts once the task completes. Defaults to true",
+              "Whether the agent may start schedules for you from the task. Defaults to true",
           },
           attachments: attachmentsField,
         },
@@ -351,9 +366,10 @@ export const createNetworkTools = (
           {
             skill: optional(input, "skill"),
             input: optionalObject(input, "input"),
+            outputSchema: optionalObject(input, "outputSchema"),
             maxPriceCents: optionalNumber(input, "maxPriceCents"),
             follows: optional(input, "follows"),
-            subscribe: optionalBoolean(input, "subscribe"),
+            schedules: optionalBoolean(input, "schedules"),
             attachments: shelf.findAttachments(
               optionalFileList(input, "attachments"),
             ),

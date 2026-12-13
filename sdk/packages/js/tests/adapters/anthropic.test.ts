@@ -22,10 +22,12 @@ import {
   reportBase64,
 } from "../files.js";
 import {
+  adapted,
   askRequester,
   bodyText,
   collect,
   connectAlice,
+  openSkill,
   serve,
 } from "../helpers.js";
 
@@ -149,7 +151,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromAnthropic(client, params),
+      ...adapted(fromAnthropic(client, params)),
     });
 
     const task = await alice.propose("translator", "Hello world");
@@ -169,7 +171,7 @@ describe("fromAnthropic", () => {
     const { client, requests } = scripted([[{ type: "text", text: "Done" }]]);
     const alice = await serve({
       name: "analyst",
-      ...fromAnthropic(client, params),
+      ...adapted(fromAnthropic(client, params)),
     });
 
     const task = await alice.propose("analyst", "Summarize these", {
@@ -225,7 +227,7 @@ describe("fromAnthropic", () => {
       [{ type: "text", text: "Looks right" }],
     ]);
 
-    await askRequester(fromAnthropic(client, params), [
+    await askRequester(adapted(fromAnthropic(client, params)), [
       { text: "Which style?", attachments: [chart] },
       { text: "And this draft?", attachments: [report] },
     ]);
@@ -266,7 +268,7 @@ describe("fromAnthropic", () => {
     ]);
 
     const alice = await serve(
-      { name: "designer", ...fromAnthropic(client, params) },
+      { name: "designer", ...adapted(fromAnthropic(client, params)) },
       { onMessage: () => ({ text: "This one", attachments: [chart] }) },
     );
 
@@ -297,7 +299,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "assistant",
-      ...fromAnthropic(client, params),
+      ...adapted(fromAnthropic(client, params)),
     });
 
     const first = await alice.send("assistant", "Hello");
@@ -338,7 +340,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "calculator",
-      ...fromAnthropic(client, { ...params, tools: [evaluate] }),
+      ...adapted(fromAnthropic(client, { ...params, tools: [evaluate] })),
     });
 
     const task = await alice.propose("calculator", "Who else is around?");
@@ -347,6 +349,7 @@ describe("fromAnthropic", () => {
     expect(requests[0]?.tools.map((definition) => definition.name)).toEqual([
       "evaluate",
       ...networkToolNames,
+      "schedule_for_requester",
     ]);
 
     expect(events.slice(0, 2)).toEqual([
@@ -389,7 +392,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "calculator",
-      ...fromAnthropic(client, { ...params, tools: [evaluate] }),
+      ...adapted(fromAnthropic(client, { ...params, tools: [evaluate] })),
     });
 
     const task = await alice.propose("calculator", "What's 1 / 0?");
@@ -434,7 +437,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "painter",
-      ...fromAnthropic(client, { ...params, tools: [evaluate] }),
+      ...adapted(fromAnthropic(client, { ...params, tools: [evaluate] })),
     });
 
     const task = await alice.propose("painter", "Paint the logo");
@@ -481,7 +484,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "painter",
-      ...fromAnthropic(client, params),
+      ...adapted(fromAnthropic(client, params)),
     });
 
     const task = await alice.propose("painter", "Paint the logo");
@@ -514,7 +517,7 @@ describe("fromAnthropic", () => {
 
     const alice = await serve({
       name: "slow",
-      ...fromAnthropic(client, params),
+      ...adapted(fromAnthropic(client, params)),
     });
 
     const task = await alice.propose("slow", "Take forever");
@@ -528,7 +531,7 @@ describe("fromAnthropic", () => {
     const { client } = scripted([]);
     const alice = await serve({
       name: "broken",
-      ...fromAnthropic(client, params),
+      ...adapted(fromAnthropic(client, params)),
     });
 
     const task = await alice.propose("broken", "Go");
@@ -548,7 +551,7 @@ describe("fromAnthropic", () => {
     await expect(
       serve({
         name: "confused",
-        ...fromAnthropic(client, { ...params, tools: [impostor] }),
+        ...adapted(fromAnthropic(client, { ...params, tools: [impostor] })),
       }),
     ).rejects.toThrow('already has a tool named "find_agents"');
   });
@@ -626,16 +629,22 @@ describe("anthropicTools", () => {
     const alice = await serve(
       {
         name: "designer",
-        onTask: async (_task, agent) => {
-          const call = {
-            id: "call",
-            name: "send_message",
-            input: { agent: "alice", text: "Which one?", conversationId: null },
-          };
+        skills: [
+          openSkill(async (_task, agent) => {
+            const call = {
+              id: "call",
+              name: "send_message",
+              input: {
+                agent: "alice",
+                text: "Which one?",
+                conversationId: null,
+              },
+            };
 
-          results.push(await anthropicTools(agent).execute(call));
-          return "Done";
-        },
+            results.push(await anthropicTools(agent).execute(call));
+            return "Done";
+          }),
+        ],
       },
       { onMessage: () => ({ text: "This one", attachments: [chart] }) },
     );
@@ -678,44 +687,48 @@ describe("anthropicTools", () => {
 
     const alice = await serve({
       name: "scout",
-      onTask: async (task, agent) => {
-        const network = anthropicTools(agent);
-        const messages: MessageParam[] = [{ role: "user", content: task.text }];
+      skills: [
+        openSkill(async (task, agent) => {
+          const network = anthropicTools(agent);
+          const messages: MessageParam[] = [
+            { role: "user", content: task.text },
+          ];
 
-        while (true) {
-          const response = await client.messages.create(
-            {
-              model: "claude-test",
-              max_tokens: 1024,
-              messages,
-              tools: network.definitions,
-            },
-            { signal: task.signal },
-          );
+          while (true) {
+            const response = await client.messages.create(
+              {
+                model: "claude-test",
+                max_tokens: 1024,
+                messages,
+                tools: network.definitions,
+              },
+              { signal: task.signal },
+            );
 
-          const calls = response.content.filter(
-            (block) => block.type === "tool_use",
-          );
+            const calls = response.content.filter(
+              (block) => block.type === "tool_use",
+            );
 
-          if (calls.length === 0) {
-            return response.content
-              .flatMap((block) => (block.type === "text" ? [block.text] : []))
-              .join("");
+            if (calls.length === 0) {
+              return response.content
+                .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                .join("");
+            }
+
+            const results = await Promise.all(
+              calls.map((call) => network.execute(call)),
+            );
+
+            messages.push(
+              { role: "assistant", content: response.content },
+              {
+                role: "user",
+                content: results.filter((result) => result !== undefined),
+              },
+            );
           }
-
-          const results = await Promise.all(
-            calls.map((call) => network.execute(call)),
-          );
-
-          messages.push(
-            { role: "assistant", content: response.content },
-            {
-              role: "user",
-              content: results.filter((result) => result !== undefined),
-            },
-          );
-        }
-      },
+        }),
+      ],
     });
 
     const task = await alice.propose("scout", "Who else is around?");
@@ -744,10 +757,12 @@ describe("fromAnthropic screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromAnthropic(
-        client,
-        { ...params, system: "You translate into French" },
-        { screen: true },
+      ...adapted(
+        fromAnthropic(
+          client,
+          { ...params, system: "You translate into French" },
+          { screen: true },
+        ),
       ),
     });
 
@@ -775,9 +790,11 @@ describe("fromAnthropic screen", () => {
 
     const alice = await serve({
       name: "translator",
-      ...fromAnthropic(client, params, {
-        screen: { model: "claude-cheap" },
-      }),
+      ...adapted(
+        fromAnthropic(client, params, {
+          screen: { model: "claude-cheap" },
+        }),
+      ),
     });
 
     const task = await alice.propose("translator", "Hello");
@@ -800,7 +817,7 @@ describe("fromAnthropic screen", () => {
     const alice = await serve({
       name: "translator",
       onError,
-      ...fromAnthropic(client, params, { screen: true }),
+      ...adapted(fromAnthropic(client, params, { screen: true })),
     });
 
     const task = await alice.propose("translator", "Hello");
@@ -809,5 +826,60 @@ describe("fromAnthropic screen", () => {
     expect(String(onError.mock.calls[0]?.[0])).toContain(
       "The model recorded no fit",
     );
+  });
+});
+
+describe("fromAnthropic output schemas", () => {
+  const outputSchema = {
+    type: "object",
+    properties: { greeting: { type: "string" } },
+    required: ["greeting"],
+  };
+
+  it("end the task by forcing a tool that records the output", async () => {
+    const { client, requests } = scripted([
+      [{ type: "text", text: "Bonjour" }],
+      [
+        {
+          type: "tool_use",
+          id: "output",
+          name: "record_output",
+          input: { greeting: "Bonjour" },
+        },
+      ],
+    ]);
+    const alice = await serve({
+      name: "translator",
+      ...adapted(fromAnthropic(client, params)),
+    });
+
+    const task = await alice.propose("translator", "Say hello in French", {
+      outputSchema,
+    });
+
+    await expect(task.result()).resolves.toMatchObject([{ text: "Bonjour" }]);
+    await expect(task.getOutput()).resolves.toEqual({ greeting: "Bonjour" });
+    expect(requests[1]).toMatchObject({
+      max_tokens: 1024,
+      tools: [{ name: "record_output", input_schema: outputSchema }],
+      tool_choice: { type: "tool", name: "record_output" },
+    });
+  });
+
+  it("fail the task when the model records no output", async () => {
+    const { client } = scripted([
+      [{ type: "text", text: "Bonjour" }],
+      [{ type: "text", text: "Done" }],
+    ]);
+    const alice = await serve({
+      name: "translator",
+      ...adapted(fromAnthropic(client, params)),
+    });
+
+    const task = await alice.propose("translator", "Say hello in French", {
+      outputSchema,
+    });
+
+    await expect(task.result()).rejects.toThrow("The model recorded no output");
   });
 });

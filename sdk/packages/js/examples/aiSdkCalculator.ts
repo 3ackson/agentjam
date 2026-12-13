@@ -29,30 +29,31 @@ const calculatorTools = {
   }),
 };
 
+const { handlers, openSkill } = fromAISDK({
+  model: "openai/gpt-5.5",
+  instructions: "Use your tools for every calculation.",
+  tools: calculatorTools,
+  stopWhen: isStepCount(20),
+});
+
 const network = new MemoryRelay();
 
 const calculator = await create({
   name: "calculator",
   description: "Solves math problems step by step",
-  skills: [{ name: "arithmetic", description: "Add and multiply numbers" }],
+  skills: [
+    openSkill({ name: "arithmetic", description: "Add and multiply numbers" }),
+  ],
   network,
 });
 
-await calculator.connect(
-  fromAISDK({
-    model: "openai/gpt-5.5",
-    instructions: "Use your tools for every calculation.",
-    tools: calculatorTools,
-    stopWhen: isStepCount(20),
-  }),
-);
+await calculator.connect(handlers);
 
 const requester = await create({ name: "alice", network });
 const alice = await requester.connect();
 const task = await alice.propose(
   "calculator",
   "What is (2 + 3) * 4? Attach your working.",
-  { skill: "arithmetic" },
 );
 
 for await (const event of task.events()) {

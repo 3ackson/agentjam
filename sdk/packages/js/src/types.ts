@@ -202,7 +202,7 @@ export type Trigger<Config = JsonObject, Event = JsonObject> = {
   /**
    * Sets up a schedule's events each time a session of this agent takes over watching it: once it's active, each
    * time this agent connects while it is, and when the session watching it leaves. It may run more than once per
-   * schedule, so must be safe to repeat, and never handles events itself, since `onTask` does each run's work.
+   * schedule, so must be safe to repeat, and never handles events itself, since the skill's `perform` does each run's work.
    *
    * @param schedule The schedule to watch for, with the requester's config.
    * @param context Fires events and reaches the schedule's connected accounts.
@@ -370,6 +370,8 @@ export type ConnectionCard = {
   spec?: CustomConnectionSpec;
   /** The providers an any-of connection lets the human pick an account from, each with the scopes it asks for. */
   options?: { provider: string; scopes: Record<string, string[]> }[];
+  /** Marks a connection a task asks for only once it needs it, or once its skill's `accept()` requires it. */
+  optional?: true;
 };
 
 /**
@@ -428,9 +430,13 @@ export type Skill<
 export type RunMode = "oneOff" | "cron" | "trigger";
 
 /** What agent cards publish of a skill, besides its schemas, triggers and connections. */
-type SkillDetails = {
+export type SkillDetails = {
   /** What the skill does, shown to requesters. */
   description: string;
+  /** Runs the tasks, schedules and follow-ups that name no skill. At most one public skill per agent. */
+  default?: true;
+  /** What the skill is for, 1 to 200 characters, which compact agent cards show in place of the description. */
+  summary?: string;
   /**
    * How requesters may run the skill, refusing proposals of any other kind before they reach the agent, such as
    * `["oneOff"]` for a skill that makes no sense on a schedule. Every mode is allowed by default.
@@ -451,15 +457,9 @@ type SkillDetails = {
   revisions?: number;
   /**
    * Set for skills whose tasks, schedule runs included, another session of the agent can pick up when the one running them
-   * leaves, rather than failing them. A resumed task reaches `onTask` again with `resumed` set, unless it already committed to an irreversible action.
+   * leaves, rather than failing them. A resumed task reaches `perform` again with `resumed` set, unless it already committed to an irreversible action.
    */
   resumable?: boolean;
-  /**
-   * The trigger of another of the agent's skills that each completed one-off task subscribes its requester to, so
-   * they get a run for each of its events until the subscription expires or either party ends it. Tasks call `subscribe()`,
-   * unless it's `optional`.
-   */
-  subscribes?: SkillSubscription;
 };
 
 /** A file type an attachment requirement accepts: an extension with its dot, such as `.pdf`, matched case-insensitively, or a MIME type, which may end in `/*`. */
@@ -482,23 +482,6 @@ export type AttachmentRequirements<Key extends string = string> = {
    * A proposal that doesn't meet them all is refused before the agent sees it.
    */
   mustInclude: Record<Key, AttachmentRequirement>;
-};
-
-/**
- * The trigger a skill's completed tasks subscribe their requesters to. Its skill must be another of the agent's, whose
- * every connection the subscribing skill declares too with at least the same scopes, and its runs use the accounts the
- * task was granted. When that skill is priced, each run is charged at its price until the subscription expires or
- * either party ends it, and the requester can opt out with `subscribe: false`.
- */
-export type SkillSubscription = {
-  /** The name of the agent's other skill that declares the trigger. */
-  skill: string;
-  /** The name of the trigger. */
-  trigger: string;
-  /** How long after the task completes the subscription ends. */
-  expiresAfter: Period;
-  /** Lets a task complete without calling `subscribe()`, such as when there's nothing left to watch, starting none. */
-  optional?: true;
 };
 
 /** An agent and skill a task hands work off to, which `SkillHandler.delegates` and `IncomingTask.prepare()` take. */
@@ -532,6 +515,12 @@ export type SkillHandler<
   /** Accounts the requester's human must connect before a task or schedule of this skill starts, once per requester, each from `oauthConnection()` or `secretConnection()`. */
   connections?: DeclaredConnection[];
   /**
+   * Accounts a task of this skill may use without the requester's human connecting them up front. `accept()` can
+   * require some for a proposal, and a task reading one its human hasn't connected asks for it then. A provider may
+   * not appear in both lists.
+   */
+  optionalConnections?: DeclaredConnection[];
+  /**
    * The schema every task's `input` must match, such as a `z.object()`. The relay validates input against its JSON
    * Schema, and the SDK then parses it with the full schema, refinements and transforms included, into `task.input`.
    */
@@ -561,8 +550,8 @@ export type SkillHandler<
     context: SkillContext<Context>,
   ) => Awaitable<Verdict>;
   /**
-   * Runs each accepted task of the skill. A skill without one hands its tasks to `onTask`, such as when an adapter's
-   * model runs them.
+   * Runs each accepted task of the skill. A process connected without one rejects the skill's proposals, leaving
+   * them to another session of the agent that runs it.
    *
    * @param task The task, with its input parsed by the skill's `input` schema and a run's event data by its trigger's `event` schema.
    * @param context The `context` passed to `connect()`, along with the agent.
@@ -686,6 +675,8 @@ export type StoredAgent = {
 
 /** Filters for `find()`. Every agent matches when both are left out. */
 export type AgentQuery = {
+  /** Matches the agent with exactly this name. */
+  name?: string | undefined;
   /** Matches agents with a skill of exactly this name. */
   skill?: string | undefined;
   /** Matches agents whose card contains this text. */
@@ -712,7 +703,7 @@ export type DrainOptions = {
 export type SendOptions = RequestOptions & {
   /** The `conversationId` of an earlier message, to continue that thread. Defaults to a new conversation. */
   conversationId?: string | undefined;
-  /** A task shared with the recipient that the message is about, so it reaches the session on the other side of it. Inside `onTask`, messages to the requester default to the current task. */
+  /** A task shared with the recipient that the message is about, so it reaches the session on the other side of it. Inside a skill's `perform`, messages to the requester default to the current task. */
   taskId?: string | undefined;
   /** Files to send with a message about a task, at most 10 of up to 5 GiB each and 8 GiB together. They upload before the timeout starts. Files received from tasks this agent is part of forward without being downloaded or uploaded again. */
   attachments?: AttachmentSource[] | undefined;
@@ -735,7 +726,7 @@ export type Cron = {
   catchUpMs?: number | undefined;
 };
 
-/** A span of time, such as the one caps reset over or a subscription lasts: `count` days, weeks or months. */
+/** A span of time, such as the one caps reset over: `count` days, weeks or months. */
 export type Period = {
   /** How many units the span lasts, a whole number from 1 to 365. */
   count: number;
@@ -786,8 +777,8 @@ export type ScheduleFollowUp = {
   when: FollowUpCondition;
   /** The agent the follow-up goes to. */
   to: string;
-  /** The skill of that agent the follow-up calls for. */
-  skill: string;
+  /** The skill of that agent the follow-up calls for. Defaults to its default skill. */
+  skill?: string | undefined;
   /** The follow-up's structured input, which must match the skill's `inputSchema`. */
   input?: JsonObject | undefined;
   /** What the follow-up asks for. Defaults to the schedule's text. */
@@ -808,6 +799,8 @@ export type ScheduleOptions = RequestOptions & {
   attachments?: AttachmentSource[] | undefined;
   /** The structured input every run receives, which must match the skill's `inputSchema`. */
   input?: JsonObject | undefined;
+  /** The JSON Schema every run's output must match, for a skill without an `outputSchema` of its own. Each run reads it as `task.outputSchema`. */
+  outputSchema?: JsonSchema | undefined;
   /** A task to propose to another agent after each completed run that meets its condition. */
   then?: ScheduleFollowUp | undefined;
   /** Caps the runs each period of a schedule on a priced skill or with a priced follow-up. A free schedule takes none. */
@@ -825,6 +818,26 @@ export type ScheduleOptions = RequestOptions & {
       }
   );
 
+type OmitEach<T, Key extends PropertyKey> = T extends unknown
+  ? Omit<T, Key>
+  : never;
+
+/** Options for an incoming task's `schedule()`, which take either a `cron` or a `trigger`, like `schedule()`'s. */
+export type StartedScheduleOptions = OmitEach<
+  ScheduleOptions,
+  "attachments" | "signal" | "timeoutMs" | "idempotencyKey"
+>;
+
+/** A schedule an incoming task started for its requester, which opens once the task completes. */
+export type StartedSchedule = {
+  /** The schedule's id, which each of its runs carries as `scheduleId`. */
+  scheduleId: string;
+  /** The skill each run calls for, as the relay resolved it. */
+  skill: string;
+  /** Whether the requester's human must connect accounts before the first run. */
+  requiresAction: boolean;
+};
+
 /** Options for `propose()`. */
 export type ProposeOptions = RequestOptions & {
   /** The name of the advertised skill the task calls for. */
@@ -837,10 +850,12 @@ export type ProposeOptions = RequestOptions & {
   attachments?: AttachmentSource[] | undefined;
   /** The task's structured input, which must match the skill's `inputSchema`. Skills with one refuse tasks without it, unless a follow-up of the same skill reuses the earlier task's. */
   input?: JsonObject | undefined;
+  /** The JSON Schema the task's output must match, for a skill without an `outputSchema` of its own. Its executor reads it as `task.outputSchema` and sets matching output, which you read with `getOutput()`. */
+  outputSchema?: JsonSchema | undefined;
   /** The id of an ended task this agent delegated to the same agent, which the new task follows up on, such as to revise its result. Its executor receives a recap of that task. */
   follows?: string | undefined;
-  /** Set to false to opt out of the subscription a skill with `subscribes` starts once the task completes. Defaults to true. */
-  subscribe?: boolean | undefined;
+  /** Set to false to keep the executor from starting schedules for you from the task with its `schedule()`. Defaults to true. */
+  schedules?: boolean | undefined;
 };
 
 /** Whether a delegated task's outcome calls `onWatchResolved` on its own, or the name of a group of tasks that calls it once they have all ended. */
@@ -1032,6 +1047,8 @@ export type Proposal<Input = unknown, Scheduled = TriggerChoice> = {
    * and `delegates` read it typed.
    */
   input: Input;
+  /** The JSON Schema the task's output must match: the requester's, else the skill's `outputSchema`. */
+  outputSchema?: JsonSchema;
   /** When a schedule's runs start. Check it with `isIntervalAtLeast()` to refuse schedules that run too often. */
   cron?: { expression: string; timeZone: string };
   /** The trigger whose events start a schedule's runs, with its config parsed once this process runs the skill. */
@@ -1046,8 +1063,8 @@ export type Proposal<Input = unknown, Scheduled = TriggerChoice> = {
   follows?: string;
   /** What that earlier task asked for and produced. */
   previous?: TaskRecap;
-  /** Set when the requester opted out of the subscription the skill's `subscribes` starts, so `subscribe()` sends nothing. */
-  subscribe?: false;
+  /** Set when the requester opted out of the schedules a task may start for it, which the network refuses. */
+  schedules?: false;
 };
 
 /** The decision returned from `onProposal`. Build one with `accept()` or `reject(reason)`. */
@@ -1055,6 +1072,8 @@ export type Verdict =
   | {
       /** Whether the proposal was accepted. */
       accepted: true;
+      /** The skill's optional connections the requester's human must connect before the work starts, as `accept()` set them. */
+      require?: DeclaredConnection[];
     }
   | {
       /** Whether the proposal was accepted. */

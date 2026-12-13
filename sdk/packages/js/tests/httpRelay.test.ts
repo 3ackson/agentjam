@@ -34,6 +34,8 @@ import {
   launch,
   type LaunchOptions,
   manualRelay,
+  openCard,
+  performing,
   sleep,
 } from "./helpers.js";
 
@@ -169,7 +171,7 @@ describe("HttpRelay", () => {
     });
 
     it("refreshes the card of its connections once it updates their agent", async () => {
-      const bob = await join(network, card("bob"));
+      const bob = await join(network, card("bob", [openCard]));
 
       await network.update("bob", { description: "Robert" });
 
@@ -221,8 +223,8 @@ describe("HttpRelay", () => {
     });
 
     it("carry their conversation's answered turns", async () => {
-      const alice = await join(network, card("alice"));
-      const bob = await join(network, card("bob"));
+      const alice = await join(network, card("alice", [openCard]));
+      const bob = await join(network, card("bob", [openCard]));
 
       await alice.connection.send(messageTo("bob", "m1", "1"));
       await bob.connection.send({
@@ -246,7 +248,7 @@ describe("HttpRelay", () => {
     });
 
     it("are refused by an agent that connected without onMessage", async () => {
-      await launchOn({ name: "worker", onTask: () => "Done" });
+      await launchOn({ name: "worker", run: () => "Done" });
       const alice = await launchOn({ name: "alice" });
 
       await expect(alice.send("worker", "Hi")).rejects.toThrow(
@@ -255,8 +257,8 @@ describe("HttpRelay", () => {
     });
 
     it("arrive in the order they were sent, even when sent at once", async () => {
-      const alice = await join(network, card("alice"));
-      const bob = await join(network, card("bob"));
+      const alice = await join(network, card("alice", [openCard]));
+      const bob = await join(network, card("bob", [openCard]));
       const ids = Array.from({ length: 20 }, (_, index) => `m${index}`);
 
       await Promise.all(
@@ -272,7 +274,7 @@ describe("HttpRelay", () => {
     it("run from proposal to result", async () => {
       await launchOn({
         name: "designer",
-        onTask: (task) => `Logo for ${task.text}`,
+        run: (task) => `Logo for ${task.text}`,
       });
       const alice = await launchOn({ name: "alice" });
 
@@ -300,18 +302,17 @@ describe("HttpRelay", () => {
       );
     });
 
-    it("are refused without a skill by an agent that prices one", async () => {
+    it("are refused without a skill by an agent with no default skill", async () => {
       await launchOn({
         name: "seller",
-        skills: [appraise],
-        onTask: () => "Done",
+        skills: [performing(appraise, () => "Done")],
       });
       const alice = await launchOn({ name: "alice" });
 
       await expect(alice.propose("seller", "Anything")).rejects.toThrow(
         new SkillRequiredError(
           "seller",
-          `"seller" charges for its skills, so propose again with skill set to one of: "appraise" (Appraises an item)`,
+          `"seller" takes no open tasks, so propose again with skill set to one of: "appraise" (Appraises an item)`,
         ),
       );
     });
@@ -329,7 +330,7 @@ describe("HttpRelay", () => {
       await launchOn({
         name: "designer",
         skills: [logo],
-        onTask: async (task, agent) => {
+        run: async (task, agent) => {
           if (task.text !== "Latest") return `Design for ${task.text}`;
 
           const { tasks } = await task.listHistory();
@@ -369,8 +370,8 @@ describe("HttpRelay", () => {
     });
 
     it("have their text artifacts read whole by either party", async () => {
-      const alice = await join(network, card("alice"));
-      const bob = await join(network, card("bob"));
+      const alice = await join(network, card("alice", [openCard]));
+      const bob = await join(network, card("bob", [openCard]));
       const text = "A long design brief";
 
       await alice.connection.send(proposalTo("bob", "t1"));
@@ -415,7 +416,7 @@ describe("HttpRelay", () => {
             connections: [grafana],
           },
         ],
-        onTask: async (task) => {
+        run: async (task) => {
           const response = await task.connectionFetch(grafana)("/api/search");
           return response.text();
         },
@@ -444,7 +445,7 @@ describe("HttpRelay", () => {
       const inbox = await launchOn({
         name: "inbox",
         skills: [{ name: "inbox", description: "", connections: [google] }],
-        onTask: async (task) => {
+        run: async (task) => {
           const token = await task.credentials(google);
           started.push(task.id);
           await release.promise;
@@ -573,7 +574,7 @@ describe("HttpRelay", () => {
     it("reach the requester as file artifacts, from sized and streamed sources", async () => {
       await launchOn({
         name: "reporter",
-        onTask: () => [
+        run: () => [
           report,
           artifact(bytes(), {
             name: "data.bin",
@@ -602,14 +603,14 @@ describe("HttpRelay", () => {
       const forwarded = Promise.withResolvers<Attachment[]>();
       await launchOn({
         name: "carol",
-        onTask: (task) => {
+        run: (task) => {
           forwarded.resolve(task.attachments);
           return "Done";
         },
       });
       await launchOn({
         name: "bob",
-        onTask: async (task, agent) => {
+        run: async (task, agent) => {
           const passed = await agent.propose("carol", "Summarize", {
             attachments: task.attachments,
           });
@@ -634,7 +635,7 @@ describe("HttpRelay", () => {
     });
 
     it("stop uploading once the signal aborts", async () => {
-      const alice = await join(network, card("alice"));
+      const alice = await join(network, card("alice", [openCard]));
 
       await expect(
         alice.connection.upload!(new File(["x"], "x.txt"), AbortSignal.abort()),
@@ -644,8 +645,8 @@ describe("HttpRelay", () => {
 
   describe("sessions", () => {
     it("tell their peers what they abandoned once close() resolves", async () => {
-      const alice = await join(network, card("alice"));
-      const bob = await join(network, card("bob"));
+      const alice = await join(network, card("alice", [openCard]));
+      const bob = await join(network, card("bob", [openCard]));
       await alice.connection.send(proposalTo("bob", "p1"));
       await vi.waitFor(() => expect(bob.inbox).toHaveLength(1));
 
@@ -668,8 +669,8 @@ describe("HttpRelay", () => {
     });
 
     it("tell their peers what they abandoned once their stream drops without a close", async () => {
-      const alice = await join(network, card("alice"));
-      await network.create("bob", {});
+      const alice = await join(network, card("alice", [openCard]));
+      await network.create("bob", { skills: [openCard] });
       const { abort } = await openRawStream(server.url, "bob");
       await alice.connection.send(proposalTo("bob", "p1"));
 
@@ -785,7 +786,7 @@ describe("HttpRelay", () => {
       await server.close();
       server = await serveRelay(manualRelay().relay, { port: 0 });
       network = new HttpRelay({ url: server.url });
-      const { connection } = await join(network, card("alice"));
+      const { connection } = await join(network, card("alice", [openCard]));
       const task = { requester: "bob", taskId: "t1" };
 
       await expect(connection.recall!(task)).rejects.toThrow(
@@ -812,7 +813,7 @@ describe("HttpRelay", () => {
         perform: () => "Audited",
       };
       await launchOn({ name: "bob", skills: [audit, logo] });
-      const alice = await join(network, card("alice"));
+      const alice = await join(network, card("alice", [openCard]));
 
       const found = await alice.connection.find({ query: "bob" });
 

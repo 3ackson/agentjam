@@ -1,6 +1,6 @@
-import { AgentJamError } from "./errors.js";
+import { AgentJamError, SkillRequiredError } from "./errors.js";
+import { findValueProblem } from "./inputs.js";
 import type { AttachmentRef, TaskRecapRef } from "./protocol.js";
-import { assertSubscriptions } from "./subscriptions.js";
 import type {
   AgentCard,
   AttachmentMatch,
@@ -48,6 +48,8 @@ const maxRateUnit = 40;
 
 const maxPriceNote = 500;
 
+const maxSummary = 200;
+
 const previousChoice = "a matching file the followed-up task delivered";
 
 const runModes: Record<RunMode, { shape: string; refusal: string }> = {
@@ -89,28 +91,56 @@ const findRunModeProblem = (
   return `The "${name}" skill runs only as ${joinChoices(shapes)}, so ${runModes[mode].refusal}`;
 };
 
-const describeSkill = ({ name, description }: SkillCard) => {
+const describeSkill = ({ name, description, summary }: SkillCard) => {
   const sentence = /^.*?[.!?](?=\s|$)/s.exec(description.trim())?.[0];
-  const summary = sentence ?? description.trim();
+  const shown = summary ?? sentence ?? description.trim();
 
-  return summary === "" ? `"${name}"` : `"${name}" (${summary})`;
+  return shown === "" ? `"${name}"` : `"${name}" (${shown})`;
 };
 
 /**
- * Describes why a proposal must name one of an agent's skills, listing each with its description's first sentence.
+ * Describes why a proposal must name one of an agent's skills, listing each with its summary, or else its
+ * description's first sentence.
  *
  * @param agent The agent the proposal is for.
  * @param skills The skills the proposer can see.
  * @returns The refusal the requester reads.
  */
 export const describeMissingSkill = (agent: string, skills: SkillCard[]) =>
-  `"${agent}" charges for its skills, so propose again with skill set to one of: ${skills.map(describeSkill).join(", ")}`;
+  skills.length === 0
+    ? `"${agent}" does not accept tasks`
+    : `"${agent}" takes no open tasks, so propose again with skill set to one of: ${skills.map(describeSkill).join(", ")}`;
 
 /** Returns the skills of the agent with `card` that `viewer` can see and propose, leaving out the private ones of other agents. */
 export const listVisibleSkills = (card: AgentCard, viewer: string) =>
   card.skills.filter(
     ({ visibility }) => visibility !== "private" || viewer === card.name,
   );
+
+/**
+ * Finds the skill that work proposed to the agent with `card` calls for among those offered to its requester: the
+ * one it names, or else the agent's default skill.
+ *
+ * @returns The skill, or undefined when the work names a skill the requester isn't offered.
+ * @throws {SkillRequiredError} If the work names no skill and the agent has no default skill.
+ */
+export const findProposedSkill = (
+  card: AgentCard,
+  { from, skill }: Pick<ProposedWork, "from" | "skill">,
+) => {
+  const offered = listVisibleSkills(card, from);
+  if (skill !== undefined) return offered.find(({ name }) => name === skill);
+
+  const fallback = offered.find((candidate) => candidate.default);
+  if (!fallback) {
+    throw new SkillRequiredError(
+      card.name,
+      describeMissingSkill(card.name, offered),
+    );
+  }
+
+  return fallback;
+};
 
 const stripParameters = (mimeType: string) =>
   mimeType.split(";")[0]!.trim().toLowerCase();
@@ -319,6 +349,55 @@ const findPriceProblem = ({ name, price }: SkillCard) => {
     .find((problem) => problem !== undefined);
 };
 
+const findConnectionsProblem = ({ name, connections = [] }: SkillCard) => {
+  const providers = connections.map(({ provider }) => provider);
+  const repeated = providers.find(
+    (provider, index) => providers.indexOf(provider) !== index,
+  );
+
+  return (
+    repeated &&
+    `The "${name}" skill lists its ${repeated} connection more than once, so it can't be both required and optional`
+  );
+};
+
+const findSummaryProblem = ({ name, summary }: SkillCard) =>
+  summary !== undefined && (summary.length === 0 || summary.length > maxSummary)
+    ? `The "${name}" skill's summary must be 1 to ${maxSummary} characters`
+    : undefined;
+
+const findDefaultProblem = ({
+  name,
+  visibility,
+  attachments,
+  inputSchema,
+}: SkillCard) => {
+  if (visibility === "private") {
+    return `The "${name}" skill is private, so it can't be the agent's default skill`;
+  }
+
+  if (attachments?.mustInclude) {
+    return `The "${name}" skill is the agent's default skill, so it can't require attachments`;
+  }
+
+  const problem = inputSchema && findValueProblem(inputSchema, {}, "input");
+
+  return (
+    problem &&
+    `The "${name}" skill is the agent's default skill, so its input schema must accept {}, but ${problem}`
+  );
+};
+
+const findDefaultsProblem = (skills: SkillCard[]) => {
+  const defaults = skills.filter((card) => card.default);
+  if (defaults.length < 2)
+    return defaults[0] && findDefaultProblem(defaults[0]);
+
+  const names = defaults.map(({ name }) => `"${name}"`);
+
+  return `An agent has at most one default skill, but ${names.slice(0, -1).join(", ")} and ${names.at(-1)} all set default`;
+};
+
 /**
  * Checks the skills an agent publishes follow the network's rules.
  *
@@ -329,9 +408,12 @@ export const assertSkillCards = (skills: SkillCard[]) => {
     const problem =
       findRunModesProblem(card) ??
       findRequirementsProblem(card) ??
-      findPriceProblem(card);
+      findPriceProblem(card) ??
+      findConnectionsProblem(card) ??
+      findSummaryProblem(card);
     if (problem) throw new AgentJamError(problem);
   }
 
-  assertSubscriptions(skills);
+  const problem = findDefaultsProblem(skills);
+  if (problem) throw new AgentJamError(problem);
 };

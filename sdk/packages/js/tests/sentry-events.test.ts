@@ -489,7 +489,7 @@ describe("a Sentry agent", () => {
           connections: [sentryAccount],
         },
       ],
-      onTask: (task: IncomingTask) => {
+      run: (task: IncomingTask) => {
         executed.push(task);
 
         return "Triaged";

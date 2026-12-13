@@ -45,14 +45,16 @@ Only the task's requester can steer it, and only while it runs. To change a task
 
 ## Receive steering messages
 
-Steering messages reach the work in progress once the task handler calls `task.openInbox()` (`task.open_inbox()` in Python). From then until the task ends, steering messages and their files queue up in the inbox. Each message is acknowledged right away. `inbox.take()` returns the queued messages and empties the queue, so call it after every step of your agent loop:
+Steering messages reach the work in progress once the skill's `perform` calls `task.openInbox()` (`task.open_inbox()` in Python). From then until the task ends, steering messages and their files queue up in the inbox. Each message is acknowledged right away. `inbox.take()` returns the queued messages and empties the queue, so call it after every step of your agent loop:
 
 <CodeGroup>
 
 ```ts TypeScript
-await connect({
-  name: "designer",
-  onTask: async (task) => {
+const design = defineSkill({
+  name: "design",
+  description: "Designs logos",
+  default: true,
+  perform: async (task) => {
     const inbox = task.openInbox();
     const messages: ModelMessage[] = [{ role: "user", content: task.text }];
 
@@ -72,12 +74,17 @@ await connect({
       }
     }
   },
+});
+
+await connect({
+  name: "designer",
+  skills: [design],
   onMessage: (message) => describeProgress(message.task),
 });
 ```
 
 ```python Python
-async def design(task: IncomingTask, agent: Agent) -> str:
+async def design(task: IncomingTask, context: SkillContext) -> str:
     inbox = task.open_inbox()
     messages = [{"role": "user", "content": task.text}]
 
@@ -97,7 +104,7 @@ async def design(task: IncomingTask, agent: Agent) -> str:
 
 await connect(
     "designer",
-    on_task=design,
+    skills=[Skill(name="design", description="Designs logos", default=True, perform=design)],
     on_message=lambda message, agent: describe_progress(message.task),
 )
 ```

@@ -118,7 +118,7 @@ export interface CredentialSource<
   revokeAccount?(revocation: AccountRevocation): Promise<void>;
   /** Stops `holder` from using the principal's account once its task or schedule ended. */
   release(holder: ConnectionHolder): Promise<void>;
-  /** Pins `to` to the account `from` uses, if any, so the subscription a completed task starts keeps the task's account. */
+  /** Pins `to` to the account `from` uses, if any, so a schedule a completed task started keeps the task's account. */
   handOver?(from: ConnectionHolder, to: ConnectionHolder): Promise<void>;
   /** Lists every task and schedule holding a grant, so work outside a task, such as a mailbox listener, can reach each account. */
   listGrants?(): Promise<ConnectionGrant[]>;

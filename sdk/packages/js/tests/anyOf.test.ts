@@ -163,7 +163,7 @@ const launchInbox = async (network: Relay = new ScriptedRelay()) => {
         connections: [connection.email],
       },
     ],
-    onTask: async (task) => {
+    run: async (task) => {
       const { option, account, token } = await task.credentials(
         connection.email,
       );

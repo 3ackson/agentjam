@@ -63,7 +63,7 @@ describe("private skills", () => {
     expect(bob.checkProposal(proposal({}))).toEqual({
       accepted: false,
       reason:
-        '"bob" charges for its skills, so propose again with skill set to one of: "report" (Reports on the books)',
+        '"bob" takes no open tasks, so propose again with skill set to one of: "report" (Reports on the books)',
     });
   });
 

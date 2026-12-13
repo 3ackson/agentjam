@@ -1,12 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
-import type {
-  Agent,
-  IncomingTask,
-  SkillContext,
-  TaskEnding,
-  Verdict,
-} from "../src/index.js";
+import type { Agent, SkillContext, TaskEnding, Verdict } from "../src/index.js";
 import {
   accept,
   connect,
@@ -19,7 +13,7 @@ import {
   skillsWith,
   TaskFailedError,
 } from "../src/index.js";
-import { launch, type LaunchOptions } from "./helpers.js";
+import { launch, type LaunchOptions, openSkill } from "./helpers.js";
 
 type Store = { prefix: string };
 
@@ -93,40 +87,29 @@ describe("skill dispatch", () => {
     await expect(task.result()).resolves.toMatchObject([{ text: "HI THERE" }]);
   });
 
-  it("hands onTask the tasks that name no skill or a skill without perform", async () => {
+  it("runs the tasks that name no skill with the default skill", async () => {
     const network = new MemoryRelay();
-    const onTask = vi.fn<(task: IncomingTask) => string>(
-      (task) => `onTask ran ${task.skill}`,
-    );
     await launch({
       name: "greeter",
       network,
-      skills: [{ name: "wave", description: "Waves" }, shout],
-      onTask,
+      skills: [shout, openSkill((task) => `${task.skill} ran`)],
     });
     const alice = await launch({ name: "alice", network });
 
-    const skilled = await alice.propose("greeter", "Wave", { skill: "wave" });
-    const unskilled = await alice.propose("greeter", "Anything");
+    const task = await alice.propose("greeter", "Anything");
 
-    await expect(skilled.result()).resolves.toMatchObject([
-      { text: "onTask ran wave" },
-    ]);
-    await expect(unskilled.result()).resolves.toMatchObject([
-      { text: "onTask ran undefined" },
-    ]);
-    expect(onTask).toHaveBeenCalledTimes(2);
+    await expect(task.result()).resolves.toMatchObject([{ text: "open ran" }]);
   });
 
-  it("rejects a proposal that names no skill without onTask, listing the skills", async () => {
+  it("rejects a proposal that names no skill without a default skill, listing the skills", async () => {
     const { alice } = await serveGreeter();
 
     await expect(alice.propose("greeter", "Do anything")).rejects.toThrow(
-      `"greeter" charges for its skills, so propose again with skill set to one of: "greet" (Greets someone by name.), "shout" (Shouts text)`,
+      `"greeter" takes no open tasks, so propose again with skill set to one of: "greet" (Greets someone by name.), "shout" (Shouts text)`,
     );
   });
 
-  it("rejects a skill this process has no perform for without onTask", async () => {
+  it("rejects a skill this process has no perform for", async () => {
     const network = new MemoryRelay();
     await create({
       name: "greeter",
@@ -381,7 +364,7 @@ describe("skill dispatch", () => {
 });
 
 describe("proposals on a MemoryRelay", () => {
-  it("are refused without a skill to an agent that prices one, before its gate runs", async () => {
+  it("are refused without a skill to an agent with no default skill, before its gate runs", async () => {
     const network = new MemoryRelay();
     const onProposal = vi.fn<() => Verdict>(() => accept());
     await launch({
@@ -392,17 +375,17 @@ describe("proposals on a MemoryRelay", () => {
           name: "appraise",
           description: "Appraises an item. Takes a day.",
           price: { model: "flat", amountCents: 500, currency: "usd" },
+          perform: () => "Done",
         },
       ],
       onProposal,
-      onTask: () => "Done",
     });
     const alice = await launch({ name: "alice", network });
 
     await expect(alice.propose("seller", "Anything")).rejects.toThrow(
       new SkillRequiredError(
         "seller",
-        `"seller" charges for its skills, so propose again with skill set to one of: "appraise" (Appraises an item.)`,
+        `"seller" takes no open tasks, so propose again with skill set to one of: "appraise" (Appraises an item.)`,
       ),
     );
     expect(onProposal).not.toHaveBeenCalled();
