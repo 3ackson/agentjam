@@ -11,7 +11,7 @@ import {
 } from "../src/workspace/constants.js";
 import { Workbench } from "../src/workspace/services.js";
 import type { SandboxTask, Workspace } from "../src/workspace/types.js";
-import { shellQuote, shortened } from "../src/workspace/utils.js";
+import { shellQuote, shortened, webNetwork } from "../src/workspace/utils.js";
 import { fakeE2bSandbox, fakeTask, LAYOUT } from "./fakes.js";
 
 const TIMEOUT_MS = 55 * 60_000;
@@ -819,5 +819,18 @@ describe("workbench", () => {
 
     expect(readStream).toHaveBeenCalledOnce();
     expect(task.deliver).toHaveBeenCalledOnce();
+  });
+});
+
+describe("webNetwork", () => {
+  it("reaches every host over HTTP and HTTPS and closes every other port", () => {
+    const { allowOut, denyOut } = webNetwork();
+    const selectors = { allTraffic: "0.0.0.0/0", rules: new Map() };
+
+    const select = (selector: typeof allowOut) =>
+      typeof selector === "function" ? selector(selectors) : selector;
+
+    expect(select(allowOut)).toEqual(["*"]);
+    expect(select(denyOut)).toEqual(["0.0.0.0/0"]);
   });
 });

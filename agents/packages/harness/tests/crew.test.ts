@@ -587,4 +587,22 @@ describe("FinishServices", () => {
 
     expect(check.mock.calls).toEqual([[true], [true], [true]]);
   });
+
+  it("runs a scoped check only when the request asked for what it checks", async () => {
+    const gate: FinishGate = { refusals: 0, maxRefusals: 2 };
+    const report = vi.fn(fails("report.md is missing."));
+    let asksForReport = false;
+    const checks = [passes, { run: report, appliesTo: () => asksForReport }];
+
+    const attempt = () =>
+      FinishServices.attempt(gate, clockAt(), false, checks);
+
+    const skipped = await attempt();
+    asksForReport = true;
+    const refused = await attempt();
+
+    expect(skipped).toEqual({ finished: true, forced: false, overridden: [] });
+    expect(refused).toMatchObject({ finished: false });
+    expect(report).toHaveBeenCalledTimes(1);
+  });
 });

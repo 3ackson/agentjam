@@ -49,8 +49,14 @@ export { DraftServices } from "./draft/services.js";
 export type { DraftOutput, DraftRequest, ObjectDraft } from "./draft/types.js";
 export { objectFromText, outputNote } from "./draft/utils.js";
 export { FinishServices } from "./finish/services.js";
-export type { FinishCheck, FinishGate, FinishOutcome } from "./finish/types.js";
-export { refusalsNote } from "./finish/utils.js";
+export type {
+  FinishCheck,
+  FinishGate,
+  FinishOutcome,
+  FinishRun,
+  ScopedFinishCheck,
+} from "./finish/types.js";
+export { appliedRuns, refusalsNote } from "./finish/utils.js";
 export { ACCEPTANCE_FILE, LEDGER_FILE, VERDICTS } from "./ledger/constants.js";
 export {
   acceptanceSchema,
@@ -196,4 +202,4 @@ export type {
   WorkspaceLayout,
   WorkspaceOrigin,
 } from "./workspace/types.js";
-export { shellQuote, shortened } from "./workspace/utils.js";
+export { shellQuote, shortened, webNetwork } from "./workspace/utils.js";

@@ -1,7 +1,7 @@
 import type { Clock } from "../clock/types.js";
 import { timeIsUp } from "../clock/utils.js";
 import type { FinishCheck, FinishGate, FinishOutcome } from "./types.js";
-import { refusalsNote } from "./utils.js";
+import { appliedRuns, refusalsNote } from "./utils.js";
 
 class Services {
   public async attempt(
@@ -15,8 +15,8 @@ class Services {
 
     const overridden: string[] = [];
 
-    for (const check of checks) {
-      const problem = await check(forced);
+    for (const run of appliedRuns(checks)) {
+      const problem = await run(forced);
 
       if (problem === undefined) continue;
 

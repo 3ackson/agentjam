@@ -1,4 +1,4 @@
-import { SandboxError } from "e2b";
+import { SandboxError, type SandboxNetworkOpts } from "e2b";
 import {
   MAX_SHELL_OUTPUT_HEAD_CHARS,
   MAX_SHELL_OUTPUT_TAIL_CHARS,
@@ -27,3 +27,11 @@ export const keptFile = (taskId: string) =>
 
 export const isNotFound = (error: unknown) =>
   error instanceof SandboxError && error.statusCode === 404;
+
+export const webNetwork = (): SandboxNetworkOpts => ({
+  allowOut: () =>
+    // WARNING: E2B filters by domain only while all IP traffic is denied, so "*" keeps every HTTP and
+    // HTTPS host reachable while every other port closes.
+    ["*"],
+  denyOut: ({ allTraffic }) => [allTraffic],
+});
