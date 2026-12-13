@@ -60,6 +60,11 @@ export interface FakeWrittenEmail {
   body: string;
 }
 
+/** How a test proposes a task: the SDK's options, and the task's text, a placeholder unless `text` says otherwise. */
+export type TaskOptions = Partial<ProposeOptions> & {
+  text?: string | undefined;
+};
+
 export interface SalesNetwork {
   relay: Relay;
   model: MockLanguageModelV4;
@@ -80,12 +85,12 @@ export interface SalesNetwork {
   propose: (
     skill: string,
     input: JsonObject,
-    options?: Partial<ProposeOptions>,
+    options?: TaskOptions,
   ) => Promise<OutgoingTask>;
   runTask: (
     skill: string,
     input: JsonObject,
-    options?: Partial<ProposeOptions>,
+    options?: TaskOptions,
   ) => Promise<Artifact[]>;
   close: () => Promise<void>;
 }

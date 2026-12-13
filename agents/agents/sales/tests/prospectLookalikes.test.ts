@@ -12,6 +12,7 @@ import type {
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROSPECT_SKILL } from "../src/agent/constants.js";
+import { LOOKALIKE_REQUEST } from "../src/prospecting/constants.js";
 import { UPLOADS_DIR } from "../src/sandbox/constants.js";
 import { MAX_CUSTOMER_LIST_BYTES } from "../src/selection/constants.js";
 import { customerListProblem } from "../src/selection/utils.js";
@@ -270,19 +271,44 @@ describe("prospect with a customer list attached", () => {
     );
   });
 
-  it("is refused with neither a request nor a customer list it reads", async () => {
+  it("asks for people like the customers' buyers when neither the input nor the task's text says who to find", async () => {
+    sandbox.on(/leads customers/, () => ({ output: PROFILE }));
+
+    sandbox.on(/leads select/, () => {
+      sandbox.files.set(
+        projectPath("out/prospects.jsonl"),
+        jsonl([
+          { name: "Ada Lovelace", linkedinUrl: ADA.url, rationale: "Fits" },
+        ]),
+      );
+    });
+
+    const doGenerate = script(...steps);
+
+    await network.runTask(
+      PROSPECT_SKILL,
+      { limit: 2 },
+      { attachments: [list()], text: " " },
+    );
+
+    expect(promptText(doGenerate.mock.calls[0]![0])).toContain(
+      LOOKALIKE_REQUEST,
+    );
+  });
+
+  it("is refused with neither a request, in its input or its text, nor a customer list it reads", async () => {
     const missing =
-      /"prospect" needs a request saying who to find, or an attached CSV, TSV, XLSX, JSON or JSONL customer list to find lookalikes of/;
+      /"prospect" needs a request saying who to find, in its input or its text, or an attached CSV, TSV, XLSX, JSON or JSONL customer list to find lookalikes of/;
 
     await expect(
-      network.propose(PROSPECT_SKILL, {}, { attachments: [] }),
+      network.propose(PROSPECT_SKILL, {}, { attachments: [], text: "" }),
     ).rejects.toThrow(missing);
 
     await expect(
       network.propose(
         PROSPECT_SKILL,
         {},
-        { attachments: [list("customers.pdf")] },
+        { attachments: [list("customers.pdf")], text: " \n" },
       ),
     ).rejects.toThrow(missing);
 

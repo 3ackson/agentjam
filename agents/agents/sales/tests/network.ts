@@ -6,7 +6,6 @@ import {
   MemoryRelay,
   type Artifact,
   type JsonObject,
-  type ProposeOptions,
 } from "@agentjam/sdk";
 import type {
   LanguageModelV4CallOptions,
@@ -28,7 +27,12 @@ import {
   RESEARCH_SKILL,
 } from "../src/research/constants.js";
 import { APOLLO_HOST, stubApis } from "./fakes.js";
-import type { FakeWrittenEmail, MailRequest, SalesNetwork } from "./types.js";
+import type {
+  FakeWrittenEmail,
+  MailRequest,
+  SalesNetwork,
+  TaskOptions,
+} from "./types.js";
 
 export const REQUESTER_NAME = "carol-the-requester";
 
@@ -259,9 +263,9 @@ export const startNetwork = async (): Promise<SalesNetwork> => {
   const propose = async (
     skill: string,
     input: JsonObject,
-    options: Partial<ProposeOptions> = {},
+    { text = "Run this skill", ...options }: TaskOptions = {},
   ) => {
-    const task = await requester.propose(AGENT_NAME, "Run this skill", {
+    const task = await requester.propose(AGENT_NAME, text, {
       skill,
       input,
       ...options,
@@ -275,7 +279,7 @@ export const startNetwork = async (): Promise<SalesNetwork> => {
   const runTask = async (
     skill: string,
     input: JsonObject,
-    options: Partial<ProposeOptions> = {},
+    options: TaskOptions = {},
   ): Promise<Artifact[]> => (await propose(skill, input, options)).result();
 
   return {

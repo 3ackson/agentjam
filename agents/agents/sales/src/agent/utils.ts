@@ -3,15 +3,18 @@ import { artifact, reject, type Proposal, type Verdict } from "@agentjam/sdk";
 import { LeadCommands } from "../leads/commands.js";
 import type { SkillOutline, SkillResult } from "./types.js";
 
-export const describeSkill = ({ name, summary, result }: SkillOutline) => {
+export const describeSkill = ({
+  name,
+  summary,
+  text = "The task's text isn't read, so any text works.",
+  result,
+}: SkillOutline) => {
   const renderer = new MarkdownPromptRenderer();
 
   renderer.section(name, (skillSection) => {
     skillSection
       .subsection("Description", (subsection) => {
-        subsection
-          .text(summary)
-          .text("The task's text isn't read, so any text works.");
+        subsection.text(summary).text(text);
       })
       .subsection("Result", (subsection) => {
         subsection.text(`A JSON artifact: ${result}`);

@@ -17,6 +17,7 @@ import {
 import {
   DEFAULT_PROSPECTS,
   MAX_PROSPECTS,
+  MAX_REQUEST_CHARS,
   PROSPECT_PRICE,
   PROSPECT_REPORT_FORMAT,
   PROSPECT_SKILL,
@@ -29,12 +30,12 @@ const prospectInputSchema = z.object({
     .string()
     .trim()
     .min(1)
-    .max(4000)
+    .max(MAX_REQUEST_CHARS)
     .optional()
     .describe(
-      "Who to find, such as the ideal customers of a product or the decision makers at a company. Required " +
-        "unless a customer list is attached, when it says what else to hold the search to, such as a region, " +
-        "a product line or the roles to find",
+      "Who to find, such as the ideal customers of a product or the decision makers at a company, which " +
+        "defaults to the task's text. With a customer list attached, it says what else to hold the search to, " +
+        "such as a region, a product line or the roles to find",
     ),
   company: shortTextSchema.optional(),
   companyUrl: z.url().optional(),
@@ -61,6 +62,9 @@ export const prospect = defineSkill({
       "searches for similar people at similar companies, and leaves out everyone who works at a listed customer. " +
       `Other attached files, such as notes on the product, are copied into its sandbox to read, ${uploadLimitsText(DEFAULT_UPLOAD_LIMITS)}, ` +
       `and go on to ${RESEARCH_AGENT_NAME} with any research it asks for. ${CHAIN_FILES_NOTE}`,
+    text:
+      `The task's text is the request when the input has none, and isn't read otherwise. Like the input's ` +
+      `request, it may be at most ${MAX_REQUEST_CHARS} characters.`,
     result: PROSPECT_REPORT_FORMAT,
   }),
   input: prospectInputSchema,
@@ -70,13 +74,22 @@ export const prospect = defineSkill({
 
     if (rejection) return rejection;
 
+    const request = readRequest(proposal.input.request, proposal.text);
+
     if (
-      proposal.input.request === undefined &&
+      request === undefined &&
       attachedCustomerList(proposal.attachments) === undefined
     ) {
       return reject(
-        `"${PROSPECT_SKILL}" needs a request saying who to find, or an attached ${CUSTOMER_LIST_FORMATS} ` +
-          "customer list to find lookalikes of.",
+        `"${PROSPECT_SKILL}" needs a request saying who to find, in its input or its text, or an attached ` +
+          `${CUSTOMER_LIST_FORMATS} customer list to find lookalikes of.`,
+      );
+    }
+
+    if (request !== undefined && request.length > MAX_REQUEST_CHARS) {
+      return reject(
+        `"${PROSPECT_SKILL}" takes a request of at most ${MAX_REQUEST_CHARS} characters, and the task's text is ` +
+          "longer. Shorten it, or put a shorter request in the input.",
       );
     }
 
@@ -93,6 +106,7 @@ export const prospect = defineSkill({
       await ProspectingServices.prospect(
         {
           ...task.input,
+          request: readRequest(task.input.request, task.text),
           customers:
             list === undefined ? undefined : await readCustomerList(list),
           attachments: files.filter((file) => file !== list),
@@ -102,3 +116,6 @@ export const prospect = defineSkill({
     );
   },
 });
+
+const readRequest = (request: string | undefined, text: string) =>
+  request ?? (text.trim() || undefined);

@@ -100,6 +100,7 @@ export const REFRESH_LIST_PRICE = constructMeteredPrice({
   note: SKILL_PRICE_NOTE,
 });
 
+export const MAX_REQUEST_CHARS = 4000;
 export const DEFAULT_PROSPECTS = 10;
 export const MAX_PROSPECTS = 25;
 export const DEFAULT_PEOPLE_RESULTS = 10;

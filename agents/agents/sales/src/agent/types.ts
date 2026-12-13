@@ -72,6 +72,7 @@ export const defineSkill = skillsWith<AgentContext>();
 export interface SkillOutline {
   name: string;
   summary: string;
+  text?: string | undefined;
   result: string;
 }
 

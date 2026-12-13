@@ -4,7 +4,7 @@ import type {
   LanguageModelV4GenerateResult,
 } from "@ai-sdk/provider";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROSPECT_SKILL } from "../src/agent/constants.js";
+import { MAX_REQUEST_CHARS, PROSPECT_SKILL } from "../src/agent/constants.js";
 import type { Lead } from "../src/leads/types.js";
 import { OUTPUTS_DIR, SKILLS_DIR } from "../src/sandbox/constants.js";
 import { SandboxServices } from "../src/sandbox/services.js";
@@ -40,6 +40,8 @@ const REQUEST = {
   request: "Find buyers for our sales coaching product",
   limit: 2,
 };
+
+const TEXT_REQUEST = "Find heads of sales at fintech startups in Berlin";
 
 const PROSPECTS_FILE = "out/prospects.jsonl";
 
@@ -107,8 +109,12 @@ const script = (...steps: LanguageModelV4GenerateResult[]) => {
   return doGenerate;
 };
 
-const prospect = async (input: object = REQUEST) => {
-  const [result] = await network.runTask(PROSPECT_SKILL, { ...input });
+const prospect = async (input: object = REQUEST, text?: string) => {
+  const [result] = await network.runTask(
+    PROSPECT_SKILL,
+    { ...input },
+    { text },
+  );
 
   if (result?.type !== "text") throw new Error("Expected a JSON artifact");
 
@@ -186,6 +192,58 @@ describe("prospecting in the sandbox", () => {
         headline: "VP Sales at Acme",
       })),
     );
+  });
+
+  it("takes the task's text as its request when the input has none", async () => {
+    stubSearch(() => [JANE]);
+    selecting([row("Jane Doe", JANE.url)]);
+
+    const doGenerate = script(
+      search(),
+      bash("leads select --limit 2"),
+      submit(),
+    );
+
+    const { prospects } = await prospect({ limit: 2 }, TEXT_REQUEST);
+
+    expect(promptText(doGenerate.mock.calls[0]![0])).toContain(TEXT_REQUEST);
+    expect(prospects.map(({ name }) => name)).toEqual(["Jane Doe"]);
+  });
+
+  it("takes the input's request over the task's text", async () => {
+    stubSearch(() => [JANE]);
+    selecting([row("Jane Doe", JANE.url)]);
+
+    const doGenerate = script(
+      search(),
+      bash("leads select --limit 2"),
+      submit(),
+    );
+
+    await prospect(REQUEST, TEXT_REQUEST);
+
+    const first = promptText(doGenerate.mock.calls[0]![0]);
+
+    expect(first).toContain(REQUEST.request);
+    expect(first).not.toContain(TEXT_REQUEST);
+  });
+
+  it("refuses a task's text longer than a request may be, unless the input holds the request", async () => {
+    const long = ` ${"x".repeat(MAX_REQUEST_CHARS + 1)} `;
+
+    stubSearch(() => [JANE]);
+    selecting([row("Jane Doe", JANE.url)]);
+    script(search(), bash("leads select --limit 2"), submit());
+
+    await expect(
+      network.propose(PROSPECT_SKILL, { limit: 2 }, { text: long }),
+    ).rejects.toThrow(
+      `"prospect" takes a request of at most ${MAX_REQUEST_CHARS} characters, and the task's text is longer`,
+    );
+
+    const { prospects } = await prospect(REQUEST, long);
+
+    expect(prospects.map(({ name }) => name)).toEqual(["Jane Doe"]);
   });
 
   it("works offline, with the skills in the sandbox and no credential", async () => {
