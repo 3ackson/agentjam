@@ -63,6 +63,12 @@ export const WEBM_FLAW = "it couldn't be read as a WebM video";
 
 export const MAX_LEDGER_BYTES = 1024 * 1024;
 
+export const PATCH_FILE_PATH = `${TASK_DIRECTORY}/change.patch`;
+
+export const MAX_PATCH_MEBIBYTES = 20;
+
+export const MAX_PATCH_BYTES = MAX_PATCH_MEBIBYTES * 1024 * 1024;
+
 export const CI_DIRECTORY = `${TASK_DIRECTORY}/ci`;
 
 export const CI_FAILURES_FILE_PATH = `${CI_DIRECTORY}/failures.json`;

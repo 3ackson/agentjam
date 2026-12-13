@@ -137,6 +137,8 @@ export type ImplementChangeInput = z.infer<typeof implementChangeInputSchema>;
 
 export type LinkedIssue = NonNullable<ImplementChangeInput["linkIssue"]>;
 
+export type Delivery = ImplementChangeInput["delivery"];
+
 export type BranchChoice = Pick<
   ImplementChangeInput,
   "baseBranch" | "stackOn" | "pullRequest"

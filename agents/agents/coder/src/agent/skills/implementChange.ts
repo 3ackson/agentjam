@@ -35,6 +35,8 @@ import {
   MANAGE_SECRETS_SKILL_NAME,
   MAX_PULL_REQUESTS,
   MONITOR_REVIEWS_SKILL_NAME,
+  PATCH_ARTIFACT_KEY,
+  PATCH_ARTIFACT_NAME,
   PLAN_CHANGE_SKILL_NAME,
   PULL_REQUEST_INFO_ARTIFACT_KEY,
   PULL_REQUEST_SKILL_NAMES,
@@ -92,6 +94,16 @@ export const implementChangeInputSchema = z
           "splits only when the change reads better that way, and a follow-up of a split task opens a new pull request " +
           "unless its pullRequest names one. Leave out pullRequest with more than 1",
       ),
+    delivery: z
+      .enum(["pullRequest", "patch"])
+      .default("pullRequest")
+      .describe(
+        'How the change is delivered: "pullRequest" pushes it and opens or updates a pull request, and ' +
+          `"patch" pushes nothing and delivers its commits as ${PATCH_ARTIFACT_NAME}, under the artifact key ` +
+          `"${PATCH_ARTIFACT_KEY}", a git format-patch file to apply with git am, in place of the pull request's ` +
+          "link and files. A patch still goes through the blind review of its acceptance rows. Leave out " +
+          "pullRequest, stackOn, draft, labels, linkIssue, monitorCi and maxPullRequests above 1 with a patch",
+      ),
     model: changeInputFields.model,
     thinkingLevel: changeInputFields.thinkingLevel,
     monitorCi: changeInputFields.monitorCi,
@@ -143,6 +155,21 @@ export const implementChangeInputSchema = z
     {
       message:
         "draft and linkIssue only apply to a new pull request, so leave them out with pullRequest.",
+    },
+  )
+  .refine(
+    (input) =>
+      input.delivery === "pullRequest" ||
+      ([input.pullRequest, input.stackOn, input.linkIssue].every(
+        (value) => value === undefined,
+      ) &&
+        input.labels.length === 0 &&
+        !input.draft &&
+        !input.monitorCi &&
+        input.maxPullRequests === 1),
+    {
+      message:
+        "A patch opens no pull request, so leave out pullRequest, stackOn, draft, labels, linkIssue, monitorCi and maxPullRequests above 1 with it.",
     },
   )
   .superRefine(refineThinkingLevel);
@@ -263,6 +290,12 @@ export const implementChange = defineSkill({
       );
     }
 
+    if (input.delivery === "patch") {
+      return reject(
+        `Each run on "${triggerName}" opens a pull request, so leave delivery at "pullRequest".`,
+      );
+    }
+
     const refusal = refusedChoice(triggerName, input);
 
     return refusal === undefined ? accept() : reject(refusal);
@@ -365,7 +398,7 @@ const requestedOccasion = async (
       id: sessionId(task.id),
       forkFrom: earlier && sessionId(earlier),
     },
-    prompt: PiServices.taskPrompt("pullRequest", brief),
+    prompt: PiServices.taskPrompt(input.delivery, brief),
     purpose: "change",
     linkIssue: undefined,
     ciFailures: [],
@@ -379,8 +412,9 @@ const requestedOccasion = async (
  *
  * @param context The follow-up, the requester's token, the repository and the follow-up's input.
  * @return The pull request's number, or undefined when the input sets a branch or an option of a
- * new pull request, the followed task delivered no pull request in this repository or split its
- * change into several, or that pull request is no longer open on the agent's own branch.
+ * new pull request or asks for a patch, the followed task delivered no pull request in this
+ * repository or split its change into several, or that pull request is no longer open on the
+ * agent's own branch.
  */
 const followedPullRequest = async ({
   task,
@@ -397,6 +431,7 @@ const followedPullRequest = async ({
     draft,
     linkIssue,
     maxPullRequests,
+    delivery,
   } = input;
 
   const picksOwn =
@@ -404,7 +439,8 @@ const followedPullRequest = async ({
       (value) => value !== undefined,
     ) ||
     draft ||
-    maxPullRequests > 1;
+    maxPullRequests > 1 ||
+    delivery === "patch";
 
   if (
     picksOwn ||

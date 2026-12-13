@@ -35,6 +35,7 @@ import {
   CI_DIRECTORY,
   CI_FAILURES_FILE_PATH,
   LEDGER_FILE_PATH,
+  MAX_PATCH_BYTES,
   MAX_SCREENSHOT_BYTES,
   PNG_SIGNATURE,
   PROVE_FILE_PATH,
@@ -44,7 +45,7 @@ import {
   WEBM_SIGNATURE,
 } from "../src/task/constants.js";
 import type { Media } from "../src/task/types.js";
-import { fakeSandbox, REPOSITORY, textArtifact, USER } from "./fakes.js";
+import { fakeSandbox, PATCH, REPOSITORY, textArtifact, USER } from "./fakes.js";
 
 vi.mock("../src/connections/constants.js", () => ({
   githubOAuth: {
@@ -82,6 +83,10 @@ vi.mock("../src/snapshots/services.js", () => ({
 }));
 
 const PULL_REQUEST_URL = "https://github.com/acme/widgets/pull/12";
+
+const ROWS = [
+  { id: "r1", text: "Coupon codes are trimmed before they are looked up" },
+];
 
 let network: MemoryRelay;
 let requester: Agent;
@@ -725,8 +730,26 @@ describe("Implement Change", () => {
     });
 
     expect(textArtifact(artifacts, "pull-request.md")).toMatch(
-      /^No changes were made\.[\s\S]*## Started without the earlier conversation/,
+      /^Finished without changing the repository, so no pull request was opened\.[\s\S]*## Started without the earlier conversation/,
     );
+  });
+
+  it("leads an answer that changed nothing with pi's reply rather than a missing change", async () => {
+    vi.mocked(CodingSandbox.boot).mockResolvedValue(
+      fakeSandbox(
+        {},
+        { summary: "Coupon codes are trimmed in src/coupons.ts." },
+      ) as unknown as CodingSandbox,
+    );
+
+    const artifacts = await implementChange({ repository: "acme/widgets" });
+
+    expect(textArtifact(artifacts, "pull-request.md")).toBe(
+      "Finished without changing the repository, so no pull request was opened.\n\n" +
+        "## Summary\n\nCoupon codes are trimmed in src/coupons.ts.",
+    );
+
+    expect(GitHubServices.createPullRequest).not.toHaveBeenCalled();
   });
 
   it("says nothing about earlier conversations when the task names none", async () => {
@@ -775,6 +798,129 @@ describe("Implement Change", () => {
       );
     },
   );
+});
+
+const bootPatchSandbox = () => {
+  const sandbox = fakeSandbox(
+    { [LEDGER_FILE_PATH]: JSON.stringify({ rows: ROWS }) },
+    { commitCount: 1, summary: "Trimmed coupon codes." },
+  );
+
+  vi.mocked(CodingSandbox.boot).mockResolvedValue(
+    sandbox as unknown as CodingSandbox,
+  );
+
+  return sandbox;
+};
+
+describe("Implement Change's patch delivery", () => {
+  it("reviews the change blind, then delivers it as a patch without pushing, opening a pull request or subscribing", async () => {
+    const sandbox = bootPatchSandbox();
+
+    const task = await requester.propose(AGENT_NAME, "Trim coupon codes", {
+      skill: IMPLEMENT_CHANGE_SKILL_NAME,
+      input: { repository: "acme/widgets", delivery: "patch" },
+    });
+
+    const artifacts = await task.result();
+    const files = artifacts.filter((artifact) => artifact.type === "file");
+
+    expect(sandbox.review).toHaveBeenCalledOnce();
+    expect(sandbox.push).not.toHaveBeenCalled();
+    expect(sandbox.pushBranch).not.toHaveBeenCalled();
+    expect(GitHubServices.createPullRequest).not.toHaveBeenCalled();
+    expect(GitHubServices.addLabels).not.toHaveBeenCalled();
+    expect(ConversationCommands.record).not.toHaveBeenCalled();
+    expect(await task.getSubscription()).toBeUndefined();
+
+    expect(
+      files.map(({ name, mimeType, key }) => [name, mimeType, key]),
+    ).toEqual([["change.patch", "text/x-diff", "patch"]]);
+
+    expect(await new Response(files[0]!.stream()).text()).toBe(PATCH);
+
+    expect(textArtifact(artifacts, "pull-request.md")).toMatch(
+      new RegExp(
+        "^Made the change as `change.patch`, against main at base123, and pushed nothing\\. " +
+          "Apply it with `git am change.patch`\\.\\n\\n## Summary\\n\\nTrimmed coupon codes\\.\\n\\n",
+      ),
+    );
+
+    expect(textArtifact(artifacts, "pull-request.md")).toContain(
+      "## Acceptance",
+    );
+
+    expect(textArtifact(artifacts, "acceptance.json")).toContain('"r1"');
+
+    expect(artifacts.map(({ name }) => name)).not.toContain(
+      "pull-request.json",
+    );
+  });
+
+  it("runs pi on the patch job, whose gate holds no pull request description", async () => {
+    bootPatchSandbox();
+
+    await implementChange({ repository: "acme/widgets", delivery: "patch" });
+
+    expect(CodingSandbox.boot).toHaveBeenCalledWith(
+      expect.objectContaining({ job: "patch", keepsLedger: true }),
+    );
+  });
+
+  it("says when the patch is too large to deliver", async () => {
+    const sandbox = bootPatchSandbox();
+
+    sandbox.patch.mockResolvedValue(undefined);
+
+    const artifacts = await implementChange({
+      repository: "acme/widgets",
+      delivery: "patch",
+    });
+
+    expect(sandbox.patch).toHaveBeenCalledWith(MAX_PATCH_BYTES);
+
+    expect(artifacts.filter((artifact) => artifact.type === "file")).toEqual(
+      [],
+    );
+
+    expect(textArtifact(artifacts, "pull-request.md")).toMatch(
+      /^Made the change, but its patch is larger than 20 MiB, so it wasn't delivered\. Nothing was pushed\./,
+    );
+  });
+
+  it("says there is no patch when nothing was committed", async () => {
+    vi.mocked(CodingSandbox.boot).mockResolvedValue(
+      fakeSandbox() as unknown as CodingSandbox,
+    );
+
+    const artifacts = await implementChange({
+      repository: "acme/widgets",
+      delivery: "patch",
+    });
+
+    expect(textArtifact(artifacts, "pull-request.md")).toMatch(
+      /^Finished without changing the repository, so there is no patch\.\n\n## Summary\n\nDone\.$/,
+    );
+  });
+
+  it("delivers a follow-up's patch rather than pushing to the earlier task's pull request", async () => {
+    const opened = await openedBranch();
+
+    vi.spyOn(GitHubServices, "findOpenPullRequest");
+    bootPatchSandbox();
+
+    const { artifacts } = await followUp(opened.task.id, {
+      repository: "acme/widgets",
+      delivery: "patch",
+    });
+
+    expect(GitHubServices.findOpenPullRequest).not.toHaveBeenCalled();
+    expect(GitHubServices.createPullRequest).toHaveBeenCalledOnce();
+
+    expect(textArtifact(artifacts, "pull-request.md")).toMatch(
+      /^Made the change as `change.patch`/,
+    );
+  });
 });
 
 describe("Implement Change follow-ups", () => {
@@ -1275,6 +1421,49 @@ describe("implementChangeInputSchema", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("delivers a pull request unless the input asks for a patch", () => {
+    expect(
+      implementChangeInputSchema.parse({ repository: "acme/widgets" }).delivery,
+    ).toBe("pullRequest");
+
+    expect(
+      implementChangeInputSchema.safeParse({
+        repository: "acme/widgets",
+        delivery: "patch",
+        baseBranch: "release",
+      }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    { pullRequest: 7 },
+    { stackOn: 7 },
+    { draft: true },
+    { labels: ["bug"] },
+    {
+      linkIssue: {
+        url: "https://github.com/acme/widgets/issues/3",
+        closes: true,
+      },
+    },
+    { monitorCi: true },
+    { maxPullRequests: 2 },
+  ])(
+    "rejects a patch alongside %j, which only applies to a pull request",
+    (option) => {
+      const parsed = implementChangeInputSchema.safeParse({
+        repository: "acme/widgets",
+        delivery: "patch",
+        ...option,
+      });
+
+      expect(parsed.error?.issues.map(({ message }) => message)).toContain(
+        "A patch opens no pull request, so leave out pullRequest, stackOn, draft, labels, linkIssue, " +
+          "monitorCi and maxPullRequests above 1 with it.",
+      );
+    },
+  );
 
   it("rejects a linked issue that isn't a web link", () => {
     expect(

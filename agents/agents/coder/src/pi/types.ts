@@ -83,7 +83,7 @@ export interface PiRunResult {
 }
 
 export type PiJob =
-  "pullRequest" | "investigation" | "review" | "plan" | "exploration";
+  "pullRequest" | "patch" | "investigation" | "review" | "plan" | "exploration";
 
 export interface PiSession {
   id: string;

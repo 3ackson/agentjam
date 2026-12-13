@@ -321,6 +321,26 @@ describe("the gate's options", () => {
     });
   });
 
+  it("hold a patch to a pull request's checks and acceptance rows, but to no pull request description", () => {
+    expect(PiServices.gate("pullRequest", true, ANCHOR)).toMatchObject({
+      ledger: true,
+      checks: true,
+      descriptions: [
+        PULL_REQUEST_BODY_FILE_PATH,
+        PULL_REQUEST_DESCRIPTIONS_DIRECTORY,
+      ],
+    });
+
+    expect(PiServices.gate("patch", true, ANCHOR)).toMatchObject({
+      outputs: [],
+      shapes: {},
+      ledger: true,
+      checks: true,
+      descriptions: [],
+      ...written(RUN_BUDGETS.patch),
+    });
+  });
+
   it("point every run but a blind review at the changes the requester steers the task with", () => {
     expect(PiServices.gate("pullRequest", true, ANCHOR).changesDirectory).toBe(
       CHANGES_DIRECTORY,
@@ -340,6 +360,7 @@ describe("the gate's budget", () => {
   it("is each job's as written on the model its costs were written for", () => {
     for (const job of [
       "pullRequest",
+      "patch",
       "investigation",
       "review",
       "plan",

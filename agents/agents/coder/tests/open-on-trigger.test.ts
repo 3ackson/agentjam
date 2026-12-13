@@ -886,6 +886,17 @@ describe("Implement Change's schedules", () => {
     },
   );
 
+  it.each([[ISSUE_TRIGGER], [CI_TRIGGER]])(
+    "refuses a schedule on %o that would deliver patches",
+    async (trigger) => {
+      await expect(
+        schedule(trigger, { repository: "acme/widgets", delivery: "patch" }),
+      ).rejects.toThrow(
+        'opens a pull request, so leave delivery at "pullRequest"',
+      );
+    },
+  );
+
   it("refuses an issue schedule that links another issue, and a CI schedule on another branch", async () => {
     await expect(
       schedule(ISSUE_TRIGGER, {

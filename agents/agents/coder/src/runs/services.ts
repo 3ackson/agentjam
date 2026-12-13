@@ -8,7 +8,11 @@ import type {
 } from "@agentjam/sdk";
 import { SandboxUnreachableError } from "e2b";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BRANCH_PREFIX, MAX_CI_FIX_ROUNDS } from "../agent/constants.js";
+import {
+  BRANCH_PREFIX,
+  MAX_CI_FIX_ROUNDS,
+  UNCHANGED_OUTCOMES,
+} from "../agent/constants.js";
 import type {
   BranchChoice,
   ChangeContext,
@@ -29,6 +33,8 @@ import {
   gateNotes,
   judgedRows,
   labelNote,
+  patchArtifact,
+  patchOutcome,
   pullRequestBody,
   pullRequestInfoArtifact,
   pullRequestsInfoArtifact,
@@ -100,7 +106,7 @@ import {
 } from "../splits/utils.js";
 import { SteeringServices } from "../steering/services.js";
 import { countChanges } from "../steering/utils.js";
-import { WEBM_FLAW } from "../task/constants.js";
+import { MAX_PATCH_BYTES, WEBM_FLAW } from "../task/constants.js";
 import { TaskServices } from "../task/services.js";
 import type { Media, Recording, Recordings, TaskBrief } from "../task/types.js";
 import { openWebm } from "../task/utils.js";
@@ -197,7 +203,7 @@ class Services {
       plan,
       model: input.model,
       thinkingLevel: input.thinkingLevel,
-      job: "pullRequest",
+      job: given.delivery,
       session: occasion.session,
       continues: given.continueFrom ?? task.previous?.id,
       keepsLedger: true,
@@ -210,6 +216,17 @@ class Services {
 
       if (ciFailures.length > 0 && !resumption.reconnected) {
         await TaskServices.writeCiLogs(sandbox, ciFailures);
+      }
+
+      if (input.delivery === "patch") {
+        return this.deliverPatch(
+          task,
+          sandbox,
+          session,
+          input,
+          resumption,
+          occasion.prompt,
+        );
       }
 
       const resumedSplit = await this.resumeSplit(sandbox, session, resumption);
@@ -331,18 +348,44 @@ class Services {
     });
   }
 
+  private async codeAndPush(
+    task: IncomingTask,
+    sandbox: CodingSandbox,
+    session: SandboxSession,
+    input: ImplementChangeInput,
+    resumption: Resumption,
+    prompt: string,
+  ): Promise<PushedChanges | SplitChange | undefined> {
+    const { branch } = session.plan;
+
+    const coded = await this.codeChange(
+      task,
+      sandbox,
+      session,
+      input,
+      resumption,
+      prompt,
+    );
+
+    if (coded === undefined || "planned" in coded) return coded;
+
+    const pushed: PushedChanges = {
+      pushedSha: await task.step(
+        `Pushing ${branch}`,
+        async () => sandbox.push(await task.credentials(githubOAuth)),
+        { done: `Pushed ${branch}` },
+      ),
+      ...coded,
+    };
+
+    await TaskCheckpointCommands.savePush(taskKey(task), pushed);
+
+    return pushed;
+  }
+
   /**
-   * Has pi make the task's change, continuing from what an earlier attempt left in a reconnected
-   * sandbox, has the change reviewed against its acceptance rows, then pushes the branch and
-   * records the push in the task's checkpoint.
-   *
-   * A task that names an investigation to continue from, or follows up on an earlier task, carries
-   * on that conversation when the sandbox still holds it, and otherwise starts from the request
-   * alone, which never fails the task and is noted for its report.
-   *
-   * Postcondition: when pi committed nothing since the checkout, a report saying so was delivered
-   * and nothing was pushed. A change pi split into several pull requests is reviewed but not
-   * pushed, which publishing it does branch by branch.
+   * Makes a patch task's change and delivers its commits since the base as a `git format-patch`
+   * file with the report, pushing nothing, opening no pull request and subscribing to no review.
    *
    * @param task The Implement Change task.
    * @param sandbox The sandbox holding the task's checkout.
@@ -350,19 +393,88 @@ class Services {
    * @param input The task's input.
    * @param resumption Whether the sandbox is an earlier attempt's.
    * @param prompt The prompt that opens pi's work on the task.
-   * @return The pushed commit, pi's summary, the notes for the report and how the change stood
-   * against its acceptance rows, the split change instead when pi wrote a manifest, or undefined
-   * when there was nothing to push.
-   * @throws If the coding run fails, or pi's manifest breaks the rules of a split.
+   * @throws If the coding run fails, or pi splits the change.
    */
-  private async codeAndPush(
+  private async deliverPatch(
     task: IncomingTask,
     sandbox: CodingSandbox,
     session: SandboxSession,
-    { continueFrom }: ImplementChangeInput,
+    input: ImplementChangeInput,
     resumption: Resumption,
     prompt: string,
-  ): Promise<PushedChanges | SplitChange | undefined> {
+  ) {
+    const coded = await this.codeChange(
+      task,
+      sandbox,
+      session,
+      input,
+      resumption,
+      prompt,
+    );
+
+    if (coded === undefined) return;
+
+    if ("planned" in coded) {
+      throw new Error(
+        "A patch can't be split, since its task allows only one pull request.",
+      );
+    }
+
+    const media = await this.deliverMedia(task, sandbox);
+    await sandbox.deliverOutputs(task);
+
+    const patch = await sandbox.patch(MAX_PATCH_BYTES);
+    if (patch) await task.deliver(patchArtifact(patch));
+
+    const outcome = patchOutcome(
+      patch,
+      session.plan.baseBranch,
+      sandbox.checkpoint.baseSha,
+    );
+
+    const changes = SteeringServices.find(task)?.changes ?? [];
+    const result = resultReport(outcome, coded.summary, coded.notes);
+
+    await task.deliver(
+      report(withChangesNote(withMedia(result, media), changes)),
+    );
+
+    if (coded.acceptance) {
+      await task.deliver(acceptanceArtifact(coded.acceptance));
+    }
+  }
+
+  /**
+   * Has pi make the task's change, continuing from what an earlier attempt left in a reconnected
+   * sandbox, and has the change reviewed against its acceptance rows.
+   *
+   * A task that names an investigation to continue from, or follows up on an earlier task, carries
+   * on that conversation when the sandbox still holds it, and otherwise starts from the request
+   * alone, which never fails the task and is noted for its report.
+   *
+   * Postcondition: when pi committed nothing since the checkout, a report saying so was delivered.
+   * A change pi split into several pull requests is reviewed, which publishing it does branch by
+   * branch.
+   *
+   * @param task The Implement Change task.
+   * @param sandbox The sandbox holding the task's checkout.
+   * @param session The task's branches, model and brief.
+   * @param input The task's input.
+   * @param resumption Whether the sandbox is an earlier attempt's.
+   * @param prompt The prompt that opens pi's work on the task.
+   * @return Pi's summary, the notes for the report and how the change stood against its
+   * acceptance rows, the split change instead when pi wrote a manifest, or undefined when pi
+   * committed nothing.
+   * @throws If the coding run fails, or pi's manifest breaks the rules of a split.
+   */
+  private async codeChange(
+    task: IncomingTask,
+    sandbox: CodingSandbox,
+    session: SandboxSession,
+    { continueFrom, delivery }: ImplementChangeInput,
+    resumption: Resumption,
+    prompt: string,
+  ): Promise<CodedChange | SplitChange | undefined> {
     const { plan, model, brief } = session;
     const continued = await sandbox.continuesEarlierSession();
     const earlier = continueFrom ?? task.previous?.id;
@@ -416,7 +528,7 @@ class Services {
       await task.deliver(
         report(
           withMedia(
-            resultReport("No changes were made.", summaries(), notes),
+            resultReport(UNCHANGED_OUTCOMES[delivery], summaries(), notes),
             media,
           ),
         ),
@@ -439,12 +551,7 @@ class Services {
     const verification = await TaskServices.verification(sandbox);
     const lastRun = runs.at(-1) ?? run;
 
-    const pushed: PushedChanges = {
-      pushedSha: await task.step(
-        `Pushing ${plan.branch}`,
-        async () => sandbox.push(await task.credentials(githubOAuth)),
-        { done: `Pushed ${plan.branch}` },
-      ),
+    return {
       summary: [summaries(), reviewed.repair?.summary]
         .filter(Boolean)
         .join("\n\n"),
@@ -458,10 +565,6 @@ class Services {
         acceptance: acceptanceOf(reviewed.rows),
       }),
     };
-
-    await TaskCheckpointCommands.savePush(taskKey(task), pushed);
-
-    return pushed;
   }
 
   /**

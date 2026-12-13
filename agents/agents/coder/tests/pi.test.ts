@@ -495,6 +495,32 @@ describe("PiServices.systemPrompt", () => {
     );
   });
 
+  it("has a patch job commit its change for the agent to deliver as a patch, with no pull request files", () => {
+    const prompt = PiServices.systemPrompt({
+      repository: "acme/widgets",
+      keepsSession: true,
+      keepsLedger: true,
+      branch: "agentjam/abc",
+      baseBranch: "main",
+      target: { kind: "new", stackedOn: undefined },
+      rewritable: true,
+      authenticatedHosts: [],
+      job: "patch",
+    });
+
+    expect(prompt).toContain("<Patch Task>");
+    expect(prompt).toContain("commit it on agentjam/abc");
+
+    expect(prompt).toContain(
+      "once you finish, the agent delivers your commits on agentjam/abc as a patch and pushes nothing",
+    );
+
+    expect(prompt).not.toContain(PULL_REQUEST_FILE_PATH);
+    expect(prompt).not.toContain(PULL_REQUEST_BODY_FILE_PATH);
+    expect(prompt).not.toContain("write-pull-request-description");
+    expect(prompt).not.toContain("opens or updates the pull request");
+  });
+
   it("has a task that keeps a ledger write its acceptance rows before it edits", () => {
     const context = {
       repository: "acme/widgets",
@@ -852,6 +878,7 @@ describe("repository conventions and questions", () => {
 
   it.each([
     "pullRequest",
+    "patch",
     "investigation",
     "review",
     "plan",
@@ -919,6 +946,7 @@ describe("repository conventions and questions", () => {
 
     for (const job of [
       "pullRequest",
+      "patch",
       "investigation",
       "review",
       "plan",

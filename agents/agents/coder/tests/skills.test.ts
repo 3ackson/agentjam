@@ -117,6 +117,18 @@ describe("the coder's skills", () => {
     );
   });
 
+  it("give a patch every skill of a pull request's but those that write or stack pull requests", () => {
+    const pullRequestOnly = [
+      "stacked-pull-requests",
+      "split-into-pull-requests",
+      "write-pull-request-description",
+    ];
+
+    expect(JOB_SKILLS.patch).toEqual(
+      JOB_SKILLS.pullRequest.filter((name) => !pullRequestOnly.includes(name)),
+    );
+  });
+
   it("name only skills the same job loads", () => {
     const names = skills.map(({ name }) => name);
 

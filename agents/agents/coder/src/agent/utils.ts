@@ -35,7 +35,10 @@ import {
 } from "../reviews/constants.js";
 import type { PullRequestsInfoFile } from "../splits/types.js";
 import type { Change } from "../steering/types.js";
-import { SCREENSHOT_ROLE_PATTERN } from "../task/constants.js";
+import {
+  MAX_PATCH_MEBIBYTES,
+  SCREENSHOT_ROLE_PATTERN,
+} from "../task/constants.js";
 import type {
   Media,
   ProveFile,
@@ -55,6 +58,8 @@ import {
   MAX_REPORTED_PROBLEM_LENGTH,
   MAX_TITLE_LENGTH,
   MONITOR_REVIEWS_SKILL_NAME,
+  PATCH_ARTIFACT_KEY,
+  PATCH_ARTIFACT_NAME,
   PLAN_ARTIFACT_KEY,
   PLAN_REPORT_ARTIFACT_KEY,
   PULL_REQUEST_INFO_ARTIFACT_KEY,
@@ -414,6 +419,24 @@ export const acceptanceArtifact = (acceptance: Acceptance) =>
     mimeType: "application/json",
     key: ACCEPTANCE_ARTIFACT_KEY,
   });
+
+export const patchArtifact = (patch: Uint8Array<ArrayBuffer>) =>
+  artifact(new File([patch], PATCH_ARTIFACT_NAME, { type: "text/x-diff" }), {
+    name: PATCH_ARTIFACT_NAME,
+    mimeType: "text/x-diff",
+    key: PATCH_ARTIFACT_KEY,
+  });
+
+export const patchOutcome = (
+  patch: Uint8Array | undefined,
+  baseBranch: string,
+  baseSha: string,
+) =>
+  patch
+    ? `Made the change as \`${PATCH_ARTIFACT_NAME}\`, against ${baseBranch} at ${baseSha.slice(0, 7)}, ` +
+      `and pushed nothing. Apply it with \`git am ${PATCH_ARTIFACT_NAME}\`.`
+    : `Made the change, but its patch is larger than ${MAX_PATCH_MEBIBYTES} MiB, so it wasn't ` +
+      "delivered. Nothing was pushed.";
 
 export const coldStartNote = (continueFrom: string) =>
   `## Started without the earlier conversation\n\nThe conversation of task ${continueFrom} was no ` +

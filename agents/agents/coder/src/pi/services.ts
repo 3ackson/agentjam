@@ -50,6 +50,7 @@ import type { EarlierTask, TaskBrief } from "../task/types.js";
 import {
   ADOPTED_CHECKOUT_NOTE,
   ANSWER_FILE_PATH,
+  CHANGE_JOBS,
   CREDENTIAL_PLACEHOLDER,
   EDITING_GUIDANCE,
   GATE_FLAG,
@@ -237,7 +238,8 @@ class Services {
   public systemPrompt(context: PiPromptContext) {
     switch (context.job) {
       case "pullRequest":
-        return this.pullRequestPrompt(context);
+      case "patch":
+        return this.changePrompt(context);
 
       case "investigation":
         return this.investigationPrompt(context);
@@ -259,7 +261,8 @@ class Services {
     }
   }
 
-  private pullRequestPrompt({
+  private changePrompt({
+    job,
     repository,
     branch,
     baseBranch,
@@ -302,7 +305,26 @@ class Services {
       ? `Never push, and only switch between ${branch} and the ${branch}-<id> branches you create`
       : "Never push or switch branches";
 
-    renderer.section("Pull Request Task", (section) => {
+    const delivery =
+      job === "patch"
+        ? {
+            title: "Patch Task",
+            finalStep: undefined,
+            conventions: "commit messages, the checks to run",
+            handOff: `delivers your commits on ${branch} as a patch and pushes nothing`,
+            outcome: "a patch was delivered",
+          }
+        : {
+            title: "Pull Request Task",
+            finalStep: splits ? `${finalStep}${splitStep}` : finalStep,
+            conventions:
+              "commit messages, the pull request's title and description, the checks to run",
+            handOff:
+              "pushes your commits and opens or updates the pull request from the files you wrote",
+            outcome: "a pull request was opened",
+          };
+
+    renderer.section(delivery.title, (section) => {
       section
         .subsection("Environment", (subsection) => {
           subsection.text(
@@ -336,8 +358,9 @@ class Services {
               .bullet(
                 "Run `dev check`, which runs the type checks, linters and tests of the projects you changed and the repository's installed pre-commit hook, and whatever else the change calls for, and fix anything your change breaks.",
               )
-              .bullet(commitStep)
-              .bullet(splits ? `${finalStep}${splitStep}` : finalStep);
+              .bullet(commitStep);
+
+            if (delivery.finalStep) list.bullet(delivery.finalStep);
           });
         })
         .subsection("Approach", (subsection) => {
@@ -361,9 +384,8 @@ class Services {
         })
         .subsection("Repository conventions", (subsection) => {
           subsection.text(
-            `${this.conventionsGuidance()} That covers commit messages, the pull request's title ` +
-              "and description, the checks to run, and the format of your final summary. Your " +
-              "skills' defaults only apply where the repository sets none.",
+            `${this.conventionsGuidance()} That covers ${delivery.conventions}, and the format of ` +
+              "your final summary. Your skills' defaults only apply where the repository sets none.",
           );
         })
         .subsection("Finishing", (subsection) => {
@@ -387,14 +409,14 @@ class Services {
           subsection.unorderedList("Always follow these rules", (list) => {
             list
               .bullet(
-                `${branchRule}, and never try to open or edit a pull request with gh, curl or the GitHub API. You have no GitHub credentials: once you finish, the agent pushes your commits and opens or updates the pull request from the files you wrote.`,
+                `${branchRule}, and never try to open or edit a pull request with gh, curl or the GitHub API. You have no GitHub credentials: once you finish, the agent ${delivery.handOff}.`,
               )
               .bullet(
                 "Never print, log or commit secrets or environment variables.",
               )
               .bullet(this.resourcesGuidance())
               .bullet(
-                "End with a short summary of what you changed, how you checked it, what you couldn't check, any problem you noticed but left alone because the task didn't ask for it, and anything you couldn't finish. Don't say whether a pull request was opened, since that only happens after you finish.",
+                `End with a short summary of what you changed, how you checked it, what you couldn't check, any problem you noticed but left alone because the task didn't ask for it, and anything you couldn't finish. Don't say whether ${delivery.outcome}, since that only happens after you finish.`,
               );
           });
         });
@@ -1305,8 +1327,8 @@ class Services {
       shapes: Object.fromEntries(
         required.flatMap(({ path, shape }) => (shape ? [[path, shape]] : [])),
       ),
-      ledger: job === "pullRequest" && keepsLedger,
-      checks: job === "pullRequest",
+      ledger: CHANGE_JOBS.includes(job) && keepsLedger,
+      checks: CHANGE_JOBS.includes(job),
       maxRefusals: MAX_FINISH_REFUSALS,
       memoryCgroup: PI_CGROUP,
       changesDirectory: CHANGES_DIRECTORY,
@@ -1976,6 +1998,7 @@ class Services {
   private ledgerUse(job: PiJob) {
     switch (job) {
       case "pullRequest":
+      case "patch":
         return "your work is held to";
 
       case "plan":
@@ -2012,6 +2035,7 @@ class Services {
   private requestPointer(job: PiJob) {
     switch (job) {
       case "pullRequest":
+      case "patch":
       case "investigation":
       case "plan":
       case "exploration":
@@ -2090,6 +2114,7 @@ class Services {
   private requiredOutputs(job: PiJob, keepsLedger: boolean): RequiredOutput[] {
     switch (job) {
       case "pullRequest":
+      case "patch":
         return [];
 
       case "investigation":

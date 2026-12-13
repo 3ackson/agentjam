@@ -65,6 +65,7 @@ import {
   GATE_FILE_PATH,
   INCOMING_CHANGES_DIRECTORY,
   MAX_RECORDING_BYTES,
+  PATCH_FILE_PATH,
   PENDING_CHANGES_DIRECTORY,
   TASK_DIRECTORY,
   TASK_INFO_FILE_PATH,
@@ -657,6 +658,14 @@ export class CodingSandbox {
     );
 
     return Number(stdout.trim());
+  }
+
+  public async patch(maxBytes: number) {
+    await this.git(
+      `format-patch --stdout ${this.baseSha}..HEAD > ${PATCH_FILE_PATH}`,
+    );
+
+    return this.readBytes(PATCH_FILE_PATH, maxBytes);
   }
 
   public async readJsonFile<Schema extends z.ZodType>(

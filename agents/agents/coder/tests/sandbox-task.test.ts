@@ -12,6 +12,7 @@ import { CodingSandbox } from "../src/sandbox/services.js";
 import type { SandboxFile } from "../src/sandbox/types.js";
 import {
   ATTACHMENTS_DIRECTORY,
+  PATCH_FILE_PATH,
   TASK_DIRECTORY,
   TASK_INFO_FILE_PATH,
 } from "../src/task/constants.js";
@@ -366,6 +367,35 @@ describe("CodingSandbox's task directory", () => {
     await expect(
       sandbox.readBytes(`${TASK_DIRECTORY}/shots/home.png`, 8),
     ).resolves.toBeUndefined();
+  });
+
+  it("writes the commits since the base commit as a patch, and reads it back within the limit", async () => {
+    const remote = fakeRemote((command) =>
+      command.includes("rev-parse 'origin/main'")
+        ? { stdout: "base123\n" }
+        : undefined,
+    );
+
+    const sandbox = await boot(remote);
+    await sandbox.checkout("ghu_token");
+
+    remote.files.read.mockImplementation(
+      async () => new Blob(["From abc123"]).stream() as unknown as string,
+    );
+
+    await expect(sandbox.patch(64)).resolves.toEqual(
+      Buffer.from("From abc123"),
+    );
+
+    expect(remoteCommands(remote)).toContain(
+      `git format-patch --stdout base123..HEAD > ${PATCH_FILE_PATH}`,
+    );
+
+    expect(remote.files.read).toHaveBeenLastCalledWith(PATCH_FILE_PATH, {
+      format: "stream",
+    });
+
+    await expect(sandbox.patch(4)).resolves.toBeUndefined();
   });
 
   it("streams a file only once it's read, and never past the limit", async () => {

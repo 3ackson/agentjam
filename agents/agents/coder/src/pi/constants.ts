@@ -71,16 +71,21 @@ export const PI_PLACEHOLDER_API_KEY = "e2b-injected";
 
 export const PI_TIMEOUT_MS = 60 * 60 * 1000;
 
+export const CHANGE_JOBS: readonly PiJob[] = ["pullRequest", "patch"];
+
+const CHANGE_BUDGET: Budget = {
+  targetMs: 25 * 60_000,
+  ceilingMs: 40 * 60_000,
+  maxCents: 1500,
+  pricedAt: "claude-opus-5-5",
+};
+
 // INVARIANT: every ceiling is below `PI_TIMEOUT_MS` by more than the finish gate's checks may
 // take, so a run that is out of time is told so and wraps up before its command is killed. The
 // costs were written for Claude Opus 5.5.
 export const RUN_BUDGETS: Record<PiJob, Budget> = {
-  pullRequest: {
-    targetMs: 25 * 60_000,
-    ceilingMs: 40 * 60_000,
-    maxCents: 1500,
-    pricedAt: "claude-opus-5-5",
-  },
+  pullRequest: CHANGE_BUDGET,
+  patch: CHANGE_BUDGET,
   investigation: {
     targetMs: 10 * 60_000,
     ceilingMs: 25 * 60_000,
@@ -174,31 +179,42 @@ export const SKILLS_SOURCE_DIRECTORY = fileURLToPath(
   new URL("../../skills/", import.meta.url),
 );
 
+const PULL_REQUEST_SKILLS = [
+  "stacked-pull-requests",
+  "split-into-pull-requests",
+  "resolve-merge-conflicts",
+  "fix-ci-failures",
+  "review-before-committing",
+  "write-pull-request-description",
+  "remove-ai-slop",
+  "verify-changes",
+  "spec-from-request",
+  "plan-the-change",
+  "test-driven-development",
+  "systematic-debugging",
+  "ui-changes",
+  "database-migrations",
+  "api-design",
+  "performance",
+  "security-review",
+  "upgrade-dependencies",
+  "repair-flaky-tests",
+  "cover-untested-code",
+  "ffmpeg",
+];
+
+const PULL_REQUEST_ONLY_SKILLS = [
+  "stacked-pull-requests",
+  "split-into-pull-requests",
+  "write-pull-request-description",
+];
+
 // INVARIANT: every name is a directory of `skills/`, and every directory there is named by a job.
 export const JOB_SKILLS: Record<PiJob, readonly string[]> = {
-  pullRequest: [
-    "stacked-pull-requests",
-    "split-into-pull-requests",
-    "resolve-merge-conflicts",
-    "fix-ci-failures",
-    "review-before-committing",
-    "write-pull-request-description",
-    "remove-ai-slop",
-    "verify-changes",
-    "spec-from-request",
-    "plan-the-change",
-    "test-driven-development",
-    "systematic-debugging",
-    "ui-changes",
-    "database-migrations",
-    "api-design",
-    "performance",
-    "security-review",
-    "upgrade-dependencies",
-    "repair-flaky-tests",
-    "cover-untested-code",
-    "ffmpeg",
-  ],
+  pullRequest: PULL_REQUEST_SKILLS,
+  patch: PULL_REQUEST_SKILLS.filter(
+    (name) => !PULL_REQUEST_ONLY_SKILLS.includes(name),
+  ),
   investigation: [
     "systematic-debugging",
     "performance",

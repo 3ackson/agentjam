@@ -49,6 +49,9 @@ export const REPOSITORY = {
 
 export const USER = { id: 7, login: "alice", name: "Alice" };
 
+export const PATCH =
+  "From abc123 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Trim coupon codes\n";
+
 /**
  * Builds a stand-in for `CodingSandbox` whose pi run ends with `run` and leaves `files` behind.
  *
@@ -156,6 +159,10 @@ export const fakeSandbox = (
     commitCountSinceCheckout: vi.fn(async () => run.commitCount ?? 0),
     headSha: vi.fn(async () => "head123"),
     push: vi.fn(async () => "abc123"),
+    patch: vi.fn(
+      async (_maxBytes: number): Promise<Uint8Array<ArrayBuffer> | undefined> =>
+        Buffer.from(PATCH),
+    ),
     branchHead: vi.fn(async (_branch: string) => "head123"),
     pushBranch: vi.fn(
       async (_token: string, _branch: string, _pushedSha: string | undefined) =>

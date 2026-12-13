@@ -8,7 +8,7 @@ import {
   TEMPLATE_CPU_COUNT,
   TEMPLATE_MEMORY_MB,
 } from "../sandbox/constants.js";
-import type { DeliveryLabels } from "./types.js";
+import type { Delivery, DeliveryLabels } from "./types.js";
 
 export const AGENT_NAME = "coder";
 
@@ -123,6 +123,16 @@ export const PULL_REQUESTS_INFO_ARTIFACT_KEY = "pull-requests-info";
 export const REVIEW_ROUNDS_ARTIFACT_KEY = "review-rounds";
 
 export const ACCEPTANCE_ARTIFACT_KEY = "acceptance";
+
+export const PATCH_ARTIFACT_KEY = "patch";
+
+export const PATCH_ARTIFACT_NAME = "change.patch";
+
+export const UNCHANGED_OUTCOMES: Record<Delivery, string> = {
+  pullRequest:
+    "Finished without changing the repository, so no pull request was opened.",
+  patch: "Finished without changing the repository, so there is no patch.",
+};
 
 export const SCREENSHOT_ARTIFACT_KEY_PREFIX = "screenshot-";
 
