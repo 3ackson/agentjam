@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from agentjam import (
     TaskFailedError,
     open_skill_tool_names,
 )
+from tests.files import chart, notes
 from tests.helpers import FakeClock, default_skill, launch, with_run
 from tests.test_task_schedules import OPTED_OUT, connect_forum, propose_post
 from tests.tools import parse
@@ -27,12 +29,16 @@ TITLE_SCHEMA = {
 }
 
 
+Arguments = dict[str, Any] | Callable[[IncomingTask], dict[str, Any]]
+"""A tool call's arguments, or a function building them from the task."""
+
+
 class ToolScript:
     """A run that calls the task's open skill tools in order, keeping their names and each call's text, then completes."""
 
     def __init__(
         self,
-        *calls: tuple[str, dict[str, Any]],
+        *calls: tuple[str, Arguments],
         runnable_skills: list[str] | None = None,
     ) -> None:
         self.calls = calls
@@ -50,7 +56,8 @@ class ToolScript:
             return "Ran"
 
         for name, arguments in self.calls:
-            self.outputs.append((await tools[name].execute(arguments)).text)
+            given = arguments(task) if callable(arguments) else arguments
+            self.outputs.append((await tools[name].execute(given)).text)
 
         return "Done"
 
@@ -79,6 +86,28 @@ TRANSLATE = with_run(
     Skill(name="translate", description="Translate a text"),
     lambda task, agent: f"Translation of {task.text}",
 )
+
+
+async def inspect_files(task: IncomingTask, agent: Agent) -> str:
+    files = [
+        f"{file.name}: {(await file.read()).decode()}" for file in task.attachments
+    ]
+
+    return "\n".join(files) if files else "No files"
+
+
+INSPECT = with_run(
+    Skill(name="inspect", description="Lists the files it receives"), inspect_files
+)
+
+
+def inspect_with(attachments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Runs the inspect skill with run_skill, passing it `attachments` when set."""
+    return {
+        "skill": "inspect",
+        "task": "List your files",
+        **({} if attachments is None else {"attachments": attachments}),
+    }
 
 
 async def test_offers_only_the_tools_each_task_can_use() -> None:
@@ -155,6 +184,63 @@ async def test_leaves_run_skill_out_when_no_skill_is_runnable() -> None:
     await (await alice.propose("helper", "Plan a trip")).result()
 
     assert script.names == [["schedule_for_requester"]]
+
+
+async def test_run_skill_attaches_the_files_the_task_came_with_that_the_model_picks() -> (
+    None
+):
+    script = ToolScript(
+        (
+            "run_skill",
+            lambda task: inspect_with([{"fileId": task.attachments[1].id}]),
+        )
+    )
+    alice = await launch_helper(script, INSPECT)
+
+    task = await alice.propose(
+        "helper", "Inspect the notes", attachments=[chart, notes]
+    )
+    await task.result()
+
+    assert parse(script.outputs[0])["artifacts"][0]["text"] == "notes.csv: a,b\n1,2"
+
+
+async def test_refuses_to_run_skill_with_a_file_the_task_did_not_come_with() -> None:
+    script = ToolScript(("run_skill", inspect_with([{"fileId": "missing"}])))
+    alice = await launch_helper(script, INSPECT)
+
+    await (await alice.propose("helper", "Inspect", attachments=[notes])).result()
+
+    assert script.outputs == ['Error: The current task came with no file "missing"']
+
+
+async def test_runs_a_skill_with_no_files_when_run_skill_names_none() -> None:
+    script = ToolScript(("run_skill", inspect_with()))
+    alice = await launch_helper(script, INSPECT)
+
+    await (await alice.propose("helper", "Inspect", attachments=[notes])).result()
+
+    assert parse(script.outputs[0])["artifacts"][0]["text"] == "No files"
+
+
+async def test_describes_run_skills_attachments_to_the_model() -> None:
+    script = ToolScript()
+    alice = await launch_helper(script, INSPECT)
+
+    await (await alice.propose("helper", "Describe")).result()
+    run_skill = next(tool for tool in script.tools if tool.name == "run_skill")
+
+    assert "attachments" in run_skill.description
+    assert run_skill.input_schema["properties"]["attachments"]["type"] == [
+        "array",
+        "null",
+    ]
+    assert (
+        run_skill.input_schema["properties"]["attachments"]["items"]["properties"][
+            "fileId"
+        ]["type"]
+        == "string"
+    )
 
 
 async def test_refuses_a_runnable_skill_the_agent_lacks() -> None:

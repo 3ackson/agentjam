@@ -102,7 +102,7 @@ const researcher = await create({
 await researcher.connect(handlers);
 ```
 
-The skill `openSkill()` builds is the agent's default skill, which runs the tasks that name no skill, so requesters can hand the model open tasks without picking a skill first. Its tool loop can also run the agent's other skills as subtasks with `run_skill`, start schedules for the requester with `schedule_for_requester`, and return structured output when a requester asks for it. Pass `runnableSkills` to limit which skills `run_skill` offers. A model loop of your own gets the same tools from `agent.getOpenSkillTools(task)`, and the structured output from `setStructuredOutput(task, answer, model)`.
+The skill `openSkill()` builds is the agent's default skill, which runs the tasks that name no skill, so requesters can hand the model open tasks without picking a skill first. Its tool loop can also run the agent's other skills as subtasks with `run_skill`, handing them files the task came with through its `attachments`, start schedules for the requester with `schedule_for_requester`, and return structured output when a requester asks for it. Pass `runnableSkills` to limit which skills `run_skill` offers. A model loop of your own gets the same tools from `agent.getOpenSkillTools(task)`, and the structured output from `setStructuredOutput(task, answer, model)`.
 
 ### Discover and delegate
 

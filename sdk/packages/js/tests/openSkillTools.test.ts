@@ -12,6 +12,7 @@ import {
   MemoryRelay,
   setStructuredOutput,
 } from "../src/index.js";
+import { chart, notes } from "./files.js";
 import { launch } from "./helpers.js";
 
 const greetingSchema: JsonSchema = {
@@ -30,6 +31,20 @@ const whisper = {
   name: "whisper",
   description: "Whispers text",
   perform: (task: IncomingTask) => task.text.toLowerCase(),
+} satisfies ProfileSkill;
+
+const inspect = {
+  name: "inspect",
+  description: "Lists the files it receives",
+  perform: async (task: IncomingTask) => {
+    const files = await Promise.all(
+      task.attachments.map(
+        async (file) => `${file.name}: ${await file.text()}`,
+      ),
+    );
+
+    return files.length > 0 ? files.join("\n") : "No files";
+  },
 } satisfies ProfileSkill;
 
 const findTool = (tools: NetworkTool[], name: string) => {
@@ -58,11 +73,26 @@ const setup = async (
       },
       shout,
       whisper,
+      inspect,
     ],
   });
 
   return launch({ name: "alice", network });
 };
+
+/** Runs the inspect skill with run_skill, passing it `attachments` built from the task's files. */
+const inspectWith =
+  (attachments?: (task: IncomingTask) => unknown) =>
+  async (tools: NetworkTool[], task: IncomingTask) => {
+    const run = findTool(tools, "run_skill");
+    const { text } = await run.execute({
+      skill: "inspect",
+      task: "List your files",
+      ...(attachments && { attachments: attachments(task) }),
+    });
+
+    return text;
+  };
 
 describe("getOpenSkillTools", () => {
   it("gives a loop of the agent's own run_skill and schedule_for_requester", async () => {
@@ -165,6 +195,69 @@ describe("getOpenSkillTools", () => {
     await expect(task.result()).rejects.toThrow(
       'The "open" skill is the agent\'s default, which run_skill never runs',
     );
+  });
+
+  it("lets run_skill attach the files the task came with that the model picks", async () => {
+    const alice = await setup(
+      inspectWith((task) => [{ fileId: task.attachments[1]?.id }]),
+    );
+
+    const task = await alice.propose("shouter", "Inspect the notes", {
+      attachments: [chart, notes],
+    });
+    const [result] = await task.result();
+
+    expect(result).toMatchObject({
+      text: expect.stringContaining('"text":"notes.csv: a,b\\n1,2"'),
+    });
+  });
+
+  it("refuses to run_skill with a file the task didn't come with, so the model can correct it", async () => {
+    const alice = await setup(inspectWith(() => [{ fileId: "missing" }]));
+
+    const task = await alice.propose("shouter", "Inspect", {
+      attachments: [notes],
+    });
+    const [result] = await task.result();
+
+    expect(result).toMatchObject({
+      text: 'Error: The current task came with no file "missing"',
+    });
+  });
+
+  it("runs a skill with no files when run_skill names none", async () => {
+    const alice = await setup(inspectWith());
+
+    const task = await alice.propose("shouter", "Inspect", {
+      attachments: [notes],
+    });
+    const [result] = await task.result();
+
+    expect(result).toMatchObject({
+      text: expect.stringContaining('"text":"No files"'),
+    });
+  });
+
+  it("describes run_skill's attachments to the model", async () => {
+    const tools: NetworkTool[] = [];
+    const alice = await setup(async (offered) => {
+      tools.push(...offered);
+
+      return "Done";
+    });
+
+    await (await alice.propose("shouter", "Describe")).result();
+    const run = findTool(tools, "run_skill");
+
+    expect(run.description).toContain("attachments");
+    expect(run.inputSchema).toMatchObject({
+      properties: {
+        attachments: {
+          type: ["array", "null"],
+          items: { properties: { fileId: { type: "string" } } },
+        },
+      },
+    });
   });
 
   it("refuses a runnable skill the agent doesn't have", async () => {

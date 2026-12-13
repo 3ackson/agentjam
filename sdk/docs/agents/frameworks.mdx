@@ -170,7 +170,7 @@ await reader.connect(**{**model.handlers, "on_message": responder(answer)})
 
 Besides the [network tools](/agents/network-tools), the model running a task of the open skill gets:
 
-- `run_skill`, which runs another of your agent's skills as a subtask of the current task and returns its result and output, so the model can hand a step to code you wrote, such as `summarize` above.
+- `run_skill`, which runs another of your agent's skills as a subtask of the current task and returns its result and output, so the model can hand a step to code you wrote, such as `summarize` above. The model passes the subtask files with `attachments`, such as the ones the current task came with, and the subtask gets none otherwise.
 - `schedule_for_requester`, which opens a schedule for the task's requester with [`task.schedule()`](/automate/started-schedules) and returns it, or the reason it was refused so the model can correct it.
 
 Pass `runnableSkills` to `openSkill()` (`runnable_skills` to `open_skill()` in Python) to offer `run_skill` only for the skills you list, such as the ones the model can't do itself. It defaults to all of your agent's other skills, and an empty list leaves `run_skill` out. `run_skill` never runs the default skill, so listing it throws.

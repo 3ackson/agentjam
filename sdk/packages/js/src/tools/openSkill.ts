@@ -2,9 +2,16 @@ import type { OpenSkillToolOptions } from "../agent.js";
 import { AgentJamError } from "../errors.js";
 import type { IncomingTask } from "../tasks/incoming.js";
 import type { SkillCard } from "../types.js";
-import { choice, objectSchema, optionalObject, required } from "./inputs.js";
+import {
+  choice,
+  objectSchema,
+  optionalFileList,
+  optionalObject,
+  required,
+} from "./inputs.js";
 import { readScheduleOptions, scheduleFields } from "./schedules.js";
 import {
+  attachmentsField,
   type NetworkTool,
   networkTool,
   type Peer,
@@ -27,7 +34,7 @@ const createRunSkillTool = (
 
   return networkTool({
     name: "run_skill",
-    description: `Run one of your own skills as a separate task of the current one and wait for it to finish. Returns the taskId, the text it produced, a description of any files, which you can forward, and its structured output. When the skill lists an inputSchema, also pass input matching it. Your skills: ${JSON.stringify(skills.map(describeSkill))}`,
+    description: `Run one of your own skills as a separate task of the current one and wait for it to finish. Returns the taskId, the text it produced, a description of any files, which you can forward, and its structured output. When the skill lists an inputSchema, also pass input matching it. Pass attachments to hand it files, such as the ones the current task came with, since it receives none otherwise. Your skills: ${JSON.stringify(skills.map(describeSkill))}`,
     inputSchema: objectSchema(
       {
         skill: {
@@ -40,12 +47,16 @@ const createRunSkillTool = (
       {
         input:
           "The skill's structured input, as JSON text of an object matching its inputSchema",
+        attachments: attachmentsField,
       },
     ),
     run: async (input, signal) => {
       const task = await peer.propose(peer.name, required(input, "task"), {
         skill: choice(required(input, "skill"), "skill", names),
         input: optionalObject(input, "input"),
+        attachments: shelf.findAttachments(
+          optionalFileList(input, "attachments"),
+        ),
         signal,
       });
 

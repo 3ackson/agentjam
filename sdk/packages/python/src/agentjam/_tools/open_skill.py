@@ -10,6 +10,7 @@ from agentjam._tools.inputs import (
     construct_object_schema,
     read_choice,
     read_optional_date,
+    read_optional_files,
     read_optional_number,
     read_optional_object,
     read_optional_string,
@@ -22,7 +23,13 @@ from agentjam._tools.schedules import (
     read_cadence,
     read_follow_up,
 )
-from agentjam._tools.shared import ArtifactShelf, NetworkTool, Peer, settle_task
+from agentjam._tools.shared import (
+    ATTACHMENTS_FIELD,
+    ArtifactShelf,
+    NetworkTool,
+    Peer,
+    settle_task,
+)
 from agentjam._types import SkillCard
 from agentjam._utils import encode_json, omit_none, spawn
 
@@ -54,6 +61,9 @@ class OpenSkillToolkit:
             read_string(arguments, "task"),
             skill=read_choice(read_string(arguments, "skill"), "skill", self._runnable),
             input=read_optional_object(arguments, "input"),
+            attachments=self._shelf.find_attachments(
+                read_optional_files(arguments, "attachments")
+            ),
         )
 
         try:
@@ -161,7 +171,7 @@ def create_open_skill_tools(
         tools.append(
             NetworkTool(
                 name="run_skill",
-                description=f"Run one of your own skills as a separate task of the current one and wait for it to finish. Returns the taskId, the text it produced, a description of any files, which you can forward, and its structured output. When the skill lists an inputSchema, also pass input matching it. Your skills: {listed}",
+                description=f"Run one of your own skills as a separate task of the current one and wait for it to finish. Returns the taskId, the text it produced, a description of any files, which you can forward, and its structured output. When the skill lists an inputSchema, also pass input matching it. Pass attachments to hand it files, such as the ones the current task came with, since it receives none otherwise. Your skills: {listed}",
                 input_schema=construct_object_schema(
                     {
                         "skill": TypedField(
@@ -171,6 +181,7 @@ def create_open_skill_tools(
                     },
                     {
                         "input": "The skill's structured input, as JSON text of an object matching its inputSchema",
+                        "attachments": ATTACHMENTS_FIELD,
                     },
                 ),
                 run=toolkit.run_skill,
