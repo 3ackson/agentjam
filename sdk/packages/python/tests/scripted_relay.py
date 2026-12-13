@@ -30,7 +30,6 @@ from agentjam._relay.grants import OAuthChannel
 from agentjam._relay.memory import MemoryConnection, MemoryCredentials
 from agentjam._relay.sessions import Member
 from agentjam._signals import Signal
-from agentjam._subscriptions import construct_subscription_id
 from agentjam._types import AgentQuery, HistoryPage, HistoryQuery
 from agentjam._utils import create_id, spawn
 from tests.gateway import FakeGateway
@@ -164,18 +163,17 @@ class ScriptedRelay(MemoryRelay):
             self._deliver_to(ending, to)
 
     def withhold_next_start(self) -> None:
-        """Keeps the executor from hearing that the next schedule the relay starts, such as a subscription, started."""
+        """Keeps the executor from hearing that the next schedule the relay starts, such as one a task started, started."""
         self._is_withholding_start = True
 
-    def refuse_subscription(self, parties: TaskParties) -> None:
-        """Tells the executor that the network couldn't start the subscription that the completed task started."""
-        schedule_id = construct_subscription_id(parties.task_id)
+    def refuse_started(self, parties: TaskParties, schedule_id: str) -> None:
+        """Tells the executor that the network couldn't start a schedule that the completed task started."""
         ending = ScheduleEndEnvelope(
             id=f"{schedule_id}:end",
             sender=parties.requester,
             to=parties.executor,
             schedule_id=schedule_id,
-            reason="The network couldn't start the subscription",
+            reason="The network couldn't start the schedule",
             code="subscription_refused",
         )
 

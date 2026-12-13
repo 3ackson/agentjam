@@ -56,6 +56,7 @@ from agentjam._types import (
     TriggerCard,
     TriggerChoice,
 )
+from tests.helpers import OPEN_CARD
 
 DAILY = Cron(expression="0 9 * * *")
 
@@ -84,7 +85,11 @@ class Joined:
 
 
 def card(name: str, skills: list[SkillCard] | None = None) -> AgentCard:
-    return AgentCard(name=name, description=f"The {name} agent", skills=skills or [])
+    return AgentCard(
+        name=name,
+        description=f"The {name} agent",
+        skills=[OPEN_CARD] if skills is None else skills,
+    )
 
 
 async def join(relay: MemoryRelay, agent: AgentCard) -> Joined:

@@ -4,9 +4,9 @@ import contextlib
 import inspect
 import json
 from collections.abc import AsyncIterable, Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any, TypeVar, Unpack
+from typing import Any, TypeAlias, TypeVar, Unpack
 
 from agentjam import (
     Agent,
@@ -21,6 +21,7 @@ from agentjam import (
     IncomingTask,
     MemoryRelay,
     MessageReply,
+    ModelAdapter,
     ProfileUpdate,
     Relay,
     SessionEvents,
@@ -28,6 +29,7 @@ from agentjam import (
     Skill,
     SkillCard,
     StoredAgent,
+    TaskOutput,
     TaskPage,
     TaskQuery,
     Visibility,
@@ -52,6 +54,10 @@ from agentjam._utils import spawn
 T = TypeVar("T")
 
 ComputeNextRun = Callable[[Cron, datetime], datetime | None]
+
+Run: TypeAlias = Callable[[IncomingTask, Agent], Awaitable[TaskOutput] | TaskOutput]
+
+OPEN_CARD = SkillCard(name="open", description="Runs any task", default=True)
 
 POLL_INTERVAL = 0.005
 POLL_ATTEMPTS = 200
@@ -130,6 +136,27 @@ class AnyString:
         return isinstance(other, str)
 
 
+def with_run(skill: Skill, run: Run) -> Skill:
+    """Returns `skill` performing each task with `run`, which receives the task and the agent running it."""
+    return replace(skill, perform=lambda task, context: run(task, context.agent))
+
+
+def default_skill(run: Run, **details: Any) -> Skill:
+    """Returns an "open" default skill performing each task with `run`, which receives the task and the agent."""
+    return with_run(
+        Skill(name="open", description="Runs any task", default=True, **details), run
+    )
+
+
+def construct_options(
+    adapter: ModelAdapter, **options: Unpack[ConnectOptions]
+) -> ConnectOptions:
+    """Returns the options connecting an agent run by `adapter`, with its handlers and default skill, plus `options`."""
+    skill = adapter.open_skill(description="Runs any task")
+
+    return ConnectOptions(**adapter.handlers, skills=[skill], **options)
+
+
 def card(name: str, skills: list[SkillCard] | None = None) -> AgentCard:
     return AgentCard(name=name, description=f"The {name} agent", skills=skills or [])
 
@@ -162,12 +189,12 @@ async def drain(iterable: AsyncIterable[T], into: list[T]) -> None:
 async def launch(
     name: str,
     *,
-    network: Relay | None = None,
+    network: Relay,
     description: str | None = None,
     visibility: Visibility | None = None,
     **options: Unpack[ConnectOptions],
 ) -> Agent:
-    """Creates the agent with its profile, then connects it with the rest of `options`."""
+    """Creates the agent with its profile on `network`, then connects it with the rest of `options`."""
     skills = options.get("skills", [])
     profiles = [skill for skill in skills if isinstance(skill, Skill)]
     assert len(profiles) == len(skills), "launch() creates agents from full Skills"
@@ -224,7 +251,7 @@ async def ask_requester(
 
         return "Done"
 
-    await launch("designer", network=network, on_task=perform)
+    await launch("designer", network=network, skills=[default_skill(perform)])
     alice = await launch("alice", network=network, **requester)
     task = await alice.propose("designer", "Design a logo")
     await task.result()

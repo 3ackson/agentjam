@@ -13,6 +13,7 @@ from agentjam._errors import (
     MessagesNotAcceptedError,
     PaymentRequiredError,
     PaymentRequiredReason,
+    RateLimitedError,
     ReassignedError,
     SkillRequiredError,
     TaskCommittedError,
@@ -72,6 +73,7 @@ FailureCode = Literal[
     "reassigned",
     "committed",
     "uncovered_cost",
+    "rate_limited",
     "internal",
 ]
 
@@ -177,6 +179,7 @@ class FailedFrame(WireModel):
     reason: str | None = None
     setup_url: str | None = None
     required_cents: int | float | None = None
+    retry_after_ms: float | None = None
 
 
 class FoundFrame(WireModel):
@@ -432,6 +435,12 @@ def construct_failure_error(
             code = cast(LimitCode, failure.reason)
 
             return UncoveredCostError(failure.message, failure.required_cents, code)
+
+        case "rate_limited":
+            if to is None or failure.retry_after_ms is None:
+                return generic
+
+            return RateLimitedError(to, failure.message, failure.retry_after_ms)
 
         case "invalid_frame" | "forbidden" | "conflict" | "internal":
             return generic

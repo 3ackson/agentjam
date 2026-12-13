@@ -18,7 +18,6 @@ from agentjam import (
     TaskFailedError,
     create,
 )
-from agentjam._agent_options import OnTask
 from agentjam._protocol import (
     AcceptEnvelope,
     ArtifactEnvelope,
@@ -37,6 +36,8 @@ from tests.helpers import (
     ExtendedConnection,
     FakeClock,
     ManualRelay,
+    Run,
+    default_skill,
     deliver_soon,
     forever,
     launch,
@@ -44,6 +45,7 @@ from tests.helpers import (
     list_texts,
     sleep,
     wait_until,
+    with_run,
 )
 
 TRANSLATE = Skill(name="translate", description="Translates a text", resumable=True)
@@ -60,7 +62,7 @@ async def hold_forever(task: IncomingTask, agent: Agent) -> None:
 class TaskRecorder:
     """Records each task it's handed, then answers it through `handle`."""
 
-    def __init__(self, handle: OnTask) -> None:
+    def __init__(self, handle: Run) -> None:
         self.tasks: list[IncomingTask] = []
         self._handle = handle
 
@@ -147,15 +149,14 @@ class LaunchedBob:
         return [draft.type for draft in self.relay.sent]
 
 
-async def launch_bob(on_task: OnTask) -> LaunchedBob:
-    """Connects "bob" with a resumable skill to a relay the test drives by hand."""
+async def launch_bob(run: Run) -> LaunchedBob:
+    """Connects "bob" with a resumable skill and a default one, both running `run`, to a relay the test drives by hand."""
     relay = ReassigningRelay()
     errors: list[Exception] = []
     bob = await launch(
         "bob",
         network=relay,
-        skills=[TRANSLATE],
-        on_task=on_task,
+        skills=[with_run(TRANSLATE, run), default_skill(run)],
         on_error=errors.append,
     )
 
@@ -195,28 +196,28 @@ async def test_numbers_a_fresh_tasks_first_attempt_1() -> None:
 
 
 async def test_ignores_a_repeat_of_an_attempt_its_already_running() -> None:
-    on_task = TaskRecorder(hold_forever)
-    launched_bob = await launch_bob(on_task)
+    recorder = TaskRecorder(hold_forever)
+    launched_bob = await launch_bob(recorder)
 
     deliver_soon(launched_bob.relay, construct_resumed())
     deliver_soon(launched_bob.relay, construct_resumed())
     await sleep(0.01)
 
-    assert len(on_task.tasks) == 1
+    assert len(recorder.tasks) == 1
 
 
 async def test_abandons_an_older_attempt_for_a_later_one_aborting_it_as_reassigned() -> (
     None
 ):
-    on_task = TaskRecorder(hold_forever)
-    launched_bob = await launch_bob(on_task)
+    recorder = TaskRecorder(hold_forever)
+    launched_bob = await launch_bob(recorder)
 
     deliver_soon(launched_bob.relay, construct_resumed())
-    await wait_until(lambda: len(on_task.tasks) == 1)
+    await wait_until(lambda: len(recorder.tasks) == 1)
     deliver_soon(launched_bob.relay, construct_resumed(attempt=3))
-    await wait_until(lambda: len(on_task.tasks) == 2)
+    await wait_until(lambda: len(recorder.tasks) == 2)
 
-    older, later = on_task.tasks
+    older, later = recorder.tasks
     assert isinstance(older.cancellation, ReassignedError)
     assert later.attempt == 3
 
@@ -317,43 +318,43 @@ async def test_runs_a_resumed_run_as_its_attempt_following_the_tasks_it_delegate
 async def test_abandons_the_fresh_run_its_running_for_the_resumed_one_aborting_it_as_reassigned() -> (
     None
 ):
-    on_task = TaskRecorder(hold_forever)
-    launched_bob = await launch_bob(on_task)
+    recorder = TaskRecorder(hold_forever)
+    launched_bob = await launch_bob(recorder)
 
     deliver_soon(launched_bob.relay, construct_recurred())
-    await wait_until(lambda: len(on_task.tasks) == 1)
+    await wait_until(lambda: len(recorder.tasks) == 1)
     deliver_soon(launched_bob.relay, construct_recurred(resumed=True, attempt=2))
-    await wait_until(lambda: len(on_task.tasks) == 2)
+    await wait_until(lambda: len(recorder.tasks) == 2)
 
-    fresh, resumed = on_task.tasks
+    fresh, resumed = recorder.tasks
     assert fresh.attempt == 1
     assert isinstance(fresh.cancellation, ReassignedError)
     assert (resumed.attempt, resumed.resumed) == (2, True)
 
 
 async def test_ignores_a_repeat_of_a_resumed_runs_attempt_its_already_running() -> None:
-    on_task = TaskRecorder(hold_forever)
-    launched_bob = await launch_bob(on_task)
+    recorder = TaskRecorder(hold_forever)
+    launched_bob = await launch_bob(recorder)
 
     deliver_soon(launched_bob.relay, construct_recurred(resumed=True, attempt=2))
     deliver_soon(launched_bob.relay, construct_recurred(resumed=True, attempt=2))
     await sleep(0.01)
 
-    assert len(on_task.tasks) == 1
+    assert len(recorder.tasks) == 1
 
 
 async def test_leaves_a_run_of_a_resumable_skill_for_another_session_when_it_closes() -> (
     None
 ):
-    on_task = TaskRecorder(hold_forever)
-    launched_bob = await launch_bob(on_task)
+    recorder = TaskRecorder(hold_forever)
+    launched_bob = await launch_bob(recorder)
     deliver_soon(launched_bob.relay, construct_recurred())
-    await wait_until(lambda: len(on_task.tasks) == 1)
+    await wait_until(lambda: len(recorder.tasks) == 1)
 
     await launched_bob.bob.close()
 
     assert "task.fail" not in launched_bob.list_types()
-    assert on_task.tasks[0].handed_over
+    assert recorder.tasks[0].handed_over
 
 
 async def test_aborts_a_task_as_reassigned_once_the_relay_refuses_its_update() -> None:
@@ -465,15 +466,15 @@ async def test_aborts_a_fresh_task_the_same_way_once_it_moved() -> None:
 
 
 async def test_handed_over_is_set_on_an_attempt_a_later_one_replaced() -> None:
-    on_task = TaskRecorder(hold_forever)
-    launched_bob = await launch_bob(on_task)
+    recorder = TaskRecorder(hold_forever)
+    launched_bob = await launch_bob(recorder)
 
     deliver_soon(launched_bob.relay, construct_resumed())
-    await wait_until(lambda: len(on_task.tasks) == 1)
+    await wait_until(lambda: len(recorder.tasks) == 1)
     deliver_soon(launched_bob.relay, construct_resumed(attempt=3))
-    await wait_until(lambda: len(on_task.tasks) == 2)
+    await wait_until(lambda: len(recorder.tasks) == 2)
 
-    assert [task.handed_over for task in on_task.tasks] == [True, False]
+    assert [task.handed_over for task in recorder.tasks] == [True, False]
 
 
 async def test_handed_over_is_set_by_finally_on_a_resumable_task_close_leaves() -> None:
@@ -539,11 +540,13 @@ async def test_handed_over_stays_unset_on_a_canceled_task() -> None:
 
 
 async def connect_bob(
-    network: MemoryRelay, on_task: OnTask, skill: Skill = TRANSLATE
+    network: MemoryRelay, run: Run, skill: Skill = TRANSLATE
 ) -> Agent:
-    """Connects another session of "bob", with resumable `skill`, creating the agent if it doesn't exist yet."""
-    handle = await create("bob", skills=[skill], network=network, upsert=True)
-    bob = await handle.connect(on_task=on_task)
+    """Connects another session of "bob", with resumable `skill` running `run`, creating the agent if it doesn't exist yet."""
+    handle = await create(
+        "bob", skills=[with_run(skill, run)], network=network, upsert=True
+    )
+    bob = await handle.connect()
     launched.append(bob)
 
     return bob
@@ -697,7 +700,7 @@ async def test_memory_relay_fails_a_task_whose_skill_isnt_resumable_once_its_ses
         started.set()
         await forever()
 
-    first = await launch("bob", network=network, on_task=hold)
+    first = await launch("bob", network=network, skills=[default_skill(hold)])
     alice = await launch("alice", network=network)
 
     task = await alice.propose("bob", "Proofread")

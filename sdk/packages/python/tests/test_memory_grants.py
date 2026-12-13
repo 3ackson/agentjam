@@ -22,7 +22,7 @@ from agentjam._protocol import ConnectedAccount
 from agentjam._types import Account, ConnectionHolder
 from agentjam.google import google_connection
 from tests.credentials import read_text
-from tests.helpers import construct_id_token, launch, wait_until
+from tests.helpers import construct_id_token, launch, wait_until, with_run
 
 GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
 
@@ -127,7 +127,7 @@ async def setup(
     skill = Skill(
         name="inbox", description="Summarizes your inbox", connections=[connection]
     )
-    inbox = await launch("inbox", network=relay, skills=[skill], on_task=reply)
+    inbox = await launch("inbox", network=relay, skills=[with_run(skill, reply)])
     requester = await launch("alice", network=relay, on_action_required=consent)
 
     return Setup(connection, inbox, requester, requests, started)

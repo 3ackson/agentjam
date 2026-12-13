@@ -31,7 +31,14 @@ from agentjam import (
 )
 from agentjam._protocol import RecappedArtifactRef, TaskRecapRef
 from agentjam._types import HistoryQuery, RecappedText, TaskStatus
-from tests.helpers import launch, sleep, start_first_runs_right_away, wait_until
+from tests.helpers import (
+    default_skill,
+    launch,
+    sleep,
+    start_first_runs_right_away,
+    wait_until,
+    with_run,
+)
 from tests.scripted_relay import ScriptedRelay
 
 PAGE = HistoryPage(
@@ -93,7 +100,7 @@ async def test_history_lists_the_relays_page_of_the_tasks_before_this_one_for_re
 
     network.history = answer_history
     network.recall = answer_recall
-    await launch("designer", network=network, on_task=design)
+    await launch("designer", network=network, skills=[default_skill(design)])
 
     alice = await launch("alice", network=network)
     task = await alice.propose("designer", "List logos")
@@ -182,9 +189,8 @@ async def test_memory_relay_lists_the_ended_one_offs_of_the_skill_for_the_same_h
     await launch(
         "designer",
         network=network,
-        skills=[LOGO, ICON],
+        skills=[with_run(LOGO, design), with_run(ICON, design)],
         on_proposal=screen,
-        on_task=design,
     )
     alice = await launch("alice", network=network)
     bob = await launch("bob", network=network)
@@ -225,7 +231,7 @@ async def test_memory_relay_lists_the_ended_runs_of_the_schedule_which_last_run_
         return "Done"
 
     await launch(
-        "reporter", network=network, skills=[construct_watch(fires)], on_task=report
+        "reporter", network=network, skills=[with_run(construct_watch(fires), report)]
     )
     alice = await launch("alice", network=network)
     schedule = await alice.schedule(
@@ -265,7 +271,7 @@ async def test_memory_relay_pages_through_the_history_with_each_pages_cursor() -
 
         return "Done"
 
-    await launch("designer", network=network, skills=[LOGO], on_task=design)
+    await launch("designer", network=network, skills=[with_run(LOGO, design)])
     alice = await launch("alice", network=network)
     older = await design_logo(alice, "Older")
     newer = await design_logo(alice, "Newer")
@@ -280,7 +286,9 @@ async def test_memory_relay_pages_through_the_history_with_each_pages_cursor() -
 async def test_memory_relay_refuses_to_recall_a_task_the_agent_didnt_run() -> None:
     network = MemoryRelay()
     await launch(
-        "designer", network=network, skills=[LOGO], on_task=lambda task, agent: "Logo"
+        "designer",
+        network=network,
+        skills=[with_run(LOGO, lambda task, agent: "Logo")],
     )
     alice = await launch("alice", network=network)
     intruder = await launch("intruder", network=network)
@@ -313,7 +321,7 @@ async def recall_last_run(
     async def report(task: IncomingTask, agent: Agent) -> None:
         recalled.set_result(await task.last_run())
 
-    await launch("reporter", network=network, on_task=report)
+    await launch("reporter", network=network, skills=[default_skill(report)])
     alice = await launch("alice", network=network)
     if not scheduled:
         await (await alice.propose("reporter", "Weekly digest")).result()

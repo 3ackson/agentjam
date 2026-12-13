@@ -65,7 +65,7 @@ async def test_are_left_out_of_the_skills_a_proposal_naming_none_picks_from() ->
     assert bob.check_proposal(
         Proposal(sender="alice", principal="guest:alice", text="Audit")
     ) == reject(
-        '"bob" charges for its skills, so propose again with skill set to one of: "report" (Reports on the books)'
+        '"bob" takes no open tasks, so propose again with skill set to one of: "report" (Reports on the books)'
     )
 
 

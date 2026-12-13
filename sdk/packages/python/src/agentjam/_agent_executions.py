@@ -12,11 +12,11 @@ from agentjam._agent_options import (
     AttachedReply,
     ForwardSettings,
     OnMessage,
-    OnTask,
     OnTaskEnded,
     OnTaskStarted,
     ReplyOutput,
 )
+from agentjam._agent_scheduling import TaskScheduler
 from agentjam._agent_support import (
     DEDUPE_WINDOW,
     STEERED,
@@ -63,9 +63,8 @@ from agentjam._protocol import (
 )
 from agentjam._recaps import recap_from_wire
 from agentjam._relay.base import Draft
-from agentjam._requests import describe_failure
+from agentjam._requests import Requester, describe_failure
 from agentjam._signals import Signal
-from agentjam._subscriptions import construct_subscription_id
 from agentjam._tasks.incoming import (
     ExecutionLink,
     ParsedInput,
@@ -142,9 +141,9 @@ class Executions:
         judge: ProposalJudge,
         access: AccessBroker,
         delegations: Delegations,
+        requests: Requester,
         skills: Sequence[SkillHandler[Any, Any, Any]],
         context: SkillContext[Any],
-        on_task: OnTask | None,
         on_task_started: OnTaskStarted | None,
         on_task_ended: OnTaskEnded | None,
         on_message: OnMessage | None,
@@ -155,11 +154,11 @@ class Executions:
         self._judge = judge
         self._access = access
         self._delegations = delegations
+        self._requests = requests
         self._performs = {
             skill.name: skill.perform for skill in skills if skill.perform is not None
         }
         self._context = context
-        self._on_task = on_task
         self._on_task_started = on_task_started
         self._on_task_ended = on_task_ended
         self._on_message = on_message
@@ -256,6 +255,7 @@ class Executions:
 
     async def consider(self, proposal: ProposeEnvelope) -> None:
         """Answers a proposal, then runs the task it accepted, returning once the task ends."""
+        proposal = self._stamp_default_skill(proposal)
         id = compute_key(proposal.sender, proposal.id)
         holder = ConnectionHolder(requester=proposal.sender, id=proposal.id)
 
@@ -289,6 +289,7 @@ class Executions:
 
             return
 
+        scheduler = self._construct_scheduler(proposal)
         task = TaskExecution(
             TaskDetails(
                 id=proposal.id,
@@ -298,6 +299,7 @@ class Executions:
                 skill=proposal.skill,
                 input=proposal.input,
                 parsed_input=judgment.parsed_input,
+                output_schema=proposal.output_schema,
                 attachments=judgment.attachments,
                 previous=(
                     None
@@ -315,17 +317,17 @@ class Executions:
                 is_self=proposal.sender == self._agent.name,
                 held_cents=proposal.held_cents,
                 resumable=not proposal.prepare and self._is_resumable(proposal.skill),
-                subscribed_trigger=self._find_subscribed_trigger(proposal.skill),
-                is_opted_out=proposal.subscribe is False,
+                is_preparation=bool(proposal.prepare),
+                is_opted_out=proposal.schedules is False,
                 access=self._access.construct_access(proposal.skill, holder),
             ),
-            self._construct_link(proposal, holder),
+            self._construct_link(proposal, holder, scheduler),
         )
 
         def clean_up() -> None:
             self._verdicts.forget(id, remembered.response)
             self._access.readiness.forget(holder)
-            self._release(id, task, holder)
+            self._release(id, task, holder, scheduler)
 
         self._incoming[id] = task
         self._access.readiness.expect(holder, list_own_providers(judgment.verdict))
@@ -396,6 +398,7 @@ class Executions:
         if not self._claim_attempt(id, parent, attempt, proposal.children or []):
             return
 
+        scheduler = self._construct_scheduler(proposal)
         task = TaskExecution(
             TaskDetails(
                 id=proposal.id,
@@ -405,6 +408,7 @@ class Executions:
                 skill=proposal.skill,
                 input=proposal.input,
                 parsed_input=received.parsed_input,
+                output_schema=proposal.output_schema,
                 attachments=received.attachments,
                 attempt=attempt,
                 price=self._find_price(proposal.skill, proposal.sender),
@@ -412,17 +416,16 @@ class Executions:
                 is_self=proposal.sender == self._agent.name,
                 held_cents=proposal.held_cents,
                 resumable=True,
-                subscribed_trigger=self._find_subscribed_trigger(proposal.skill),
-                is_opted_out=proposal.subscribe is False,
+                is_opted_out=proposal.schedules is False,
                 access=self._access.construct_access(proposal.skill, holder),
             ),
-            self._construct_link(proposal, holder),
+            self._construct_link(proposal, holder, scheduler),
         )
 
         self._incoming[id] = task
         await self._execute_skill(
             task,
-            lambda: self._release(id, task, holder),
+            lambda: self._release(id, task, holder, scheduler),
             self._construct_preparation(received),
         )
 
@@ -530,6 +533,7 @@ class Executions:
                 skill=recur.skill,
                 input=recur.input,
                 parsed_input=received.parsed_input,
+                output_schema=recur.output_schema,
                 attachments=received.attachments,
                 schedule_id=recur.schedule_id,
                 run=recur.run,
@@ -663,18 +667,30 @@ class Executions:
 
     async def _run_task(self, task: TaskExecution) -> TaskOutput:
         perform = None if task.skill is None else self._performs.get(task.skill)
-        if perform is not None:
-            return await resolve_value(perform(task, self._context))
+        if perform is None:
+            raise AgentJamError(
+                f'"{self._agent.name}" does not run the "{task.skill}" skill'
+            )
 
-        if self._on_task is None:
-            return None
+        return await resolve_value(perform(task, self._context))
 
-        return await resolve_value(self._on_task(task, self._agent))
+    def _construct_scheduler(self, proposal: ProposeEnvelope) -> TaskScheduler:
+        return TaskScheduler(
+            proposal,
+            judge=self._judge,
+            requests=self._requests,
+            access=self._access,
+            stamp=self._stamp_default_skill,
+        )
 
     def _construct_link(
-        self, envelope: ProposeEnvelope | RecurEnvelope, holder: ConnectionHolder
+        self,
+        envelope: ProposeEnvelope | RecurEnvelope,
+        holder: ConnectionHolder,
+        scheduler: TaskScheduler | None = None,
     ) -> ExecutionLink:
-        """Builds how a task reaches the network, where `holder` holds its connections, which is its schedule for a run."""
+        """Builds how a task reaches the network, where `holder` holds its connections, which is its schedule for a run.
+        Only a one-off task has a `scheduler`, to start schedules for its requester."""
         requester = envelope.sender
         task_id = (
             envelope.id if isinstance(envelope, ProposeEnvelope) else envelope.task_id
@@ -694,9 +710,9 @@ class Executions:
             return await self._link.list_history(anchor, query)
 
         return ExecutionLink(
-            post=self._post_for_task(envelope.skill, holder)
-            if isinstance(envelope, ProposeEnvelope)
-            else self._link.post,
+            post=self._link.post
+            if scheduler is None
+            else self._post_for_task(envelope.skill, holder, scheduler),
             send=self._link.construct_sender(requester, task_id),
             upload=self._link.upload,
             prepare=prepare,
@@ -708,35 +724,36 @@ class Executions:
             reconnect=self._access.construct_reconnector(
                 envelope.skill, grant, task_id
             ),
+            optional=self._access.list_optional_providers(envelope.skill),
+            connect=self._access.construct_connector(envelope.skill, grant, task_id),
+            schedule=None if scheduler is None else scheduler.schedule,
         )
 
     def _post_for_task(
-        self, skill: str | None, task: ConnectionHolder
+        self, skill: str | None, task: ConnectionHolder, scheduler: TaskScheduler
     ) -> Callable[[Draft], Awaitable[None]]:
-        """Posts for a one-off task, handing its accounts over to the subscription its completion starts before sending it."""
+        """Posts for a one-off task, handing the accounts it shares with each schedule it opened over to that schedule
+        before sending its completion."""
 
         async def post(draft: Draft) -> None:
-            if not isinstance(draft, CompleteEnvelope) or draft.subscription is None:
+            if not isinstance(draft, CompleteEnvelope) or not scheduler.opened:
                 await self._link.post(draft)
 
                 return
 
-            subscription = ConnectionHolder(
-                requester=task.requester, id=construct_subscription_id(task.id)
-            )
             sources = self._access.list_skill_sources(skill)
+            handoffs = [
+                source.hand_over(task, opened.holder)
+                for opened in scheduler.opened
+                for source in self._access.list_skill_sources(opened.skill)
+                if source in sources and isinstance(source, HandingOverSource)
+            ]
 
             try:
-                await asyncio.gather(
-                    *(
-                        source.hand_over(task, subscription)
-                        for source in sources
-                        if isinstance(source, HandingOverSource)
-                    )
-                )
+                await asyncio.gather(*handoffs)
                 await self._link.post(draft)
             except Exception:
-                self._access.release(subscription, sources)
+                scheduler.release_all()
                 raise
 
         return post
@@ -759,7 +776,7 @@ class Executions:
         clean_up: Callable[[], None],
         prepare: Callable[[TaskExecution], Awaitable[None]],
     ) -> None:
-        """Runs a task with its skill's `perform`, or `on_task` without one, between the task lifecycle hooks, once `prepare` returns."""
+        """Runs a task with its skill's `perform` between the task lifecycle hooks, once `prepare` returns."""
         started = False
 
         async def work(incoming: TaskExecution) -> TaskOutput:
@@ -785,13 +802,22 @@ class Executions:
         except Exception as error:
             self._agent.report_error(error)
 
-    def _release(self, id: str, task: TaskExecution, holder: ConnectionHolder) -> None:
-        """Forgets a finished task and releases its connections, unless a resumed attempt replaced it meanwhile."""
+    def _release(
+        self,
+        id: str,
+        task: TaskExecution,
+        holder: ConnectionHolder,
+        scheduler: TaskScheduler,
+    ) -> None:
+        """Forgets a finished task and releases its connections, and those of the schedules it opened unless it
+        completed, unless a resumed attempt replaced it meanwhile."""
         if self._incoming.get(id) is not task:
             return
 
         self._forget(id)
         self._access.release(holder, self._access.list_skill_sources(task.skill))
+        if task.ending.status != "completed":
+            scheduler.release_all()
 
     def _forget(self, id: str) -> None:
         self._incoming.pop(id, None)
@@ -814,18 +840,13 @@ class Executions:
             (card for card in self._agent.card.skills if card.name == skill), None
         )
 
-    def _find_subscribed_trigger(self, skill: str | None) -> TriggerCard | None:
-        card = self._find_skill_card(skill)
-        subscribes = None if card is None else card.subscribes
-        if subscribes is None:
-            return None
+    def _stamp_default_skill(self, proposal: ProposeEnvelope) -> ProposeEnvelope:
+        """Names the default skill on a proposal naming none, as the network does before delivering it."""
+        default = next((card for card in self._agent.card.skills if card.default), None)
+        if proposal.skill is not None or default is None:
+            return proposal
 
-        target = self._find_skill_card(subscribes.skill)
-        triggers = [] if target is None else target.triggers or []
-
-        return next(
-            (each for each in triggers if each.name == subscribes.trigger), None
-        )
+        return proposal.model_copy(update={"skill": default.name})
 
     def _is_resumable(self, skill: str | None) -> bool:
         card = self._find_skill_card(skill)

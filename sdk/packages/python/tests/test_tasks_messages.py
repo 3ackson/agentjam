@@ -41,11 +41,14 @@ from agentjam._relay.base import Draft
 from agentjam._types import SkillHandler
 from tests.helpers import (
     ManualRelay,
+    Run,
+    default_skill,
     launch,
     launched,
     list_texts,
     sleep,
     wait_until,
+    with_run,
 )
 
 OFFER = ProposeEnvelope(id="p", sender="alice", to="worker", text="Go")
@@ -159,7 +162,9 @@ async def start_steering(open: asyncio.Event | None = None) -> Steering:
 
         return "Done"
 
-    worker = await launch("worker", network=relay, on_message=answer, on_task=paint)
+    worker = await launch(
+        "worker", network=relay, on_message=answer, skills=[default_skill(paint)]
+    )
     alice = await launch("alice", network=relay)
     task = await alice.propose("worker", "Paint the logo")
 
@@ -169,8 +174,10 @@ async def start_steering(open: asyncio.Event | None = None) -> Steering:
 async def launch_scribe(**options: Unpack[ConnectOptions]) -> Agent:
     network = MemoryRelay()
     settings: ConnectOptions = {
-        "skills": [SUMMARIZE, TRANSLATE],
-        "on_task": read_summary,
+        "skills": [
+            with_run(SUMMARIZE, read_summary),
+            with_run(TRANSLATE, read_summary),
+        ],
         **options,
     }
 
@@ -185,15 +192,10 @@ async def classify_urgent(task: IncomingTask, agent: Agent) -> str:
     return "Urgent"
 
 
-async def launch_classifier(**options: Unpack[ConnectOptions]) -> Agent:
+async def launch_classifier(run: Run = classify_urgent) -> Agent:
     network = MemoryRelay()
-    settings: ConnectOptions = {
-        "skills": [CLASSIFY, TRANSLATE],
-        "on_task": classify_urgent,
-        **options,
-    }
-
-    await launch("classifier", network=network, **settings)
+    skills = [with_run(CLASSIFY, run), with_run(TRANSLATE, run)]
+    await launch("classifier", network=network, skills=skills)
 
     return await launch("alice", network=network)
 
@@ -206,7 +208,7 @@ async def test_task_messages_ask_the_requester_about_an_incoming_task() -> None:
         reply = await task.send("Which format?")
         answered.set_result(reply.text)
 
-    await launch("worker", network=relay, on_task=ask)
+    await launch("worker", network=relay, skills=[default_skill(ask)])
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     question = await wait_for_message(relay)
@@ -232,7 +234,7 @@ async def test_task_messages_wait_past_the_timeout_for_the_requesters_answer() -
         reply = await task.send("Which format?")
         answered.set_result(reply.text)
 
-    await launch("worker", network=relay, timeout=0.01, on_task=ask)
+    await launch("worker", network=relay, timeout=0.01, skills=[default_skill(ask)])
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     question = await wait_for_message(relay)
@@ -259,7 +261,7 @@ async def test_task_messages_stop_waiting_for_an_answer_once_the_task_is_cancele
             stopped.set_result(task.cancellation)
             raise
 
-    await launch("worker", network=relay, on_task=ask)
+    await launch("worker", network=relay, skills=[default_skill(ask)])
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     await wait_for_message(relay)
@@ -284,7 +286,7 @@ async def test_task_messages_give_up_on_a_question_after_the_timeout_send_takes(
         except TimeoutError as error:
             refusals.append(error)
 
-    await launch("worker", network=relay, on_task=ask)
+    await launch("worker", network=relay, skills=[default_skill(ask)])
 
     await relay.deliver(OFFER)
 
@@ -301,14 +303,14 @@ async def test_task_messages_keep_the_timeout_for_messages_to_other_agents() -> 
         except TimeoutError as error:
             refusals.append(error)
 
-    await launch("worker", network=relay, timeout=0.01, on_task=ask)
+    await launch("worker", network=relay, timeout=0.01, skills=[default_skill(ask)])
 
     await relay.deliver(OFFER)
 
     assert len(refusals) == 1
 
 
-async def test_task_messages_scope_a_message_to_the_requester_inside_on_task_to_the_task() -> (
+async def test_task_messages_scope_a_message_to_the_requester_inside_a_task_to_the_task() -> (
     None
 ):
     relay = ManualRelay()
@@ -319,7 +321,7 @@ async def test_task_messages_scope_a_message_to_the_requester_inside_on_task_to_
             agent.send("carol", "Can you help?"),
         )
 
-    await launch("worker", network=relay, on_task=ask)
+    await launch("worker", network=relay, skills=[default_skill(ask)])
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     await wait_until(
@@ -564,12 +566,14 @@ async def test_input_hands_the_executor_its_input_as_the_schema_parsed_it() -> N
     assert list_texts(await task.result()) == ["example.com"]
 
 
-async def test_input_hands_on_task_the_raw_input_of_a_skill_without_its_schema() -> (
-    None
-):
+async def test_input_hands_a_handler_without_the_skills_schema_the_raw_input() -> None:
     network = MemoryRelay()
+    raw = SkillHandler(
+        name="summarize",
+        perform=lambda task, context: read_summary(task, context.agent),
+    )
     await create("scribe", network=network, skills=[SUMMARIZE])
-    launched.append(await connect("scribe", network=network, on_task=read_summary))
+    launched.append(await connect("scribe", network=network, skills=[raw]))
     alice = await launch("alice", network=network)
 
     task = await alice.propose(
@@ -590,7 +594,7 @@ async def test_output_hands_the_requester_the_output_alongside_the_artifacts() -
 
 
 async def test_output_is_none_for_a_task_whose_skill_has_no_output_schema() -> None:
-    alice = await launch_classifier(on_task=lambda task, agent: "Hola")
+    alice = await launch_classifier(lambda task, agent: "Hola")
 
     task = await alice.propose("classifier", "Translate it", skill="translate")
 
@@ -599,7 +603,7 @@ async def test_output_is_none_for_a_task_whose_skill_has_no_output_schema() -> N
 
 async def test_output_fails_the_task_when_it_doesnt_match_the_skills_schema() -> None:
     alice = await launch_classifier(
-        on_task=lambda task, agent: task.set_output(
+        lambda task, agent: task.set_output(
             CLASSIFY, Label.model_construct(label="urgent", score=3.0)
         )
     )
@@ -618,7 +622,7 @@ async def test_output_fails_the_task_when_it_doesnt_match_the_skills_schema() ->
 async def test_output_fails_a_task_that_completes_without_the_output_its_skill_needs() -> (
     None
 ):
-    alice = await launch_classifier(on_task=lambda task, agent: "Urgent")
+    alice = await launch_classifier(lambda task, agent: "Urgent")
 
     task = await alice.propose("classifier", "Classify it", skill="classify")
 
@@ -648,10 +652,11 @@ async def test_output_is_checked_against_the_stored_schema_whichever_set_it() ->
     loose = SkillHandler(name="classify", output=LooseLabel)
     await create("classifier", network=network, skills=[CLASSIFY])
 
-    async def classify(task: IncomingTask, agent: Agent) -> None:
+    async def classify(task: IncomingTask, context: SkillContext) -> None:
         await task.set_output(loose, LooseLabel(label="spam"))
 
-    launched.append(await connect("classifier", network=network, on_task=classify))
+    classifier = SkillHandler(name="classify", perform=classify)
+    launched.append(await connect("classifier", network=network, skills=[classifier]))
     alice = await launch("alice", network=network)
 
     task = await alice.propose("classifier", "Classify it", skill="classify")

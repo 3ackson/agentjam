@@ -433,7 +433,7 @@ class RemoteGrantVault:
     async def hand_over(
         self, from_holder: ConnectionHolder, to_holder: ConnectionHolder
     ) -> None:
-        """Does nothing, since the relay itself moves a completed task's grant to the subscription the task starts."""
+        """Does nothing, since the relay itself moves a completed task's grant to each schedule the task starts."""
 
     async def revoke(self, principal: str, account_id: str | None = None) -> None:
         revoked = await self._channel.revoke(self._provider, principal, account_id)

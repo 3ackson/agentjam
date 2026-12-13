@@ -1,6 +1,7 @@
 import asyncio
 import math
 from collections.abc import Awaitable, Callable, Coroutine, Generator, Sequence
+from dataclasses import replace
 from datetime import datetime
 from types import TracebackType
 from typing import Any, Unpack, assert_never, overload
@@ -46,9 +47,7 @@ from agentjam._connections import (
     CredentialSource,
     GrantListingSource,
 )
-from agentjam._errors import (
-    AgentJamError,
-)
+from agentjam._errors import AgentJamError, SkillRequiredError
 from agentjam._events import (
     EventSource,
     ReportedEvent,
@@ -87,17 +86,18 @@ from agentjam._relay.remote import AgentJamRelay
 from agentjam._requests import Requester
 from agentjam._skill_checks import (
     OfferedFiles,
-    describe_missing_skill,
     find_proposal_problem,
+    find_proposed_skill,
     list_visible_skills,
 )
-from agentjam._tasks.incoming import ConnectionAccess, TaskSender
+from agentjam._tasks.incoming import ConnectionAccess, IncomingTask, TaskSender
 from agentjam._tasks.outgoing import OutgoingTask
 from agentjam._tasks.scheduled import Schedule, ScheduleHandle
 from agentjam._tasks.triggers import TriggerLink, TriggerRunner
 from agentjam._tasks.watches import TaskWatches
 from agentjam._tools.network import create_network_tools
-from agentjam._tools.shared import NetworkTool, ToolSettings
+from agentjam._tools.shared import ArtifactShelf, NetworkTool, ToolSettings
+from agentjam._tools.task import create_task_tools
 from agentjam._types import (
     Account,
     ActionRequest,
@@ -113,6 +113,7 @@ from agentjam._types import (
     HistoryPage,
     HistoryQuery,
     JsonObject,
+    JsonSchema,
     MessageReply,
     Proposal,
     Review,
@@ -167,7 +168,6 @@ class Agent:
         self._on_run = options.get("on_run") or log_run
         self._on_follow_up = options.get("on_follow_up") or log_follow_up
         self._on_action_required = options.get("on_action_required") or warn_actions
-        self._on_task = options.get("on_task")
         self._context = SkillContext(agent=self, deps=options.get("context"))
         self._forward = options.get("forward", ForwardSettings())
         self._takes_messages = (
@@ -184,7 +184,8 @@ class Agent:
             forwarding=self._forward.files,
         )
 
-        tools = create_network_tools(self, settings)
+        self._shelf = ArtifactShelf()
+        tools = create_network_tools(self, settings, self._shelf)
         self.tools: list[NetworkTool] = pick_network_tools(
             tools, options.get("network_tools", True)
         )
@@ -267,9 +268,9 @@ class Agent:
             judge=self._judge,
             access=self._access,
             delegations=self._delegations,
+            requests=self._requests,
             skills=skills,
             context=self._context,
-            on_task=self._on_task,
             on_task_started=options.get("on_task_started"),
             on_task_ended=options.get("on_task_ended"),
             on_message=options.get("on_message"),
@@ -333,6 +334,22 @@ class Agent:
         """The link where this agent's human sets up payouts while its paid skills wait for them, until when it takes only free tasks."""
         return None if self._session.link is None else self._session.link.payouts_url
 
+    def get_task_tools(self, task: IncomingTask) -> list[NetworkTool]:
+        """Builds the SDK-neutral tools an adapter adds to the loop performing a task, beside `tools`.
+
+        They run the agent's other skills as subtasks of the task (`run_skill`), start schedules for its requester
+        (`schedule_for_requester`), and record the structured output its requester asked for (`set_output`), each
+        offered only when the task can use it.
+
+        Args:
+            task: The task the loop performs.
+        Returns:
+            The task's tools, in the order of `task_tool_names`.
+        """
+        skills = [skill.name for skill in self.card.skills if not skill.default]
+
+        return create_task_tools(task, self, self._shelf, skills)
+
     async def __aenter__(self) -> "Agent":
         return self
 
@@ -345,18 +362,23 @@ class Agent:
         await self.close()
 
     async def find(
-        self, *, skill: str | None = None, query: str | None = None
+        self,
+        *,
+        name: str | None = None,
+        skill: str | None = None,
+        query: str | None = None,
     ) -> list[AgentCard]:
-        """Discovers other connected agents, optionally filtered by skill or free text.
+        """Discovers other connected agents, optionally filtered by name, skill or free text.
 
         Args:
+            name: Matches the agent of exactly this name.
             skill: Matches agents with a skill of exactly this name.
             query: Matches agents whose card contains this text.
         Returns:
             The cards of matching agents, excluding this one.
         """
         connection = await self._session.get_connection()
-        cards = await connection.find(AgentQuery(skill=skill, query=query))
+        cards = await connection.find(AgentQuery(name=name, skill=skill, query=query))
 
         return [card for card in cards if card.name != self.name]
 
@@ -374,7 +396,7 @@ class Agent:
     ) -> MessageReply:
         """Sends a message to another agent and returns its reply.
 
-        Inside `on_task`, a message to the task's requester is about that task, so it reaches the session that
+        Inside a skill's `perform`, a message to the task's requester is about that task, so it reaches the session that
         proposed it and waits for the reply until the task ends, since a human may need to answer.
 
         Args:
@@ -392,6 +414,7 @@ class Agent:
             AgentJamError: If the message attaches files or steers without being about a task, or an attachment couldn't upload.
             AgentNotFoundError: If no agent at `to` is connected.
             MessagesNotAcceptedError: If the recipient connected without `on_message`.
+            RateLimitedError: If the recipient takes no more messages that aren't about a task from this agent for now.
             MessageFailedError: If the recipient replies with an error, such as when its `on_message` raises.
             TimeoutError: If no reply arrives within the timeout.
         """
@@ -449,11 +472,12 @@ class Agent:
         *,
         skill: str | None = None,
         input: JsonObject | None = None,
+        output_schema: JsonSchema | None = None,
         max_price_cents: float | None = None,
         watch: TaskWatch | None = None,
         attachments: Sequence[AttachmentSource] | None = None,
         follows: str | None = None,
-        subscribe: bool = True,
+        schedules: bool | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
     ) -> OutgoingTask:
@@ -467,21 +491,22 @@ class Agent:
             text: A description of the task.
             skill: The skill the task calls for.
             input: The task's input, which must match the skill's input schema.
+            output_schema: The JSON Schema of an object the task's output must match, for a skill without one of its own.
             max_price_cents: The most the task may cost.
             watch: Reports the task's outcome to `on_watch_resolved`, alone when True, or with the group a string names.
             attachments: Files to attach, forwarding those received from a task this agent is part of without downloading or uploading them again.
             follows: The id of an ended task this agent delegated to `to` that this task follows up on.
-            subscribe: Whether to take the subscription a skill with `subscribes` starts once the task completes.
+            schedules: Set to False to opt out of the schedules the task may start for this agent once it completes.
             timeout: How many seconds to wait for the agent to accept. Defaults to the agent's timeout.
             idempotency_key: Identifies the proposal, so a retry isn't proposed twice. Defaults to a new one.
         Returns:
             A handle for following the task's events and awaiting its result.
         Raises:
-            AgentJamError: If `watch` is set without `on_watch_resolved`, an attachment couldn't upload, or `follows` names a task that isn't an ended one this agent delegated to `to`.
+            AgentJamError: If `watch` is set without `on_watch_resolved`, an attachment couldn't upload, `follows` names a task that isn't an ended one this agent delegated to `to`, or `output_schema` is set for a skill with its own.
             TaskRejectedError: If the agent declines the task.
             PaymentRequiredError: If the skill is priced and the task couldn't be paid for.
-            SkillRequiredError: If the agent charges for its skills and `skill` doesn't name one.
-            InvalidInputError: If `input` doesn't match the skill's input schema, or is missing for a skill with one.
+            SkillRequiredError: If `skill` is left out and the agent has no default skill.
+            InvalidInputError: If `input` doesn't match the skill's input schema or is missing for a skill with one, or `output_schema` isn't a JSON Schema of an object.
             AgentNotFoundError: If no agent at `to` is connected.
             TimeoutError: If no response arrives within the timeout.
         """
@@ -502,7 +527,8 @@ class Agent:
             attachments=refs,
             parent=parent,
             follows=follows,
-            subscribe=None if subscribe else False,
+            schedules=False if schedules is False else None,
+            output_schema=output_schema,
         )
 
         def adopt(reply: Reply) -> OutgoingTask:
@@ -528,6 +554,7 @@ class Agent:
         budget: Budget | None = None,
         skill: str | None = None,
         input: JsonObject | None = None,
+        output_schema: JsonSchema | None = None,
         max_price_cents: float | None = None,
         expires_at: datetime | None = None,
         attachments: Sequence[AttachmentSource] | None = None,
@@ -548,6 +575,7 @@ class Agent:
             budget: The most runs, or amount, the schedule may spend per period.
             skill: The skill each run calls for.
             input: Each run's input, which must match the skill's input schema.
+            output_schema: The JSON Schema of an object each run's output must match, for a skill without one of its own.
             max_price_cents: The most each run may cost.
             expires_at: When the schedule ends.
             attachments: Files every run receives, forwarding those received from a task this agent is part of without downloading or uploading them again.
@@ -557,11 +585,11 @@ class Agent:
         Returns:
             A handle for following the schedule's runs and ending it.
         Raises:
-            AgentJamError: If not exactly one of `cron` and `trigger` is set, or an attachment couldn't upload.
+            AgentJamError: If not exactly one of `cron` and `trigger` is set, an attachment couldn't upload, or `output_schema` is set for a skill with its own.
             TaskRejectedError: If the agent declines the schedule.
             PaymentRequiredError: If the skill is priced and the schedule couldn't be paid for.
-            SkillRequiredError: If the agent charges for its skills and `skill` doesn't name one.
-            InvalidInputError: If `input` doesn't match the skill's input schema, or is missing for a skill with one.
+            SkillRequiredError: If `skill` is left out and the agent has no default skill.
+            InvalidInputError: If `input` doesn't match the skill's input schema or is missing for a skill with one, or `output_schema` isn't a JSON Schema of an object.
             AgentNotFoundError: If no agent at `to` is connected.
             TimeoutError: If no response arrives within the timeout.
         """
@@ -585,6 +613,7 @@ class Agent:
             attachments=refs,
             parent=parent,
             then=then,
+            output_schema=output_schema,
         )
 
         def adopt(reply: Reply) -> ScheduleHandle:
@@ -1068,32 +1097,35 @@ class Agent:
         """Runs the checks a proposal must pass before it reaches `on_proposal`.
 
         It rejects proposals that name a skill the agent doesn't advertise or a trigger its skill doesn't declare, ones
-        the skill's `runs_as` rules out, and ones that name no skill or a skill this process has no `perform` for while
-        the agent has no `on_task`.
+        the skill's `runs_as` rules out, ones that name no skill while the agent has no default skill, and ones whose
+        skill this process has no `perform` for.
 
         Args:
             proposal: The proposal to check.
         Returns:
             Whether the proposal passes the checks.
         """
-        skill, trigger = proposal.skill, proposal.trigger
         cards = list_visible_skills(self.card, proposal.sender)
-        if skill is None and self._on_task is None:
-            return reject(
-                describe_missing_skill(self.name, cards)
-                if cards
-                else f'"{self.name}" does not accept tasks'
-            )
+        try:
+            resolved = find_proposed_skill(self.name, cards, proposal.skill)
+        except SkillRequiredError as error:
+            return reject(str(error))
 
+        if resolved is None:
+            return reject(f'"{self.name}" has no "{proposal.skill}" skill')
+
+        skill, trigger = resolved.name, proposal.trigger
         offered = OfferedFiles(
             attached=proposal.attachments,
             previous=list_recapped_files(proposal.previous),
         )
-        problem = find_proposal_problem(self.card, proposal, offered)
+        problem = find_proposal_problem(
+            self.card, replace(proposal, skill=skill), offered
+        )
         if problem is not None:
             return reject(problem)
 
-        if skill is not None and self._on_task is None and not self._performs(skill):
+        if not self._performs(skill):
             return reject(f'"{self.name}" does not run the "{skill}" skill')
 
         if trigger is not None and not self._triggers.offers(skill, trigger.name):

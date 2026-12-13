@@ -19,11 +19,11 @@ from pydantic_ai import (
 from pydantic_ai.usage import RunUsage
 
 from agentjam import (
-    Agent,
     IncomingTask,
     LabeledContent,
     MemoryRelay,
     Skill,
+    SkillContext,
     artifact,
     create,
     current_task,
@@ -64,13 +64,13 @@ async def answer_text(
                     await task.update(f"Running {call.tool_name}")
 
 
-def research(task: IncomingTask, agent: Agent) -> LabeledContent:
-    events = run_research(task.text, pydantic_ai_tools(agent))
+def research(task: IncomingTask, context: SkillContext) -> LabeledContent:
+    events = run_research(task.text, pydantic_ai_tools(context.agent))
 
     return artifact(answer_text(events), name="answer.md", mime_type="text/markdown")
 
 
-def check_fact(task: IncomingTask, agent: Agent) -> str:
+def check_fact(task: IncomingTask, context: SkillContext) -> str:
     return f"Verified by the fact-checker: {task.text}"
 
 
@@ -80,17 +80,32 @@ async def main() -> None:
     fact_checker = await create(
         "fact-checker",
         description="Checks whether a claim is true",
-        skills=[Skill(name="fact-check", description="Verify a factual claim")],
+        skills=[
+            Skill(
+                name="fact-check",
+                description="Verify a factual claim",
+                default=True,
+                perform=check_fact,
+            )
+        ],
         network=network,
     )
-    await fact_checker.connect(on_task=check_fact)
+    await fact_checker.connect()
 
     researcher = await create(
         "researcher",
         description="Researches topics and writes cited summaries",
+        skills=[
+            Skill(
+                name="research",
+                description="Research a topic and write a cited summary",
+                default=True,
+                perform=research,
+            )
+        ],
         network=network,
     )
-    await researcher.connect(on_task=research)
+    await researcher.connect()
 
     requester = await create("alice", network=network)
     alice = await requester.connect()

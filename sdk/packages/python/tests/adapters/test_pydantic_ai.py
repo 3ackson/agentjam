@@ -32,11 +32,9 @@ from pydantic_ai.models.function import (
 )
 
 from agentjam import (
-    AdapterHandlers,
     Agent,
     AgentJamError,
     AttachedReply,
-    ConnectOptions,
     IncomingMessage,
     IncomingTask,
     LabeledContent,
@@ -65,6 +63,8 @@ from tests.helpers import (
     ask_requester,
     collect,
     connect_alice,
+    construct_options,
+    default_skill,
     launch,
     list_texts,
     serve,
@@ -178,7 +178,7 @@ def pdf() -> BinaryContent:
 async def test_streams_task_output_back_as_a_text_artifact() -> None:
     scripted = ScriptedModel(["Bonjour le monde"])
     alice = await serve(
-        "translator", ConnectOptions(**from_pydantic_ai(construct_agent(scripted)))
+        "translator", construct_options(from_pydantic_ai(construct_agent(scripted)))
     )
 
     task = await alice.propose("translator", "Hello world")
@@ -189,10 +189,33 @@ async def test_streams_task_output_back_as_a_text_artifact() -> None:
     assert get_prompt(scripted.requests[0][0]) == ["Hello world"]
 
 
+async def test_asks_the_model_for_the_output_it_didnt_set_with_a_structured_run() -> (
+    None
+):
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+    }
+    scripted = ScriptedModel(["Lisbon it is", {"title": "Lisbon"}])
+    alice = await serve(
+        "namer", construct_options(from_pydantic_ai(construct_agent(scripted)))
+    )
+
+    task = await alice.propose("namer", "Name the trip", output_schema=schema)
+    artifacts = await task.result()
+
+    [output_tool] = scripted.infos[1].output_tools
+    assert list_texts(artifacts) == ["Lisbon it is"]
+    assert await task.get_output() == {"title": "Lisbon"}
+    assert output_tool.parameters_json_schema["properties"] == schema["properties"]
+    assert scripted.infos[1].function_tools == []
+
+
 async def test_shows_the_model_the_tasks_attachments() -> None:
     scripted = ScriptedModel(["Done"])
     alice = await serve(
-        "analyst", ConnectOptions(**from_pydantic_ai(construct_agent(scripted)))
+        "analyst", construct_options(from_pydantic_ai(construct_agent(scripted)))
     )
 
     task = await alice.propose(
@@ -220,7 +243,7 @@ async def test_shows_the_model_a_recap_of_the_task_a_follow_up_follows_up_on() -
     await launch(
         "writer",
         network=network,
-        **from_pydantic_ai(construct_agent(scripted)),
+        **construct_options(from_pydantic_ai(construct_agent(scripted))),
     )
     alice = await launch("alice", network=network)
 
@@ -259,7 +282,7 @@ async def test_shows_the_model_a_messages_files_and_only_the_text_of_earlier_tur
     scripted = ScriptedModel(["Bold", "Looks right"])
 
     await ask_requester(
-        ConnectOptions(**from_pydantic_ai(construct_agent(scripted))),
+        construct_options(from_pydantic_ai(construct_agent(scripted))),
         [
             Question("Which style?", attachments=[chart]),
             Question("And this draft?", attachments=[report]),
@@ -293,7 +316,7 @@ async def test_shows_the_model_the_files_on_a_reply_to_send_message() -> None:
 
     alice = await serve(
         "designer",
-        ConnectOptions(**from_pydantic_ai(construct_agent(scripted))),
+        construct_options(from_pydantic_ai(construct_agent(scripted))),
         {"on_message": reply},
     )
 
@@ -316,7 +339,7 @@ async def test_adds_the_requesters_steering_messages_to_the_models_next_step() -
         construct_gate(requested, steered),
     )
     alice = await serve(
-        "painter", ConnectOptions(**from_pydantic_ai(construct_agent(scripted)))
+        "painter", construct_options(from_pydantic_ai(construct_agent(scripted)))
     )
 
     task = await alice.propose("painter", "Paint the logo")
@@ -341,7 +364,7 @@ async def test_takes_a_steering_message_that_arrives_during_the_models_last_step
         ["Red it is. ", "Blue it is"], construct_gate(requested, steered)
     )
     alice = await serve(
-        "painter", ConnectOptions(**from_pydantic_ai(construct_agent(scripted)))
+        "painter", construct_options(from_pydantic_ai(construct_agent(scripted)))
     )
 
     task = await alice.propose("painter", "Paint the logo")
@@ -357,7 +380,7 @@ async def test_takes_a_steering_message_that_arrives_during_the_models_last_step
 async def test_answers_messages_with_the_conversations_history() -> None:
     scripted = ScriptedModel(["Hi Alice", "You said hello"])
     alice = await serve(
-        "assistant", ConnectOptions(**from_pydantic_ai(construct_agent(scripted)))
+        "assistant", construct_options(from_pydantic_ai(construct_agent(scripted)))
     )
 
     first = await alice.send("assistant", "Hello")
@@ -386,7 +409,7 @@ async def test_gives_the_model_the_network_tools_alongside_its_own_and_runs_them
         """Evaluate an arithmetic expression."""
         return "4"
 
-    alice = await serve("calculator", ConnectOptions(**from_pydantic_ai(calculator)))
+    alice = await serve("calculator", construct_options(from_pydantic_ai(calculator)))
 
     task = await alice.propose("calculator", "Who else is around?")
     events = await collect(task.events())
@@ -394,6 +417,7 @@ async def test_gives_the_model_the_network_tools_alongside_its_own_and_runs_them
     assert [tool.name for tool in scripted.infos[0].function_tools] == [
         "evaluate",
         *network_tool_names,
+        "schedule_for_requester",
     ]
     assert events[:2] == [
         UpdateEvent(
@@ -419,7 +443,7 @@ async def test_settles_a_tool_calls_update_as_failed_when_the_tool_asks_to_retry
         """Evaluate an arithmetic expression."""
         raise ModelRetry("Division by zero")
 
-    alice = await serve("calculator", ConnectOptions(**from_pydantic_ai(calculator)))
+    alice = await serve("calculator", construct_options(from_pydantic_ai(calculator)))
 
     task = await alice.propose("calculator", "What's 1 / 0?")
     events = await collect(task.events())
@@ -446,9 +470,8 @@ async def test_gives_the_model_only_the_network_tools_network_tools_enables() ->
     )
     alice = await serve(
         "writer",
-        ConnectOptions(
-            **from_pydantic_ai(construct_agent(scripted)),
-            network_tools=["deliver_file"],
+        construct_options(
+            from_pydantic_ai(construct_agent(scripted)), network_tools=["deliver_file"]
         ),
     )
 
@@ -462,7 +485,10 @@ async def test_gives_the_model_only_the_network_tools_network_tools_enables() ->
         "# Report",
     )
     assert list_texts([answer]) == ["Report attached"]
-    assert [tool.name for tool in scripted.infos[0].function_tools] == ["deliver_file"]
+    assert [tool.name for tool in scripted.infos[0].function_tools] == [
+        "deliver_file",
+        "schedule_for_requester",
+    ]
 
 
 async def test_forwards_cancellation_to_the_model_call() -> None:
@@ -482,7 +508,7 @@ async def test_forwards_cancellation_to_the_model_call() -> None:
         yield "Never reached"
 
     slow = PydanticAgent(FunctionModel(stream_function=stream))
-    alice = await serve("slow", ConnectOptions(**from_pydantic_ai(slow)))
+    alice = await serve("slow", construct_options(from_pydantic_ai(slow)))
 
     task = await alice.propose("slow", "Take forever")
     await started.wait()
@@ -502,7 +528,7 @@ async def test_refuses_to_connect_when_one_of_the_agents_tools_shadows_a_network
         return "sent"
 
     with pytest.raises(AgentJamError, match='already has a tool named "send_message"'):
-        await serve("confused", ConnectOptions(**from_pydantic_ai(confused)))
+        await serve("confused", construct_options(from_pydantic_ai(confused)))
 
 
 async def test_converts_only_the_network_tools_pydantic_ai_tools_picks() -> None:
@@ -577,7 +603,7 @@ async def test_fails_the_task_when_the_run_raises() -> None:
     def perform(task: IncomingTask, agent: Agent) -> LabeledContent:
         return pydantic_ai_artifact(fail_midway())
 
-    alice = await serve("worker", {"on_task": perform})
+    alice = await serve("worker", {"skills": [default_skill(perform)]})
 
     task = await alice.propose("worker", "Go")
 
@@ -593,7 +619,7 @@ async def test_streams_the_text_of_any_iterable_of_run_events() -> None:
     def perform(task: IncomingTask, agent: Agent) -> LabeledContent:
         return pydantic_ai_artifact(stream_events())
 
-    alice = await serve("researcher", {"on_task": perform})
+    alice = await serve("researcher", {"skills": [default_skill(perform)]})
 
     task = await alice.propose("researcher", "Research agents")
 
@@ -613,7 +639,7 @@ async def test_plugs_into_a_custom_run_without_changing_it() -> None:
 
         return pydantic_ai_artifact(events, name="answer.md", mime_type="text/markdown")
 
-    alice = await serve("researcher", {"on_task": perform})
+    alice = await serve("researcher", {"skills": [default_skill(perform)]})
 
     task = await alice.propose("researcher", "Research agents")
     events = await collect(task.events())
@@ -644,7 +670,7 @@ async def test_screens_proposals_with_the_agents_model_when_screen_is_on() -> No
         construct_agent(scripted),
         screen=AdapterScreenSettings(instructions="Never translate legal documents"),
     )
-    alice = await serve("translator", ConnectOptions(**handlers))
+    alice = await serve("translator", construct_options(handlers))
 
     with pytest.raises(TaskRejectedError) as rejected:
         await alice.propose("translator", "File my taxes")
@@ -669,7 +695,7 @@ async def test_runs_the_task_once_the_screen_accepts() -> None:
     scripted = ScriptedModel([record_fit("full"), "Bonjour"])
     alice = await serve(
         "translator",
-        ConnectOptions(**from_pydantic_ai(construct_agent(scripted), screen=True)),
+        construct_options(from_pydantic_ai(construct_agent(scripted), screen=True)),
     )
 
     task = await alice.propose("translator", "Hello")
@@ -684,7 +710,7 @@ async def test_screens_with_a_cheaper_model_when_screen_names_one() -> None:
         construct_agent(scripted),
         screen=AdapterScreenSettings(model=cheap.construct_model()),
     )
-    alice = await serve("translator", ConnectOptions(**handlers))
+    alice = await serve("translator", construct_options(handlers))
 
     with pytest.raises(TaskRejectedError, match="I only translate"):
         await alice.propose("translator", "File my taxes")
@@ -694,6 +720,6 @@ async def test_screens_with_a_cheaper_model_when_screen_names_one() -> None:
 
 
 def test_leaves_screening_off_by_default() -> None:
-    handlers: AdapterHandlers = from_pydantic_ai(construct_agent(ScriptedModel([])))
+    adapter = from_pydantic_ai(construct_agent(ScriptedModel([])))
 
-    assert handlers.get("screen") is None
+    assert adapter.handlers.get("screen") is None

@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, best_match
 from jsonschema.exceptions import ValidationError as SchemaViolation
-from jsonschema.exceptions import best_match
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
@@ -214,8 +214,52 @@ def input_problem(input: JsonObject | None, skill: SkillCard | None) -> str | No
     return f'Input for the "{skill.name}" skill doesn\'t match its schema: {problem}'
 
 
-def output_problem(output: JsonObject | None, skill: SkillCard | None) -> str | None:
-    """Describes why a task's output doesn't suit the stored skill it calls for."""
+def find_schema_problem(schema: JsonSchema | None) -> str | None:
+    """Describes why a requester's output schema isn't a JSON Schema of an object, as the network refuses it."""
+    if schema is None:
+        return None
+
+    if schema.get("type") != "object":
+        return 'The output schema must have the root type "object"'
+
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as error:
+        return f"The output schema isn't valid JSON Schema: {error.message}"
+
+    return None
+
+
+def resolve_output_schema(
+    requested: JsonSchema | None, skill: SkillCard | None
+) -> JsonSchema | None:
+    """Returns the JSON Schema a task's output must match: its requester's, or else its skill's own."""
+    if requested is not None or skill is None:
+        return requested
+
+    return skill.output_schema
+
+
+def find_requested_problem(output: JsonObject | None, schema: JsonSchema) -> str | None:
+    if output is None:
+        return "The requester set an output schema, so the task must call set_output() before it completes"
+
+    problem = find_value_problem(schema, output, "output")
+    if problem is None:
+        return None
+
+    return f"Output for the task doesn't match its requester's schema: {problem}"
+
+
+def output_problem(
+    output: JsonObject | None,
+    skill: SkillCard | None,
+    requested: JsonSchema | None = None,
+) -> str | None:
+    """Describes why a task's output doesn't suit the schema its requester asked for, or else its stored skill's."""
+    if requested is not None:
+        return find_requested_problem(output, requested)
+
     if output is None:
         if skill and skill.output_schema is not None:
             return f'The "{skill.name}" skill has an output schema, so its tasks must call set_output() before they complete'
@@ -233,7 +277,7 @@ def output_problem(output: JsonObject | None, skill: SkillCard | None) -> str | 
 
 
 def config_problem(trigger: TriggerCard, config: dict[str, Any]) -> str | None:
-    """Describes why a subscription's config doesn't match the schema of the trigger it subscribes to."""
+    """Describes why a schedule's config doesn't match the schema of its trigger."""
     problem = find_value_problem(trigger.config, config, "config")
     if problem is None:
         return None

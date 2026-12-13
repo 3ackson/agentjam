@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, assert_never, overload
 
 from agentjam._artifacts import ArtifactAssembler
@@ -15,7 +14,7 @@ from agentjam._protocol import (
     CopiedAction,
     FailEnvelope,
     ParentRef,
-    SubscriptionRef,
+    StartedScheduleRef,
     TaskEnvelope,
     UpdateEnvelope,
 )
@@ -39,7 +38,7 @@ from agentjam._types import (
 from agentjam._utils import create_id
 
 if TYPE_CHECKING:
-    from agentjam._tasks.scheduled import Subscription
+    from agentjam._tasks.scheduled import TaskSchedule
 
 
 class OutgoingTask(Protocol):
@@ -116,7 +115,7 @@ class OutgoingTask(Protocol):
         Args:
             skill: The skill the task called for, whose `output` schema parses the output. Defaults to the raw JSON.
         Returns:
-            The output, which matches its skill's `output_schema`, or None if the executor set none.
+            The output, which matches the `output_schema` the task was proposed with or else its skill's, or None if the executor set none.
         Raises:
             TaskFailedError: If the executor fails the task.
             TaskRejectedError: If the executor declines the task after restarting.
@@ -125,13 +124,13 @@ class OutgoingTask(Protocol):
         """
         ...
 
-    async def get_subscription(self) -> "Subscription | None":
-        """Waits for the task to complete, then returns the subscription it started when its skill declares `subscribes`.
+    async def get_schedules(self) -> list["TaskSchedule"]:
+        """Waits for the task to complete, then returns the schedules it started for this agent with `schedule()`.
 
-        It's a trigger schedule whose runs `runs()` or `on_run` receive until it expires or either party ends it.
+        Their runs reach `runs()` or `on_run` until they expire or either party ends them.
 
         Returns:
-            The subscription, or None if the task started none, such as after opting out with `subscribe=False`.
+            The schedules, in the order the task started them, which is none after opting out with `schedules=False`.
         Raises:
             TaskFailedError: If the executor fails the task.
             TaskRejectedError: If the executor declines the task after restarting.
@@ -202,22 +201,13 @@ def compute_failure(envelope: FailEnvelope) -> Exception:
 
 
 @dataclass(frozen=True)
-class SubscriptionDetails:
-    """What a subscription starts with: the trigger it runs on and when it expires."""
-
-    skill: str
-    trigger: str
-    expires_at: datetime
-
-
-@dataclass(frozen=True)
 class TaskLink:
     post: Callable[[CancelEnvelope], Awaitable[None]]
     send: TaskSender
     release: Callable[[], None]
     construct_assembler: Callable[[], ArtifactAssembler]
-    follow: Callable[[str, "SubscriptionDetails"], "Subscription"]
-    """Follows the subscription the task started, as a handle its runs route to."""
+    follow: Callable[[StartedScheduleRef], "TaskSchedule"]
+    """Follows a schedule the task started, as a handle its runs route to."""
 
 
 @dataclass(frozen=True)
@@ -255,7 +245,7 @@ class TaskHandle:
         self._received: set[str] = set()
         self._artifacts: list[Artifact] = []
         self._output: JsonObject | None = None
-        self._subscription: Subscription | None = None
+        self._schedules: list[TaskSchedule] = []
         self._assembler = link.construct_assembler()
         self._changed = asyncio.Event()
         self._queue = SerialQueue()
@@ -302,10 +292,10 @@ class TaskHandle:
 
         return parse_output(skill, self._output)
 
-    async def get_subscription(self) -> "Subscription | None":
+    async def get_schedules(self) -> list["TaskSchedule"]:
         await asyncio.shield(self._outcome)
 
-        return self._subscription
+        return list(self._schedules)
 
     async def cancel(self, reason: str | None = None) -> None:
         if self._ended:
@@ -411,6 +401,11 @@ class TaskHandle:
             return self._queue.wait()
 
         self._received.add(envelope.id)
+        # WARNING: followed before queuing, so what the relay asks of a started schedule's human finds its handle.
+        if isinstance(envelope, CompleteEnvelope):
+            self._schedules = [
+                self._link.follow(ref) for ref in envelope.schedules or []
+            ]
 
         return self._queue.enqueue(lambda: self._handle(envelope))
 
@@ -451,7 +446,6 @@ class TaskHandle:
 
             case CompleteEnvelope():
                 self._output = envelope.output
-                self._follow_subscription(envelope.subscription)
                 self._end()
 
             case FailEnvelope():
@@ -459,19 +453,6 @@ class TaskHandle:
 
             case _:
                 assert_never(envelope)
-
-    def _follow_subscription(self, subscription: SubscriptionRef | None) -> None:
-        match subscription:
-            case SubscriptionRef(
-                schedule_id=str(schedule_id),
-                skill=str(skill),
-                trigger=str(trigger),
-                expires_at=str(expires_at),
-            ):
-                details = SubscriptionDetails(
-                    skill, trigger, datetime.fromisoformat(expires_at)
-                )
-                self._subscription = self._link.follow(schedule_id, details)
 
     async def _assemble(self, envelope: ArtifactEnvelope) -> None:
         try:

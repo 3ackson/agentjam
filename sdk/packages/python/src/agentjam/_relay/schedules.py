@@ -24,7 +24,7 @@ from agentjam._protocol import (
     TriggerSubscribeDraft,
 )
 from agentjam._relay.sessions import request_key
-from agentjam._types import Cron, JsonObject, TriggerChoice, TriggerEvent
+from agentjam._types import Cron, JsonObject, JsonSchema, TriggerChoice, TriggerEvent
 from agentjam._utils import create_id
 
 Deliver: TypeAlias = Callable[[str, DeliveredEnvelope], None]
@@ -46,6 +46,7 @@ class ScheduleRecord:
     cron: Cron | None
     trigger: TriggerChoice | None
     expires_at: datetime | None
+    output_schema: JsonSchema | None = None
     status: Literal["proposed", "active", "ended"] = "proposed"
     runs: int = 0
     next_run_at: datetime | None = None
@@ -83,6 +84,7 @@ def construct_recur(
         skill=schedule.skill,
         input=schedule.input,
         attachments=schedule.attachments,
+        output_schema=schedule.output_schema,
         event_id=None if event is None else event.id,
         summary=None if event is None else event.summary,
         event=(
@@ -158,12 +160,18 @@ class ScheduleBook:
             cron=proposal.cron,
             trigger=proposal.trigger,
             expires_at=parse_expiry(proposal),
+            output_schema=proposal.output_schema,
         )
 
     def start(self, schedule: ScheduleRecord) -> None:
-        """Starts a trigger schedule that needs no proposal, such as a subscription, telling its executor to watch it."""
-        self._schedules[request_key(schedule.requester, schedule.id)] = schedule
+        """Starts a schedule that needs no proposal, such as one a task started, telling the executor of a trigger
+        schedule to watch it."""
+        self.admit(schedule)
         self._launch(schedule)
+
+    def admit(self, schedule: ScheduleRecord) -> None:
+        """Keeps a schedule that needs no proposal until `activate()` starts it."""
+        self._schedules[request_key(schedule.requester, schedule.id)] = schedule
 
     def respond(
         self, verdict: AcceptEnvelope | RequireEnvelope | RejectEnvelope | ErrorEnvelope

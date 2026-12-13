@@ -15,7 +15,6 @@ from agentjam import (
     Agent,
     AgentJamError,
     AttachedReply,
-    ConnectOptions,
     IncomingMessage,
     TaskRejectedError,
 )
@@ -42,6 +41,7 @@ from tests.helpers import (
     ask_requester,
     collect,
     connect_alice,
+    construct_options,
     list_texts,
     serve,
     wait_until,
@@ -81,7 +81,7 @@ async def test_streams_task_output_back_as_a_text_artifact() -> None:
     translator = OpenAIAgent[None](
         name="translator", instructions="Translate", model=model
     )
-    alice = await serve("translator", ConnectOptions(**from_openai_agents(translator)))
+    alice = await serve("translator", construct_options(from_openai_agents(translator)))
 
     task = await alice.propose("translator", "Hello world")
     events = await collect(task.events())
@@ -98,7 +98,7 @@ async def test_shows_the_agent_the_tasks_attachments_as_image_file_and_text_item
 ):
     model = ScriptedModel([[assistant_message("Done")]])
     analyst = OpenAIAgent[None](name="analyst", model=model)
-    alice = await serve("analyst", ConnectOptions(**from_openai_agents(analyst)))
+    alice = await serve("analyst", construct_options(from_openai_agents(analyst)))
 
     task = await alice.propose(
         "analyst", "Summarize these", attachments=[chart, report, notes, archive]
@@ -136,7 +136,7 @@ async def test_shows_the_agent_a_messages_files_and_only_the_text_of_earlier_tur
     assistant = OpenAIAgent[None](name="assistant", model=model)
 
     await ask_requester(
-        ConnectOptions(**from_openai_agents(assistant)),
+        construct_options(from_openai_agents(assistant)),
         [
             Question("Which style?", attachments=[chart]),
             Question("And this draft?", attachments=[report]),
@@ -182,7 +182,7 @@ async def test_shows_the_agent_the_files_on_a_reply_to_send_message_in_the_tool_
 
     alice = await serve(
         "designer",
-        ConnectOptions(**from_openai_agents(designer)),
+        construct_options(from_openai_agents(designer)),
         {"on_message": reply},
     )
 
@@ -222,7 +222,7 @@ async def test_shows_the_agent_a_pdf_on_a_reply_as_a_file_in_the_tool_result() -
 
     alice = await serve(
         "designer",
-        ConnectOptions(**from_openai_agents(designer)),
+        construct_options(from_openai_agents(designer)),
         {"on_message": reply},
     )
 
@@ -249,7 +249,7 @@ async def test_reports_malformed_arguments_to_the_agent() -> None:
         ]
     )
     clumsy = OpenAIAgent[None](name="clumsy", model=model)
-    alice = await serve("clumsy", ConnectOptions(**from_openai_agents(clumsy)))
+    alice = await serve("clumsy", construct_options(from_openai_agents(clumsy)))
 
     await alice.send("clumsy", "Message bob")
 
@@ -266,7 +266,7 @@ async def test_answers_messages_with_the_conversations_history() -> None:
         [[assistant_message("Hi Alice")], [assistant_message("You said hello")]]
     )
     assistant = OpenAIAgent[None](name="assistant", model=model)
-    alice = await serve("assistant", ConnectOptions(**from_openai_agents(assistant)))
+    alice = await serve("assistant", construct_options(from_openai_agents(assistant)))
 
     first = await alice.send("assistant", "Hello")
     second = await alice.send(
@@ -288,7 +288,7 @@ class Answer(BaseModel):
 async def test_returns_structured_final_output_as_json() -> None:
     model = ScriptedModel([[assistant_message('{"answer":4}')]])
     calculator = OpenAIAgent[None](name="calculator", model=model, output_type=Answer)
-    alice = await serve("calculator", ConnectOptions(**from_openai_agents(calculator)))
+    alice = await serve("calculator", construct_options(from_openai_agents(calculator)))
 
     reply = await alice.send("calculator", "What is 2 + 2?")
 
@@ -305,7 +305,7 @@ async def test_gives_the_agent_the_network_tools_alongside_its_own_and_runs_them
         ]
     )
     calculator = OpenAIAgent[None](name="calculator", model=model, tools=[evaluate])
-    alice = await serve("calculator", ConnectOptions(**from_openai_agents(calculator)))
+    alice = await serve("calculator", construct_options(from_openai_agents(calculator)))
 
     task = await alice.propose("calculator", "Who else is around?")
     events = await collect(task.events())
@@ -314,6 +314,7 @@ async def test_gives_the_agent_the_network_tools_alongside_its_own_and_runs_them
     assert [tool.name for tool in model.first_call.tools] == [
         "evaluate",
         *network_tool_names,
+        "schedule_for_requester",
     ]
     assert events[:2] == [
         UpdateEvent(
@@ -346,7 +347,7 @@ async def test_forwards_cancellation_to_the_model_call() -> None:
     slow = OpenAIAgent[None](
         name="slow", model=ScriptedModel([ModelStep.respond(respond)])
     )
-    alice = await serve("slow", ConnectOptions(**from_openai_agents(slow)))
+    alice = await serve("slow", construct_options(from_openai_agents(slow)))
 
     task = await alice.propose("slow", "Take forever")
     await started.wait()
@@ -365,7 +366,7 @@ async def test_fails_when_a_tool_pauses_the_run_for_approval() -> None:
         [[function_call("deploy", {})], [function_call("deploy", {})]]
     )
     careful = OpenAIAgent[None](name="careful", model=model, tools=[deploy])
-    alice = await serve("careful", ConnectOptions(**from_openai_agents(careful)))
+    alice = await serve("careful", construct_options(from_openai_agents(careful)))
 
     task = await alice.propose("careful", "Ship it")
 
@@ -379,7 +380,7 @@ async def test_fails_when_a_tool_pauses_the_run_for_approval() -> None:
 async def test_fails_the_task_when_the_run_fails() -> None:
     model = ScriptedModel([RuntimeError("The model ran out of scripted outputs")])
     broken = OpenAIAgent[None](name="broken", model=model)
-    alice = await serve("broken", ConnectOptions(**from_openai_agents(broken)))
+    alice = await serve("broken", construct_options(from_openai_agents(broken)))
 
     task = await alice.propose("broken", "Go")
 
@@ -400,7 +401,7 @@ async def test_refuses_to_connect_when_one_of_the_agents_tools_shadows_a_network
     )
 
     with pytest.raises(AgentJamError, match='already has a tool named "delegate_task"'):
-        await serve("confused", ConnectOptions(**from_openai_agents(confused)))
+        await serve("confused", construct_options(from_openai_agents(confused)))
 
 
 async def test_converts_only_the_network_tools_it_picks() -> None:
@@ -471,7 +472,7 @@ async def test_screens_proposals_with_a_structured_run_that_has_no_tools() -> No
         name="translator", instructions="You translate into French", model=model
     )
     alice = await serve(
-        "translator", ConnectOptions(**from_openai_agents(translator, screen=True))
+        "translator", construct_options(from_openai_agents(translator, screen=True))
     )
 
     with pytest.raises(TaskRejectedError) as rejected:
@@ -490,12 +491,41 @@ async def test_screens_proposals_with_a_structured_run_that_has_no_tools() -> No
     )
 
 
+async def test_asks_the_agent_for_the_output_it_didnt_set_with_a_structured_run() -> (
+    None
+):
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+    }
+    model = ScriptedModel(
+        [
+            [assistant_message("Lisbon it is")],
+            [assistant_message(json.dumps({"title": "Lisbon"}))],
+        ]
+    )
+    namer = OpenAIAgent[None](name="namer", model=model)
+    alice = await serve("namer", construct_options(from_openai_agents(namer)))
+
+    task = await alice.propose("namer", "Name the trip", output_schema=schema)
+    artifacts = await task.result()
+
+    call = model.calls[1]
+    assert list_texts(artifacts) == ["Lisbon it is"]
+    assert await task.get_output() == {"title": "Lisbon"}
+    assert call.tools == []
+    assert call.output_schema is not None
+    assert call.output_schema.name() == "output"
+    assert not call.output_schema.is_strict_json_schema()
+
+
 async def test_runs_the_task_once_a_cheaper_screening_model_accepts() -> None:
     model = ScriptedModel([[assistant_message("Bonjour")]])
     cheap = ScriptedModel([fit_message("full")])
     translator = OpenAIAgent[None](name="translator", model=model)
     handlers = from_openai_agents(translator, screen=AdapterScreenSettings(model=cheap))
-    alice = await serve("translator", ConnectOptions(**handlers))
+    alice = await serve("translator", construct_options(handlers))
 
     task = await alice.propose("translator", "Hello")
 

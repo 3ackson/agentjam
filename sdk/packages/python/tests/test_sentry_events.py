@@ -22,7 +22,7 @@ from agentjam._events import ReportedEvent, SourceRequest
 from agentjam._types import JsonObject, Trigger
 from agentjam._utils import resolve_value, spawn
 from agentjam.sentry import SentryEventData, sentry_triggers, sentry_webhooks
-from tests.helpers import drain, launch, read_json_config, wait_until
+from tests.helpers import drain, launch, read_json_config, wait_until, with_run
 from tests.sources import AccountSource
 from tests.webhooks import FakeContext, construct_schedule, settle
 
@@ -458,7 +458,7 @@ async def test_runs_an_issue_schedule_once_per_webhook_request_even_when_sentry_
         triggers={"issue": triggers["issue"]},
         connections=[SENTRY_ACCOUNT],
     )
-    triager = await launch("triager", network=relay, skills=[skill], on_task=triage)
+    triager = await launch("triager", network=relay, skills=[with_run(skill, triage)])
     alice = await launch("alice", network=relay)
     schedule = await alice.schedule(
         "triager",

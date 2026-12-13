@@ -8,7 +8,6 @@ from agentjam import (
     Agent,
     ConnectOptions,
     Delegate,
-    FlatPrice,
     IncomingTask,
     InvalidInputError,
     MemoryRelay,
@@ -25,7 +24,7 @@ from agentjam import (
     create,
     reject,
 )
-from tests.helpers import launch, list_texts, wait_until
+from tests.helpers import default_skill, launch, list_texts, wait_until
 
 
 @dataclass(frozen=True)
@@ -134,42 +133,30 @@ async def test_runs_each_skills_tasks_with_its_own_perform() -> None:
     assert list_texts(await task.result()) == ["HI THERE"]
 
 
-async def test_hands_on_task_the_tasks_that_name_no_skill_or_a_skill_without_perform() -> (
+async def test_runs_tasks_naming_no_skill_with_the_default_skill_but_rejects_a_skill_without_perform() -> (
     None
 ):
     network = MemoryRelay()
     await launch(
         "greeter",
         network=network,
-        skills=[Skill(name="wave", description="Waves"), SHOUT],
-        on_task=lambda task, agent: f"on_task ran {task.skill}",
+        skills=[
+            Skill(name="wave", description="Waves"),
+            SHOUT,
+            default_skill(lambda task, agent: f"{task.skill} ran"),
+        ],
     )
     alice = await launch("alice", network=network)
 
-    skilled = await alice.propose("greeter", "Wave", skill="wave")
     unskilled = await alice.propose("greeter", "Anything")
-
-    assert list_texts(await skilled.result()) == ["on_task ran wave"]
-    assert list_texts(await unskilled.result()) == ["on_task ran None"]
-
-
-async def test_rejects_a_proposal_naming_no_skill_without_on_task_listing_the_skills() -> (
-    None
-):
-    _, alice = await serve_greeter()
-
     with pytest.raises(TaskRejectedError) as rejected:
-        await alice.propose("greeter", "Do anything")
+        await alice.propose("greeter", "Wave", skill="wave")
 
-    assert rejected.value.reason == (
-        '"greeter" charges for its skills, so propose again with skill set to one of: '
-        '"greet" (Greets someone by name.), "shout" (Shouts text)'
-    )
+    assert list_texts(await unskilled.result()) == ["open ran"]
+    assert rejected.value.reason == '"greeter" does not run the "wave" skill'
 
 
-async def test_rejects_a_skill_this_process_has_no_perform_for_without_on_task() -> (
-    None
-):
+async def test_rejects_a_skill_this_process_has_no_perform_for() -> None:
     network = MemoryRelay()
     await create(
         "greeter",
@@ -414,7 +401,7 @@ async def test_publishes_no_code_of_its_skills() -> None:
     assert set(card) == {"name", "description", "inputSchema"}
 
 
-async def test_memory_relay_refuses_a_proposal_without_a_skill_to_an_agent_that_prices_one_before_its_gate() -> (
+async def test_memory_relay_refuses_a_proposal_without_a_skill_to_an_agent_without_a_default_skill_before_its_gate() -> (
     None
 ):
     network = MemoryRelay()
@@ -428,15 +415,9 @@ async def test_memory_relay_refuses_a_proposal_without_a_skill_to_an_agent_that_
     appraise = Skill(
         name="appraise",
         description="Appraises an item. Takes a day.",
-        price=FlatPrice(amount_cents=500, currency="usd"),
+        perform=lambda task, context: "Done",
     )
-    await launch(
-        "seller",
-        network=network,
-        skills=[appraise],
-        on_proposal=gate,
-        on_task=lambda task, agent: "Done",
-    )
+    await launch("seller", network=network, skills=[appraise], on_proposal=gate)
     alice = await launch("alice", network=network)
 
     with pytest.raises(SkillRequiredError) as refused:
@@ -444,7 +425,7 @@ async def test_memory_relay_refuses_a_proposal_without_a_skill_to_an_agent_that_
 
     assert (refused.value.agent, str(refused.value)) == (
         "seller",
-        '"seller" charges for its skills, so propose again with skill set to one of: "appraise" (Appraises an item.)',
+        '"seller" takes no open tasks, so propose again with skill set to one of: "appraise" (Appraises an item.)',
     )
     assert gated == []
 

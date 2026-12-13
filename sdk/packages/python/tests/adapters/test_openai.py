@@ -21,7 +21,7 @@ from tests.files import (
     report,
     report_base64,
 )
-from tests.helpers import connect_alice, serve
+from tests.helpers import connect_alice, default_skill, serve
 
 
 def function_call(name: str, arguments: str) -> ResponseFunctionToolCall:
@@ -135,7 +135,9 @@ async def test_returns_the_files_on_a_reply_as_content_of_the_output_item() -> N
     def reply(message: IncomingMessage, agent: Agent) -> AttachedReply:
         return AttachedReply(text="This one", attachments=[chart, report])
 
-    alice = await serve("designer", {"on_task": perform}, {"on_message": reply})
+    alice = await serve(
+        "designer", {"skills": [default_skill(perform)]}, {"on_message": reply}
+    )
 
     task = await alice.propose("designer", "Design a logo")
     await task.result()
@@ -207,7 +209,7 @@ async def test_drives_a_hand_written_responses_api_loop() -> None:
                 if output is not None:
                     input.append(output)
 
-    alice = await serve("scout", {"on_task": perform})
+    alice = await serve("scout", {"skills": [default_skill(perform)]})
 
     task = await alice.propose("scout", "Who else is around?")
     artifacts = await task.result()

@@ -38,7 +38,13 @@ from tests.credentials import (
     relay_to,
     setup,
 )
-from tests.helpers import flush, launch, start_first_runs_right_away, wait_until
+from tests.helpers import (
+    default_skill,
+    flush,
+    launch,
+    start_first_runs_right_away,
+    wait_until,
+)
 from tests.scripted_relay import ScriptedRelay
 
 
@@ -120,7 +126,7 @@ async def test_keeps_a_delegates_action_pending_once_the_human_connects_the_exec
     None
 ):
     own = construct_google([CALENDAR])
-    started = await delegate(skills=[construct_digest(connections=[own])])
+    started = await delegate(digest=construct_digest(connections=[own]))
 
     scheduled = await started.schedule()
     [own_action, copied] = (await started.next()).actions
@@ -253,7 +259,7 @@ async def test_asks_for_the_accounts_of_the_delegates_it_picks_from_a_schedules_
     None
 ):
     pick = SourcePicker()
-    started = await delegate(skills=[construct_picking_digest(pick)])
+    started = await delegate(digest=construct_picking_digest(pick))
 
     scheduled = await schedule_from(started.requester, "mail")
     first_result = read_first_run(scheduled)
@@ -274,8 +280,8 @@ async def test_asks_for_the_accounts_of_the_delegates_it_picks_from_a_schedules_
 
 async def test_starts_a_schedule_at_once_when_it_picks_no_delegates_for_it() -> None:
     started = await delegate(
-        skills=[construct_picking_digest(SourcePicker())],
-        on_task=lambda task, agent: "Digested your notes",
+        digest=construct_picking_digest(SourcePicker()),
+        run=lambda task, agent: "Digested your notes",
     )
 
     scheduled = await schedule_from(started.requester, "notes")
@@ -294,9 +300,7 @@ async def test_picks_none_for_a_proposal_on_proposal_rejects() -> None:
     def refuse(proposal: Proposal, context: SkillContext) -> Verdict:
         return reject("Busy")
 
-    started = await delegate(
-        skills=[construct_picking_digest(pick)], on_proposal=refuse
-    )
+    started = await delegate(digest=construct_picking_digest(pick), on_proposal=refuse)
 
     with pytest.raises(AgentJamError, match="Busy"):
         await schedule_from(started.requester, "mail")
@@ -310,7 +314,7 @@ async def test_fails_a_proposal_whose_delegates_it_cant_pick_telling_the_request
     def pick(proposal: Proposal, agent: Agent) -> list[Delegate]:
         raise RuntimeError("No routes today")
 
-    started = await delegate(skills=[construct_picking_digest(pick)])
+    started = await delegate(digest=construct_picking_digest(pick))
 
     with pytest.raises(AgentJamError, match="No routes today"):
         await schedule_from(started.requester, "mail")
@@ -356,7 +360,7 @@ async def test_asks_for_the_accounts_of_the_delegates_a_running_task_prepares_so
 
         return await handoff(task, agent)
 
-    await launch("planner", network=started.relay, on_task=plan)
+    await launch("planner", network=started.relay, skills=[default_skill(plan)])
 
     task = await started.requester.propose("planner", "Plan my week")
     request = await started.next()

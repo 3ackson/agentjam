@@ -21,7 +21,7 @@ from agentjam import (
     reject,
 )
 from agentjam._protocol import DeliveredEnvelope
-from tests.helpers import launch
+from tests.helpers import launch, with_run
 
 DAILY = Cron(expression="0 9 * * *")
 
@@ -53,8 +53,10 @@ async def serve_notary(**options: Unpack[ConnectOptions]) -> tuple[Agent, Agent]
     """Connects a "notary" with the run-mode skills on a fresh relay, along with an "alice" to propose to it."""
     network = MemoryRelay()
     settings: ConnectOptions = {
-        "skills": [NOTARIZE, WATCH, BOOK_FLIGHT],
-        "on_task": lambda task, agent: "Done",
+        "skills": [
+            with_run(skill, lambda task, agent: "Done")
+            for skill in (NOTARIZE, WATCH, BOOK_FLIGHT)
+        ],
         **options,
     }
     notary = await launch("notary", network=network, **settings)

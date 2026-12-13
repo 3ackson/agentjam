@@ -25,6 +25,7 @@ from agentjam._protocol import (
     Reply,
     RequireEnvelope,
     ScheduleEndEnvelope,
+    StartedScheduleRef,
     TaskEnvelope,
 )
 from agentjam._relay.base import Draft
@@ -32,11 +33,14 @@ from agentjam._tasks.incoming import TaskSender
 from agentjam._tasks.outgoing import (
     OutgoingTask,
     RunDetails,
-    SubscriptionDetails,
     TaskHandle,
     TaskLink,
 )
-from agentjam._tasks.scheduled import ScheduleHandle, ScheduleLink, SubscriptionHandle
+from agentjam._tasks.scheduled import (
+    ScheduleHandle,
+    ScheduleLink,
+    StartedScheduleHandle,
+)
 from agentjam._types import ActionRequest, ProposalAction
 from agentjam._utils import create_id, spawn
 
@@ -98,10 +102,8 @@ class Delegations:
         def release() -> None:
             self._outgoing.pop(id, None)
 
-        def follow(
-            schedule_id: str, details: SubscriptionDetails
-        ) -> SubscriptionHandle:
-            return self.follow_subscription(to, schedule_id, details)
+        def follow(ref: StartedScheduleRef) -> StartedScheduleHandle:
+            return self.follow_started(to, ref)
 
         handle = TaskHandle(
             task_id,
@@ -158,20 +160,18 @@ class Delegations:
 
         return schedule
 
-    def follow_subscription(
-        self, to: str, schedule_id: str, details: SubscriptionDetails
-    ) -> SubscriptionHandle:
-        """Follows the subscription a delegated task started, handing its runs to `on_run` unless a reader takes them right away."""
-        existing = self.schedules.get(compute_key(to, schedule_id))
-        if isinstance(existing, SubscriptionHandle):
+    def follow_started(self, to: str, ref: StartedScheduleRef) -> StartedScheduleHandle:
+        """Follows a schedule a delegated task started, handing its runs to `on_run` unless a reader takes them right away."""
+        key = compute_key(to, ref.schedule_id)
+        existing = self.schedules.get(key)
+        if isinstance(existing, StartedScheduleHandle):
             return existing
 
-        link = self._construct_schedule_link(to, schedule_id)
-        subscription = SubscriptionHandle(schedule_id, to, link, details)
-        self.schedules[compute_key(to, schedule_id)] = subscription
-        asyncio.get_running_loop().call_soon(subscription.stop_holding)
+        link = self._construct_schedule_link(to, ref.schedule_id)
+        schedule = self.schedules[key] = StartedScheduleHandle(ref, to, link)
+        asyncio.get_running_loop().call_soon(schedule.stop_holding)
 
-        return subscription
+        return schedule
 
     def _construct_schedule_link(self, to: str, schedule_id: str) -> ScheduleLink:
         def collect(run: OutgoingTask, handled: Awaitable[None]) -> None:

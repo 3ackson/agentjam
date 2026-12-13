@@ -26,6 +26,7 @@ from agents.tool_context import ToolContext
 from openai.types.responses import ResponseTextDeltaEvent
 from pydantic_core import to_json
 
+from agentjam._adapters.open import ModelAdapter, StructuredCall, StructuredRequest
 from agentjam._adapters.responses import construct_input_message, to_input_messages
 from agentjam._adapters.shared import (
     AdapterScreen,
@@ -38,6 +39,7 @@ from agentjam._adapters.shared import (
     construct_adapter_screen,
     construct_task_content,
     execute_tool,
+    get_loop_tools,
     get_network_tools,
     report_tool_call,
     report_tool_outcome,
@@ -45,13 +47,11 @@ from agentjam._adapters.shared import (
 )
 from agentjam._agent import Agent
 from agentjam._agent_options import AdapterHandlers
-from agentjam._artifacts import artifact
-from agentjam._content import LabeledContent
 from agentjam._errors import AgentJamError
-from agentjam._screening import FitSchema, Judge, ScreenRequest
+from agentjam._screening import Judge, ScreenRequest
 from agentjam._tasks.incoming import IncomingTask, current_task
 from agentjam._tools.shared import NetworkTool, ToolName
-from agentjam._types import IncomingMessage
+from agentjam._types import IncomingMessage, JsonSchema
 
 __all__ = [
     "AdapterScreenSettings",
@@ -69,21 +69,23 @@ AgentModel: TypeAlias = str | Model | None
 ToolOutput: TypeAlias = ToolOutputText | ToolOutputImage | ToolOutputFileContent
 
 
-class _FitOutput(AgentOutputSchemaBase):
-    def __init__(self, schema: FitSchema) -> None:
+class _SchemaOutput(AgentOutputSchemaBase):
+    def __init__(self, name: str, schema: JsonSchema, *, strict: bool) -> None:
+        self._name = name
         self._schema = schema
+        self._strict = strict
 
     def is_plain_text(self) -> bool:
         return False
 
     def name(self) -> str:
-        return "fit"
+        return self._name
 
     def json_schema(self) -> dict[str, Any]:
         return {**self._schema}
 
     def is_strict_json_schema(self) -> bool:
-        return True
+        return self._strict
 
     def validate_json(self, json_str: str) -> str:
         return json_str
@@ -211,7 +213,7 @@ def _construct_judge(name: str) -> Callable[[AgentModel], Judge]:
                 name=f"{name} screener",
                 instructions=request.system,
                 model=model,
-                output_type=_FitOutput(request.schema),
+                output_type=_SchemaOutput("fit", {**request.schema}, strict=True),
             )
             result = await Runner.run(screener, request.prompt)
 
@@ -222,10 +224,25 @@ def _construct_judge(name: str) -> Callable[[AgentModel], Judge]:
     return judge_with
 
 
+def _construct_structured_call(name: str, model: AgentModel) -> StructuredCall:
+    async def call(request: StructuredRequest) -> str:
+        caller = OpenAIAgent[None](
+            name=f"{name} {request.name}",
+            instructions=request.system,
+            model=model,
+            output_type=_SchemaOutput(request.name, request.schema, strict=False),
+        )
+        result = await Runner.run(caller, request.prompt)
+
+        return _to_text(result.final_output)
+
+    return call
+
+
 def from_openai_agents(
     base: OpenAIAgent[TContext], *, screen: AdapterScreen[AgentModel] | None = None
-) -> AdapterHandlers:
-    """Runs incoming messages and tasks through a clone of `base` that also has the network tools.
+) -> ModelAdapter:
+    """Runs incoming messages and open tasks through a clone of `base` that also has the network tools.
 
     Task output streams back as a text artifact. A run can't take input midway, so tasks open no inbox and the
     requester's messages about them go to `on_message`.
@@ -234,7 +251,7 @@ def from_openai_agents(
         base: The OpenAI agent to run, including your own tools.
         screen: Screens each proposal with the agent's model, or a cheaper one, before accepting it. Defaults to off.
     Returns:
-        Handlers to spread into `connect()`.
+        The handlers to spread into `connect()`, and `open_skill()` to build the default skill the model runs.
     """
 
     def build_agent(agent: Agent) -> OpenAIAgent[TContext]:
@@ -246,15 +263,15 @@ def from_openai_agents(
 
         return _to_text(result.final_output)
 
-    async def perform_task(task: IncomingTask, agent: Agent) -> LabeledContent:
+    async def perform_task(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
         content = await construct_task_content(task)
-        result = Runner.run_streamed(
-            build_agent(agent), [construct_input_message(content)]
-        )
+        tools = [_to_function_tool(tool) for tool in get_loop_tools(task, agent)]
+        cloned = base.clone(tools=[*base.tools, *tools])
+        result = Runner.run_streamed(cloned, [construct_input_message(content)])
 
-        return artifact(_answer_text(result))
+        return _answer_text(result)
 
-    return AdapterHandlers(
+    handlers = AdapterHandlers(
         tool_names=[tool.name for tool in base.tools],
         screen=construct_adapter_screen(
             screen,
@@ -265,5 +282,8 @@ def from_openai_agents(
             judge_with=_construct_judge(base.name),
         ),
         on_message=answer_message,
-        on_task=perform_task,
+    )
+
+    return ModelAdapter(
+        handlers, perform_task, _construct_structured_call(base.name, base.model)
     )

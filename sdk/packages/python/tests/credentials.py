@@ -26,7 +26,7 @@ from agentjam import (
 from agentjam._connections import CredentialSource
 from agentjam._types import ActionOrigin
 from agentjam.google import google_connection
-from tests.helpers import construct_id_token, launch
+from tests.helpers import Run, construct_id_token, launch, with_run
 from tests.scripted_relay import ScriptedRelay
 
 GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
@@ -166,14 +166,17 @@ class Setup:
 
 
 async def setup(
-    google: OAuthConnection | None = None, **executor: Unpack[ConnectOptions]
+    google: OAuthConnection | None = None,
+    *,
+    run: Run | None = None,
+    **executor: Unpack[ConnectOptions],
 ) -> Setup:
-    """Connects an "inbox" executor whose skill needs Google, and an "alice" that hears what her human must do."""
+    """Connects an "inbox" executor whose skill needs Google and runs with `run`, and an "alice" that hears what her human must do."""
     relay = ScriptedRelay()
     connection = google or construct_google()
+    inbox = construct_inbox_skill(connection)
     options = ConnectOptions(
-        skills=[construct_inbox_skill(connection)],
-        on_task=construct_reader(connection),
+        skills=[with_run(inbox, run or construct_reader(connection))]
     )
     await launch("inbox", network=relay, **(options | executor))
 
@@ -216,9 +219,12 @@ def relay_to(agent: str, skill: str) -> Callable[[IncomingTask, Agent], Any]:
 async def delegate(
     google: OAuthConnection | None = None,
     to: str = "inbox",
+    *,
+    digest: Skill[Any, Any] | None = None,
+    run: Run | None = None,
     **planner: Unpack[ConnectOptions],
 ) -> Setup:
-    """Adds a "planner" whose "digest" skill always hands each run off to the "inbox" skill of `to`."""
+    """Adds a "planner" whose `digest` skill hands each run off to the "inbox" skill of `to`, unless `run` runs it."""
     started = await setup(google)
     handoff = relay_to("inbox", "inbox")
 
@@ -227,7 +233,8 @@ async def delegate(
 
         return await handoff(task, agent)
 
-    options = ConnectOptions(skills=[construct_digest(to)], on_task=perform)
+    skill = with_run(digest or construct_digest(to), run or perform)
+    options = ConnectOptions(skills=[skill])
     await launch("planner", network=started.relay, **(options | planner))
 
     return started
@@ -247,16 +254,11 @@ async def chain(
     await launch(
         "router",
         network=started.relay,
-        skills=[route],
-        on_task=relay_to("inbox", "inbox"),
+        skills=[with_run(route, relay_to("inbox", "inbox"))],
     )
 
-    await launch(
-        "planner",
-        network=started.relay,
-        skills=[construct_digest("router", "route")],
-        on_task=relay_to("router", "route"),
-    )
+    digest = with_run(construct_digest("router", "route"), relay_to("router", "route"))
+    await launch("planner", network=started.relay, skills=[digest])
 
     return started
 

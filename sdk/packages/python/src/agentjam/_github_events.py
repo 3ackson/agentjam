@@ -119,7 +119,7 @@ class GitHubEventData(WireModel):
 
 
 class EventTask(Protocol):
-    """A run whose event `read_github_event()` reads, such as the `IncomingTask` that `on_task` receives."""
+    """A run whose event `read_github_event()` reads, such as the `IncomingTask` a skill's `perform` receives."""
 
     @property
     def event(self) -> TriggerEvent | None: ...
@@ -652,7 +652,7 @@ async def read_github_event(
     `connection`.
 
     Args:
-        task: The run, as `on_task` receives it.
+        task: The run, as a skill's `perform` receives it.
         connection: The skill's GitHub connection.
     Returns:
         The event, with every field GitHub still has back in its `payload`.

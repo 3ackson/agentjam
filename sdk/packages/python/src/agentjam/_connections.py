@@ -211,7 +211,7 @@ class AccessLinkingSource(Protocol):
 
 @runtime_checkable
 class HandingOverSource(Protocol):
-    """A credential source that can let the subscription a completed task starts keep the task's account."""
+    """A credential source that can let the schedules a completed task starts keep the task's account."""
 
     async def hand_over(
         self, from_holder: ConnectionHolder, to_holder: ConnectionHolder
@@ -220,7 +220,7 @@ class HandingOverSource(Protocol):
 
         Args:
             from_holder: The completed task whose account to hand over.
-            to_holder: The subscription the task started.
+            to_holder: A schedule the task started.
         """
         ...
 
@@ -701,7 +701,7 @@ class OAuthConnection(SkillConnection):
 
         Args:
             from_holder: The completed task whose account to hand over.
-            to_holder: The subscription the task started.
+            to_holder: A schedule the task started.
         """
         await self._vault.hand_over(from_holder, to_holder)
 

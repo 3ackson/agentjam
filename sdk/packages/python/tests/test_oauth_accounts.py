@@ -35,7 +35,13 @@ from agentjam._connections import ConnectionReady, ConnectionRevoked
 from agentjam._oauth_callbacks import receive_oauth_callback
 from agentjam.google import google_connection
 from tests.bound_grants import BoundGrants
-from tests.helpers import construct_id_token, launch, list_texts, wait_until
+from tests.helpers import (
+    construct_id_token,
+    launch,
+    list_texts,
+    wait_until,
+    with_run,
+)
 
 GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
 
@@ -192,14 +198,16 @@ async def launch_inbox(connection: OAuthConnection) -> Inbox:
         "inbox",
         network=relay,
         skills=[
-            Skill(
-                name="triage",
-                description="Triages your email",
-                input=Triage,
-                connections=[connection],
+            with_run(
+                Skill(
+                    name="triage",
+                    description="Triages your email",
+                    input=Triage,
+                    connections=[connection],
+                ),
+                perform,
             )
         ],
-        on_task=perform,
     )
     requester = await launch(
         "alice",

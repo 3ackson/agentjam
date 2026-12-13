@@ -1,5 +1,11 @@
 """The AgentJam SDK, which connects agents so they can find, message and delegate tasks to each other."""
 
+from agentjam._adapters.open import (
+    ModelAdapter,
+    OpenSkillDetails,
+    StructuredCall,
+    StructuredRequest,
+)
 from agentjam._agent import Agent, Connecting, connect
 from agentjam._agent_options import (
     AdapterHandlers,
@@ -47,6 +53,7 @@ from agentjam._errors import (
     MessagesNotAcceptedError,
     PaymentRequiredError,
     PaymentRequiredReason,
+    RateLimitedError,
     ReassignedError,
     RequestRefusedError,
     SkillRequiredError,
@@ -115,10 +122,12 @@ from agentjam._relay.base import (
 )
 from agentjam._relay.endpoints import Endpoints
 from agentjam._relay.http import HttpRelay
+from agentjam._relay.limits import MessageLimits
 from agentjam._relay.memory import MemoryRelay
 from agentjam._relay.payments import Payments
 from agentjam._relay.remote import AgentJamRelay
 from agentjam._relay.secrets import SecretStub
+from agentjam._responder import Answer, AnswerRequest, responder
 from agentjam._screening import (
     Fit,
     FitSchema,
@@ -135,9 +144,10 @@ from agentjam._secrets import secret_connection
 from agentjam._tasks.access import AccessOptions
 from agentjam._tasks.incoming import IncomingTask, TaskChain, TaskOutput, current_task
 from agentjam._tasks.outgoing import OutgoingTask
-from agentjam._tasks.scheduled import Schedule, Subscription
+from agentjam._tasks.scheduled import Schedule, TaskSchedule
 from agentjam._tasks.updates import TaskUpdate
 from agentjam._tools.shared import NetworkTool, ToolName, ToolResult, network_tool_names
+from agentjam._tools.task import TaskToolName, task_tool_names
 from agentjam._types import (
     Account,
     ActionRequest,
@@ -217,7 +227,7 @@ from agentjam._types import (
     SkillConnection,
     SkillContext,
     SkillHandler,
-    SkillSubscription,
+    StartedSchedule,
     StopReason,
     StoredAgent,
     TaskEnding,
@@ -272,6 +282,8 @@ __all__ = [
     "AgentRating",
     "AllowedRequest",
     "AlreadyConnectedError",
+    "Answer",
+    "AnswerRequest",
     "AnyOfAccount",
     "AnyOfConnection",
     "AnyOfCredentials",
@@ -362,14 +374,17 @@ __all__ = [
     "MemoryWatermarkStore",
     "Message",
     "MessageFailedError",
+    "MessageLimits",
     "MessageReply",
     "MessagesNotAcceptedError",
     "MeteredPrice",
+    "ModelAdapter",
     "MonthSpent",
     "NetworkTool",
     "OAuthConnection",
     "OAuthPresetOptions",
     "ObservedCharge",
+    "OpenSkillDetails",
     "OutcomeEnvelope",
     "OutgoingTask",
     "ParentRef",
@@ -386,6 +401,7 @@ __all__ = [
     "ProposalAction",
     "ProposalScreen",
     "QuestionRef",
+    "RateLimitedError",
     "ReassignedError",
     "RecapOmission",
     "RecappedArtifact",
@@ -428,14 +444,15 @@ __all__ = [
     "SkillContext",
     "SkillHandler",
     "SkillRequiredError",
-    "SkillSubscription",
     "SourceDelivery",
     "SourceEvent",
     "SourceRequest",
     "SourceResponse",
+    "StartedSchedule",
     "StopReason",
     "StoredAgent",
-    "Subscription",
+    "StructuredCall",
+    "StructuredRequest",
     "SubtaskView",
     "TaskCanceledError",
     "TaskChain",
@@ -453,8 +470,10 @@ __all__ = [
     "TaskRecapRef",
     "TaskRef",
     "TaskRejectedError",
+    "TaskSchedule",
     "TaskStatus",
     "TaskSummary",
+    "TaskToolName",
     "TaskUpdate",
     "TaskView",
     "TaskWatch",
@@ -500,7 +519,9 @@ __all__ = [
     "parse_fit",
     "read_source_request",
     "reject",
+    "responder",
     "screen_proposal",
     "secret_connection",
+    "task_tool_names",
     "update",
 ]

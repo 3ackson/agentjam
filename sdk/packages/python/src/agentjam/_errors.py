@@ -60,6 +60,20 @@ class MessagesNotAcceptedError(AgentJamError):
         """The agent that takes no messages."""
 
 
+class RateLimitedError(AgentJamError):
+    """Raised by `send()` when the recipient takes no more messages that aren't about a task from this agent for now.
+
+    Messages about a task are never limited, so wait `retry_after_ms` or propose a task instead.
+    """
+
+    def __init__(self, agent: str, message: str, retry_after_ms: float) -> None:
+        super().__init__(message)
+        self.agent = agent
+        """The agent taking no more messages."""
+        self.retry_after_ms = retry_after_ms
+        """How long until it takes messages from this agent again, in milliseconds."""
+
+
 class MessageFailedError(AgentJamError):
     """Raised when a message's recipient replies with an error instead of an answer, such as when its `on_message`
     raises."""
@@ -221,15 +235,15 @@ class PaymentRequiredError(AgentJamError):
 
 
 class SkillRequiredError(AgentJamError):
-    """Raised by `propose()` when the agent charges for its skills and the proposal doesn't name one of them."""
+    """Raised by `propose()` and `schedule()` when the work names no skill and the agent has no default skill to run
+    it."""
 
     def __init__(self, agent: str, message: str | None = None) -> None:
         super().__init__(
-            message
-            or f"{agent} charges for its skills, so the proposal must name one of them"
+            message or f'"{agent}" takes no open tasks, so propose again with skill set'
         )
         self.agent = agent
-        """The agent that charges for its skills."""
+        """The agent that takes no open tasks."""
 
 
 class InvalidInputError(AgentJamError):

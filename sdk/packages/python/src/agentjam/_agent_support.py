@@ -8,7 +8,12 @@ from agentjam._connections import CredentialSource
 from agentjam._cron import DEFAULT_TIME_ZONE
 from agentjam._downloads import FileReceiver
 from agentjam._errors import AgentJamError, TaskRejectedError, describe_error
-from agentjam._inputs import ParsedValue, SchemaField, is_stored_schema
+from agentjam._inputs import (
+    ParsedValue,
+    SchemaField,
+    is_stored_schema,
+    resolve_output_schema,
+)
 from agentjam._principals import resolve_chain_principal
 from agentjam._protocol import (
     AcceptEnvelope,
@@ -28,6 +33,7 @@ from agentjam._tasks.incoming import IncomingTask, ParsedInput
 from agentjam._tasks.outgoing import OutgoingTask
 from agentjam._tools.network import pick_tools
 from agentjam._tools.shared import NetworkTool, ToolName
+from agentjam._tools.task import task_tool_names
 from agentjam._types import (
     ActionRequest,
     AgentCard,
@@ -35,6 +41,7 @@ from agentjam._types import (
     Message,
     Proposal,
     ProposalAction,
+    SkillCard,
     SkillHandler,
     TaskStatus,
     TaskWatch,
@@ -332,6 +339,7 @@ def to_proposal(
     attachments: list[Attachment],
     files: FileReceiver,
     parsed: ParsedProposal,
+    card: SkillCard | None,
 ) -> Proposal:
     cron = proposal.cron
     trigger = proposal.trigger
@@ -357,7 +365,8 @@ def to_proposal(
         previous=None
         if proposal.previous is None
         else recap_from_wire(proposal.previous, files),
-        subscribe=proposal.subscribe is not False,
+        schedules=proposal.schedules is not False,
+        output_schema=resolve_output_schema(proposal.output_schema, card),
     )
 
 
@@ -408,7 +417,10 @@ def assert_stored(card: AgentCard, handlers: Sequence[SkillHandler[Any, Any]]) -
         connection = next(
             (
                 declared
-                for declared in handler.connections or []
+                for declared in [
+                    *(handler.connections or []),
+                    *(handler.optional_connections or []),
+                ]
                 if declared.provider not in known_providers
             ),
             None,
@@ -421,9 +433,13 @@ def assert_stored(card: AgentCard, handlers: Sequence[SkillHandler[Any, Any]]) -
 
 def assert_distinct(tools: Sequence[NetworkTool], tool_names: Sequence[str]) -> None:
     collision = next((tool for tool in tools if tool.name in tool_names), None)
-    if collision is None:
-        return
+    if collision is not None:
+        raise AgentJamError(
+            f'Your agent already has a tool named "{collision.name}", which is also a network tool. Rename it, or leave it out of network_tools in connect().'
+        )
 
-    raise AgentJamError(
-        f'Your agent already has a tool named "{collision.name}", which is also a network tool. Rename it, or leave it out of network_tools in connect().'
-    )
+    reserved = next((name for name in task_tool_names if name in tool_names), None)
+    if reserved is not None:
+        raise AgentJamError(
+            f'Your agent already has a tool named "{reserved}", which adapters add to the tasks they perform. Rename it.'
+        )

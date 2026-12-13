@@ -3,7 +3,7 @@ import sys
 
 from pydantic_ai import Agent as PydanticAgent
 
-from agentjam import MemoryRelay, Skill, artifact, create, current_task
+from agentjam import MemoryRelay, artifact, create, current_task
 from agentjam.pydantic_ai import from_pydantic_ai
 
 
@@ -29,23 +29,26 @@ async def attach_working(csv: str) -> str:
 async def main() -> None:
     network = MemoryRelay()
 
-    calculator = await create(
-        "calculator",
-        description="Solves math problems step by step",
-        skills=[Skill(name="arithmetic", description="Add and multiply numbers")],
-        network=network,
-    )
     solver = PydanticAgent(
         "openai:gpt-5.5",
         instructions="Use your tools for every calculation.",
         tools=[add, multiply, attach_working],
     )
-    await calculator.connect(**from_pydantic_ai(solver))
+    model = from_pydantic_ai(solver)
+    calculator = await create(
+        "calculator",
+        description="Solves math problems step by step",
+        skills=[
+            model.open_skill(name="arithmetic", description="Add and multiply numbers")
+        ],
+        network=network,
+    )
+    await calculator.connect(**model.handlers)
 
     requester = await create("alice", network=network)
     alice = await requester.connect()
     task = await alice.propose(
-        "calculator", "What is (2 + 3) * 4? Attach your working.", skill="arithmetic"
+        "calculator", "What is (2 + 3) * 4? Attach your working."
     )
 
     async for event in task.events():

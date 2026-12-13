@@ -18,9 +18,8 @@ from agentjam import (
     accept,
     reject,
 )
-from agentjam._agent_options import OnTask
 from agentjam._types import CompletedOutcome, FailedOutcome, TextArtifact
-from tests.helpers import flush, launch, wait_until
+from tests.helpers import Run, default_skill, flush, launch, wait_until
 
 
 @dataclass
@@ -37,12 +36,15 @@ def echo(task: IncomingTask, agent: Agent) -> str:
     return task.text
 
 
-async def launch_pair(on_task: OnTask) -> WatchingPair:
-    """Connects a "worker" running `on_task` that refuses "Refuse", and an "alice" recording the watches it resolves."""
+async def launch_pair(run: Run) -> WatchingPair:
+    """Connects a "worker" running tasks with `run` that refuses "Refuse", and an "alice" recording the watches it resolves."""
     relay = MemoryRelay()
     resolved: list[tuple[list[TaskOutcome], Agent]] = []
 
-    await launch("worker", network=relay, on_task=on_task, on_proposal=screen)
+    await launch(
+        "worker", network=relay, skills=[default_skill(run)], on_proposal=screen
+    )
+
     alice = await launch(
         "alice",
         network=relay,
@@ -152,7 +154,10 @@ async def test_watches_pass_a_handlers_failure_to_on_error() -> None:
     def fail(outcomes: list[TaskOutcome], agent: Agent) -> None:
         raise RuntimeError("handler broke")
 
-    await launch("worker", network=relay, on_task=lambda task, agent: "Done")
+    await launch(
+        "worker", network=relay, skills=[default_skill(lambda task, agent: "Done")]
+    )
+
     alice = await launch(
         "alice", network=relay, on_error=errors.append, on_watch_resolved=fail
     )
@@ -165,7 +170,11 @@ async def test_watches_pass_a_handlers_failure_to_on_error() -> None:
 
 async def test_watches_refuse_to_watch_a_task_without_on_watch_resolved() -> None:
     relay = MemoryRelay()
-    await launch("worker", network=relay, on_task=lambda task, agent: "Done")
+
+    await launch(
+        "worker", network=relay, skills=[default_skill(lambda task, agent: "Done")]
+    )
+
     alice = await launch("alice", network=relay)
 
     with pytest.raises(AgentJamError, match=r"Pass on_watch_resolved to connect\(\)"):

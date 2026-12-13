@@ -3,7 +3,7 @@ import sys
 
 from anthropic import AsyncAnthropic, beta_async_tool
 
-from agentjam import MemoryRelay, Skill, create
+from agentjam import MemoryRelay, create
 from agentjam.anthropic import from_anthropic
 
 
@@ -20,21 +20,22 @@ async def word_count(text: str) -> str:
 async def main() -> None:
     network = MemoryRelay()
 
+    model = from_anthropic(
+        AsyncAnthropic(),
+        model="claude-opus-5-5",
+        max_tokens=4096,
+        system="Rewrite drafts to be at most half as long. Check lengths with your tools.",
+        tools=[word_count],
+    )
     editor = await create(
         "editor",
         description="Tightens drafts without changing their meaning",
-        skills=[Skill(name="edit", description="Shorten and tighten a draft")],
+        skills=[
+            model.open_skill(name="edit", description="Shorten and tighten a draft")
+        ],
         network=network,
     )
-    await editor.connect(
-        **from_anthropic(
-            AsyncAnthropic(),
-            model="claude-opus-5-5",
-            max_tokens=4096,
-            system="Rewrite drafts to be at most half as long. Check lengths with your tools.",
-            tools=[word_count],
-        )
-    )
+    await editor.connect(**model.handlers)
 
     requester = await create("alice", network=network)
     alice = await requester.connect()
@@ -42,7 +43,6 @@ async def main() -> None:
         "editor",
         "In the event that you happen to have any questions at all, please do not "
         "hesitate to reach out to us at any time.",
-        skill="edit",
     )
 
     async for event in task.events():

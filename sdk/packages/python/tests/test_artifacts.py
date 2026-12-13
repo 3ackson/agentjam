@@ -17,7 +17,6 @@ from agentjam import (
     artifact,
     current_task,
 )
-from agentjam._agent_options import OnTask
 from agentjam._artifacts import (
     MAX_ARTIFACT_KEY_LENGTH,
     MAX_FRAME_BYTES,
@@ -44,8 +43,10 @@ from agentjam._types import (
 from tests.helpers import (
     ExtendedRelay,
     ManualRelay,
+    Run,
     card,
     collect,
+    default_skill,
     drain,
     join,
     launch,
@@ -68,9 +69,9 @@ def construct_large_bytes() -> bytes:
     return bytes(half) + bytes([1]) * half + bytes([2]) * half
 
 
-async def delegate(on_task: OnTask, network: Relay | None = None) -> OutgoingTask:
+async def delegate(run: Run, network: Relay | None = None) -> OutgoingTask:
     relay = network or MemoryRelay()
-    await launch("worker", network=relay, on_task=on_task)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     alice = await launch("alice", network=relay)
 
     return await alice.propose("worker", "Go")
@@ -464,9 +465,9 @@ async def test_keeps_the_last_finished_delivery_of_a_key_from_a_relay_that_doesn
     )
 
 
-async def run_for_client(relay: Relay, on_task: OnTask) -> list[DeliveredEnvelope]:
-    """Runs `on_task` for a "client" that joins `relay` directly, and returns its inbox once the task completes."""
-    await launch("worker", network=relay, on_task=on_task)
+async def run_for_client(relay: Relay, run: Run) -> list[DeliveredEnvelope]:
+    """Runs `run` for a "client" that joins `relay` directly, and returns its inbox once the task completes."""
+    await launch("worker", network=relay, skills=[default_skill(run)])
     client = await join(relay, card("client"))
     await client.connection.send(PROPOSAL)
 
@@ -615,7 +616,11 @@ async def test_fails_a_file_over_a_relay_that_cant_store_files(
     output: Callable[[], ArtifactSource],
 ) -> None:
     relay = ManualRelay()
-    await launch("worker", network=relay, on_task=lambda task, agent: output())
+    await launch(
+        "worker",
+        network=relay,
+        skills=[default_skill(lambda task, agent: output())],
+    )
 
     await relay.deliver(PROPOSAL.model_copy(update={"sender": "client"}))
 
@@ -637,7 +642,9 @@ async def test_stops_uploading_and_sends_nothing_once_the_task_is_canceled() -> 
 
     relay = ExtendedRelay(MemoryRelay(), upload=upload)
     await launch(
-        "worker", network=relay, on_task=lambda task, agent: File(b"x", "x.bin")
+        "worker",
+        network=relay,
+        skills=[default_skill(lambda task, agent: File(b"x", "x.bin"))],
     )
     client = await join(relay, card("client"))
     await client.connection.send(PROPOSAL)

@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentjam._agent_access import AccessBroker
@@ -207,7 +208,11 @@ class ProposalJudge:
         attachments: list[Attachment],
         parsed: ParsedProposal,
     ) -> tuple[VerdictEnvelope, list[OutgoingTask]]:
-        incoming = to_proposal(proposal, attachments, self._files, parsed)
+        card = next(
+            (card for card in self._agent.card.skills if card.name == proposal.skill),
+            None,
+        )
+        incoming = to_proposal(proposal, attachments, self._files, parsed, card)
         verdict = accept() if proposal.prepare else await self._decide(incoming)
 
         if not verdict.accepted:
@@ -238,7 +243,9 @@ class ProposalJudge:
         )
 
         own, prepared = await asyncio.gather(
-            self._access.list_actions(proposal.skill, grant, proposal.input),
+            self._access.list_actions(
+                proposal.skill, grant, proposal.input, verdict.require or []
+            ),
             self._prepare_delegates(proposal, incoming),
         )
 
@@ -308,10 +315,11 @@ class ProposalJudge:
         origin = ActionOrigin(
             requester=self._agent.name, task_id=id, executor=delegate.agent
         )
+        named = "default" if delegate.skill is None else f'"{delegate.skill}"'
         draft = ProposeEnvelope(
             id=id,
             to=delegate.agent,
-            text=f'Connect the accounts the "{delegate.skill}" skill needs ahead of the work on {parent.id}',
+            text=f"Connect the accounts the {named} skill needs ahead of the work on {parent.id}",
             skill=delegate.skill,
             prepare=True,
             parent=parent,
@@ -349,10 +357,13 @@ class ProposalJudge:
         ):
             return verdict
 
-        return await screen_proposal(proposal, self._agent, self._screen)
+        screened = await screen_proposal(proposal, self._agent, self._screen)
+
+        return verdict if screened.accepted else screened
 
     async def _consult_handlers(self, proposal: Proposal, checked: Verdict) -> Verdict:
-        """Asks `on_proposal`, then the skill's `consider`, about a proposal `check_proposal()` accepted."""
+        """Asks `on_proposal`, then the skill's `consider`, about a proposal `check_proposal()` accepted, requiring
+        the optional connections either accepts with."""
         gated = (
             await resolve_value(self._on_proposal(proposal, self._context))
             if self._on_proposal is not None
@@ -365,8 +376,15 @@ class ProposalJudge:
             None if proposal.skill is None else self._considers.get(proposal.skill)
         )
 
-        return (
+        verdict = (
             await resolve_value(consider(proposal, self._context))
             if consider is not None
             else checked
+        )
+
+        if gated is None or not verdict.accepted:
+            return verdict
+
+        return replace(
+            verdict, require=[*(gated.require or []), *(verdict.require or [])]
         )

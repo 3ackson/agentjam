@@ -7,7 +7,7 @@ from typing_extensions import TypedDict
 from agentjam._attachments import AttachmentSource
 from agentjam._relay.payments import Payments
 from agentjam._screening import ProposalScreen
-from agentjam._tasks.incoming import IncomingTask, TaskOutput
+from agentjam._tasks.incoming import IncomingTask
 from agentjam._tasks.outgoing import OutgoingTask
 from agentjam._tools.shared import ToolName
 from agentjam._types import (
@@ -43,10 +43,6 @@ OnMessage: TypeAlias = Callable[
 
 OnProposal: TypeAlias = Callable[
     [Proposal, SkillContext[Any]], Awaitable[Verdict | None] | Verdict | None
-]
-
-OnTask: TypeAlias = Callable[
-    [IncomingTask, "Agent"], Awaitable[TaskOutput] | TaskOutput
 ]
 
 OnTaskStarted: TypeAlias = Callable[
@@ -90,10 +86,6 @@ class HandlerOptions(TypedDict, total=False):
     `consider` sees it, such as to refuse work for a provider without an API key whatever the skill. It receives the
     proposal and the same context as `consider`. A rejection here wins, while `accept()` or None passes the proposal on
     to `consider`."""
-    on_task: OnTask | None
-    """Runs an accepted task that names no skill, or names one without a `perform`, such as when an adapter's model runs
-    tasks. Returns the final task output, which is delivered to the task's requester. Without it, `check_proposal()`
-    rejects proposals that name no skill."""
     tool_names: Sequence[str]
     """Your agent's own tool names, which `connect()` checks don't clash with the network tools."""
     screen: ProposalScreen | None
@@ -126,7 +118,8 @@ class ConnectOptions(HandlerOptions, total=False):
     skills: Sequence[SkillHandler[Any, Any, Any]]
     """The stored skills this process runs, with their `consider`, `perform`, triggers and connections.
 
-    Each must exist on the relay, along with the triggers and connections it handles. Stored skills left out reach `on_task`.
+    Each must exist on the relay, along with the triggers and connections it handles. Proposals of stored skills left
+    out are rejected.
     """
     context: Any
     """What every skill's `consider` and `perform`, and `on_proposal`, read attributes of, such as a database client."""

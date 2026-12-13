@@ -20,19 +20,24 @@ from agentjam import (
     Skill,
     attachment,
 )
-from agentjam._agent_options import OnTask
 from agentjam._protocol import DeliveredEnvelope, ProposeEnvelope
 from agentjam._types import ArtifactEvent, MeteredPrice, TextArtifact, UpdateEvent
 from tests.helpers import (
+    OPEN_CARD,
     NextRuns,
+    Run,
     card,
     collect,
+    default_skill,
     flush,
     join,
     launch,
     list_texts,
     sleep,
+    with_run,
 )
+
+TRANSLATOR = card("translator", [OPEN_CARD])
 
 
 @pytest.fixture(autouse=True)
@@ -61,25 +66,25 @@ async def connect_chain() -> tuple[Agent, list[IncomingTask]]:
 
         return "Planned"
 
-    await launch("translator", network=relay, on_task=translate)
-    await launch("planner", network=relay, on_task=plan)
+    await launch("translator", network=relay, skills=[default_skill(translate)])
+    await launch("planner", network=relay, skills=[default_skill(plan)])
 
     return await launch("alice", network=relay), executed
 
 
 async def connect_relayed(
-    on_translate: OnTask, **settings: Unpack[ConnectOptions]
+    translate: Run, **settings: Unpack[ConnectOptions]
 ) -> MemoryRelay:
-    """Connects a "planner" that takes messages and hands each task to "translator", which runs `on_translate`."""
+    """Connects a "planner" that takes messages and hands each task to "translator", which runs `translate`."""
     relay = MemoryRelay()
-    await launch("translator", network=relay, on_task=on_translate)
+    await launch("translator", network=relay, skills=[default_skill(translate)])
 
     async def plan(task: IncomingTask, agent: Agent) -> str:
         delegated = await agent.propose("translator", task.text)
 
         return next(iter(list_texts(await delegated.result())), "")
 
-    settings["on_task"] = plan
+    settings["skills"] = [default_skill(plan)]
     settings.setdefault("on_message", lambda message, agent: "Ask alice")
     await launch("planner", network=relay, **settings)
 
@@ -104,14 +109,20 @@ async def test_chains_name_the_task_an_agent_works_on_as_the_parent_of_its_deleg
     None
 ):
     relay = MemoryRelay()
-    translator = await join(relay, card("translator"))
+    translator = await join(relay, TRANSLATOR)
     parents: list[str] = []
 
     async def plan(task: IncomingTask, agent: Agent) -> None:
         parents.append(task.id)
         await agent.propose("translator", task.text, timeout=0.05)
 
-    await launch("planner", network=relay, on_error=lambda error: None, on_task=plan)
+    await launch(
+        "planner",
+        network=relay,
+        skills=[default_skill(plan)],
+        on_error=lambda error: None,
+    )
+
     alice = await launch("alice", network=relay)
 
     await alice.propose("planner", "Hello")
@@ -131,7 +142,7 @@ async def test_chains_name_the_task_an_agent_works_on_as_the_parent_of_its_deleg
 
 async def test_chains_propose_without_a_parent_outside_a_task() -> None:
     relay = MemoryRelay()
-    translator = await join(relay, card("translator"))
+    translator = await join(relay, TRANSLATOR)
     alice = await launch("alice", network=relay)
 
     proposal = asyncio.create_task(alice.propose("translator", "Hello", timeout=0.05))
@@ -147,7 +158,7 @@ async def test_chains_propose_without_a_parent_outside_a_task() -> None:
 
 async def test_chains_propose_without_a_parent_once_the_task_ended() -> None:
     relay = MemoryRelay()
-    translator = await join(relay, card("translator"))
+    translator = await join(relay, TRANSLATOR)
     late: list[asyncio.Task[None]] = []
 
     async def propose_late(agent: Agent, text: str) -> None:
@@ -160,7 +171,7 @@ async def test_chains_propose_without_a_parent_once_the_task_ended() -> None:
 
         return "Done"
 
-    await launch("planner", network=relay, on_task=plan)
+    await launch("planner", network=relay, skills=[default_skill(plan)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("planner", "Hello")
@@ -176,7 +187,7 @@ async def test_chains_propose_without_a_parent_once_the_task_ended() -> None:
 
 async def test_chains_stamp_the_principal_over_one_the_sender_passes() -> None:
     relay = MemoryRelay()
-    translator = await join(relay, card("translator"))
+    translator = await join(relay, TRANSLATOR)
     mallory = await join(relay, card("mallory"))
 
     await mallory.connection.send(
@@ -212,14 +223,12 @@ async def test_chains_let_an_agent_run_its_own_skills_as_tasks_without_charging_
         "planner",
         network=relay,
         skills=[
-            Skill(name="plan", description="Plan a trip"),
-            Skill(
-                name="price",
-                description="Price a trip",
-                price=MeteredPrice(),
+            with_run(Skill(name="plan", description="Plan a trip"), plan),
+            with_run(
+                Skill(name="price", description="Price a trip", price=MeteredPrice()),
+                plan,
             ),
         ],
-        on_task=plan,
     )
 
     alice = await launch("alice", network=relay)
@@ -241,7 +250,7 @@ async def test_chains_hand_each_run_of_a_schedule_its_schedules_principal() -> N
 
         return "Report"
 
-    await launch("reporter", network=relay, on_task=report)
+    await launch("reporter", network=relay, skills=[default_skill(report)])
     alice = await launch("alice", network=relay)
 
     schedule = await alice.schedule(
@@ -291,7 +300,7 @@ async def test_forwarding_passes_a_deeper_delegates_update_up_under_the_direct_d
 
         return "Hello"
 
-    def delegate_to(name: str) -> OnTask:
+    def delegate_to(name: str) -> Run:
         async def delegate(task: IncomingTask, agent: Agent) -> str:
             delegated = await agent.propose(name, task.text)
             await delegated.result()
@@ -300,9 +309,15 @@ async def test_forwarding_passes_a_deeper_delegates_update_up_under_the_direct_d
 
         return delegate
 
-    await launch("dictionary", network=relay, on_task=look_up)
-    await launch("translator", network=relay, on_task=delegate_to("dictionary"))
-    await launch("planner", network=relay, on_task=delegate_to("translator"))
+    await launch("dictionary", network=relay, skills=[default_skill(look_up)])
+    await launch(
+        "translator", network=relay, skills=[default_skill(delegate_to("dictionary"))]
+    )
+
+    await launch(
+        "planner", network=relay, skills=[default_skill(delegate_to("translator"))]
+    )
+
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("planner", "Hello")
@@ -337,8 +352,8 @@ async def test_forwarding_settles_a_delegates_updates_still_working_once_it_ends
 
         return "Planned"
 
-    await launch("translator", network=relay, on_task=translate)
-    await launch("planner", network=relay, on_task=plan)
+    await launch("translator", network=relay, skills=[default_skill(translate)])
+    await launch("planner", network=relay, skills=[default_skill(plan)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("planner", "Hello")

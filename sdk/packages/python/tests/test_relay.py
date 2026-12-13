@@ -2,7 +2,7 @@ import pytest
 
 from agentjam import AgentJamError, MemoryRelay, Skill
 from agentjam._types import FlatPrice
-from tests.helpers import launch, list_texts
+from tests.helpers import launch, list_texts, with_run
 
 
 async def test_runs_tasks_on_priced_skills_for_free() -> None:
@@ -13,8 +13,7 @@ async def test_runs_tasks_on_priced_skills_for_free() -> None:
     await launch(
         "painter",
         network=relay,
-        skills=[paint],
-        on_task=lambda task, agent: "A painting",
+        skills=[with_run(paint, lambda task, agent: "A painting")],
     )
     alice = await launch("alice", network=relay)
 

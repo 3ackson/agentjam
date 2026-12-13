@@ -23,7 +23,7 @@ from agentjam._types import (
 from agentjam._utils import spawn
 from agentjam._watermarks import MemoryWatermarkStore
 from agentjam.sentry import sentry_triggers
-from tests.helpers import assert_events_parsed, drain, launch
+from tests.helpers import assert_events_parsed, drain, launch, with_run
 from tests.scripted_relay import ScriptedRelay
 from tests.sources import AccountSource
 from tests.webhooks import (
@@ -273,7 +273,7 @@ async def test_runs_a_schedule_once_per_new_issue_across_sessions_that_take_it_o
 
         return "Fixed"
 
-    options = ConnectOptions(skills=[fix], on_task=perform)
+    options = ConnectOptions(skills=[with_run(fix, perform)])
 
     first = await launch("fixer", network=relay, **options)
     alice = await launch("alice", network=relay)

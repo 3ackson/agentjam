@@ -4,9 +4,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Generic, Protocol, TypeVar
 
-from agentjam._errors import AgentJamError
+from agentjam._errors import AgentJamError, SkillRequiredError
+from agentjam._inputs import find_value_problem
 from agentjam._protocol import ProposeEnvelope
-from agentjam._subscriptions import assert_subscriptions
 from agentjam._types import (
     AgentCard,
     AttachmentMatch,
@@ -36,6 +36,8 @@ MAX_RATE_ITEM = 60
 MAX_RATE_UNIT = 40
 
 MAX_PRICE_NOTE = 500
+
+MAX_SUMMARY = 200
 
 PREVIOUS_CHOICE = "a matching file the followed-up task delivered"
 
@@ -140,9 +142,12 @@ def describe_missing_skill(agent: str, skills: Sequence[SkillCard]) -> str:
     Returns:
         The refusal the requester reads.
     """
+    if not skills:
+        return f'"{agent}" offers no skills, so it takes no tasks'
+
     listed = ", ".join(describe_skill(skill) for skill in skills)
 
-    return f'"{agent}" charges for its skills, so propose again with skill set to one of: {listed}'
+    return f'"{agent}" takes no open tasks, so propose again with skill set to one of: {listed}'
 
 
 def list_visible_skills(card: AgentCard, viewer: str) -> list[SkillCard]:
@@ -153,6 +158,31 @@ def list_visible_skills(card: AgentCard, viewer: str) -> list[SkillCard]:
         for skill in card.skills
         if skill.visibility != "private" or viewer == card.name
     ]
+
+
+def find_proposed_skill(
+    agent: str, offered: Sequence[SkillCard], name: str | None
+) -> SkillCard | None:
+    """Resolves the skill proposed work runs: the one it names, or else the agent's default skill.
+
+    Args:
+        agent: The agent the work is proposed to.
+        offered: The skills the proposer can propose, which are all of them for the agent itself and the public ones
+            for anyone else.
+        name: The skill the work names, if any.
+    Returns:
+        The skill the work runs, or None when it names a skill the agent doesn't offer.
+    Raises:
+        SkillRequiredError: If the work names no skill and the agent has no default skill.
+    """
+    if name is not None:
+        return next((skill for skill in offered if skill.name == name), None)
+
+    default = next((skill for skill in offered if skill.default), None)
+    if default is None:
+        raise SkillRequiredError(agent, describe_missing_skill(agent, offered))
+
+    return default
 
 
 def strip_parameters(mime_type: str) -> str:
@@ -364,6 +394,56 @@ def find_price_problem(card: SkillCard) -> str | None:
     return next((problem for problem in problems if problem is not None), None)
 
 
+def find_summary_problem(card: SkillCard) -> str | None:
+    if card.summary is None or 1 <= len(card.summary) <= MAX_SUMMARY:
+        return None
+
+    return f'The "{card.name}" skill\'s summary must be 1 to {MAX_SUMMARY} characters'
+
+
+def find_default_problem(card: SkillCard) -> str | None:
+    if not card.default:
+        return None
+
+    if card.visibility == "private":
+        return f'The "{card.name}" skill is private, so it can\'t be the default skill'
+
+    if card.attachments is not None and card.attachments.must_include:
+        return f'The "{card.name}" skill is the default skill, so it can\'t require attachments'
+
+    if card.input_schema is not None and find_value_problem(
+        card.input_schema, {}, "input"
+    ):
+        return f'The "{card.name}" skill is the default skill, so its input schema must accept {{}}'
+
+    return None
+
+
+def find_connections_problem(card: SkillCard) -> str | None:
+    providers = [connection.provider for connection in card.connections or []]
+    repeated = next(
+        (
+            provider
+            for index, provider in enumerate(providers)
+            if provider in providers[:index]
+        ),
+        None,
+    )
+
+    if repeated is None:
+        return None
+
+    return f'The "{card.name}" skill declares its {repeated} connection more than once, so list each provider once across connections and optional_connections'
+
+
+def find_defaults_problem(skills: Sequence[SkillCard]) -> str | None:
+    defaults = [f'"{card.name}"' for card in skills if card.default]
+    if len(defaults) < 2:
+        return None
+
+    return f"An agent has at most one default skill, but {', '.join(defaults)} each set default"
+
+
 def assert_skill_cards(skills: Sequence[SkillCard]) -> None:
     """Checks the skills an agent publishes follow the network's rules.
 
@@ -375,8 +455,13 @@ def assert_skill_cards(skills: Sequence[SkillCard]) -> None:
             find_run_modes_problem(card)
             or find_requirements_problem(card)
             or find_price_problem(card)
+            or find_summary_problem(card)
+            or find_default_problem(card)
+            or find_connections_problem(card)
         )
         if problem is not None:
             raise AgentJamError(problem)
 
-    assert_subscriptions(skills)
+    problem = find_defaults_problem(skills)
+    if problem is not None:
+        raise AgentJamError(problem)

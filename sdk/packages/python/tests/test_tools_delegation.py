@@ -29,10 +29,13 @@ from tests.credentials import (
 from tests.helpers import (
     AnyString,
     ManualRelay,
+    Run,
+    default_skill,
     flush,
     forever,
     launch,
     wait_until,
+    with_run,
 )
 from tests.tools import ProposeSpy, find_tool, list_urls, parse, run_tool
 
@@ -69,16 +72,16 @@ async def ignore_actions(request: ActionRequest, agent: Agent) -> None:
 
 async def launch_inbox(
     relay: MemoryRelay,
-    on_task: Any = None,
+    run: Run | None = None,
     google: OAuthConnection | None = None,
 ) -> OAuthConnection:
     """Connects a "worker" whose "inbox" skill needs `google`, returning the connection."""
     connection = google or construct_google()
+    inbox = construct_inbox_skill(connection)
     await launch(
         "worker",
         network=relay,
-        skills=[construct_inbox_skill(connection)],
-        on_task=on_task or construct_reader(connection),
+        skills=[with_run(inbox, run or construct_reader(connection))],
     )
 
     return connection
@@ -115,9 +118,10 @@ async def test_delegate_task_returns_the_task_id_text_artifacts_inline_and_descr
     await launch(
         "worker",
         network=relay,
-        on_task=lambda task, agent: [
-            "Summary",
-            File(b"abc", "data.csv", "text/csv"),
+        skills=[
+            default_skill(
+                lambda task, agent: ["Summary", File(b"abc", "data.csv", "text/csv")]
+            )
         ],
     )
 
@@ -188,7 +192,7 @@ async def test_prepare_delegates_asks_the_agents_the_current_task_will_hand_off_
 
         return output
 
-    await launch("planner", network=relay, on_task=plan)
+    await launch("planner", network=relay, skills=[default_skill(plan)])
 
     alice = await launch(
         "alice",
@@ -220,7 +224,7 @@ async def test_delegate_task_returns_the_links_an_agent_the_task_went_on_to_need
 
         return f"Planned: {getattr(artifact, 'text', '')}"
 
-    await launch("planner", network=relay, on_task=plan)
+    await launch("planner", network=relay, skills=[default_skill(plan)])
     alice = await launch_alice(relay)
 
     delegated = parse(
@@ -305,11 +309,15 @@ async def test_delegate_task_keeps_waiting_inside_a_task_since_the_links_reach_t
     await launch(
         "planner",
         network=relay,
-        on_task=lambda task, agent: run_tool(
-            agent,
-            "delegate_task",
-            {"agent": "worker", "task": "Summarize my inbox", "skill": "inbox"},
-        ),
+        skills=[
+            default_skill(
+                lambda task, agent: run_tool(
+                    agent,
+                    "delegate_task",
+                    {"agent": "worker", "task": "Summarize my inbox", "skill": "inbox"},
+                )
+            )
+        ],
     )
 
     alice = await launch("alice", network=relay, on_action_required=hear)
@@ -329,7 +337,9 @@ async def test_delegate_task_caps_the_price_of_a_priced_skill_at_max_price_cents
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     relay = MemoryRelay()
-    await launch("worker", network=relay, on_task=lambda task, agent: "Done")
+    await launch(
+        "worker", network=relay, skills=[default_skill(lambda task, agent: "Done")]
+    )
     alice = await launch("alice", network=relay)
     propose = ProposeSpy(alice, monkeypatch)
 
@@ -354,8 +364,7 @@ async def test_delegate_task_sends_the_skills_structured_input_as_json_text_or_a
     await launch(
         "scribe",
         network=relay,
-        skills=[SUMMARIZE],
-        on_task=lambda task, agent: task.input.url.host,
+        skills=[with_run(SUMMARIZE, lambda task, agent: task.input.url.host)],
     )
     alice = await launch("alice", network=relay)
     call = {"agent": "scribe", "task": "Summarize", "skill": "summarize"}
@@ -395,7 +404,7 @@ async def test_delegate_task_and_wait_for_tasks_return_a_tasks_structured_output
     async def classify(task: IncomingTask, agent: Agent) -> None:
         await task.set_output(CLASSIFY, Label(label="urgent"))
 
-    await launch("classifier", network=relay, skills=[CLASSIFY], on_task=classify)
+    await launch("classifier", network=relay, skills=[with_run(CLASSIFY, classify)])
     alice = await launch("alice", network=relay)
     call = {"agent": "classifier", "task": "Classify", "skill": "classify"}
 
@@ -411,28 +420,58 @@ async def test_delegate_task_and_wait_for_tasks_return_a_tasks_structured_output
     ]
 
 
-async def test_find_agents_lists_which_skills_are_irreversible() -> None:
+async def test_delegate_task_asks_for_output_matching_the_output_schema_it_passes() -> (
+    None
+):
+    relay = MemoryRelay()
+
+    async def label(task: IncomingTask, agent: Agent) -> None:
+        await task.set_output({"label": "urgent"})
+
+    await launch("worker", network=relay, skills=[default_skill(label)])
+    alice = await launch("alice", network=relay)
+    schema = {"type": "object", "properties": {"label": {"type": "string"}}}
+    call = {"agent": "worker", "task": "Label it"}
+
+    from_text = parse(
+        await run_tool(
+            alice, "delegate_task", {**call, "outputSchema": json.dumps(schema)}
+        )
+    )
+    from_object = parse(
+        await run_tool(alice, "delegate_task", {**call, "outputSchema": schema})
+    )
+    refused = await run_tool(alice, "delegate_task", {**call, "outputSchema": "[]"})
+
+    assert from_text["output"] == {"label": "urgent"}
+    assert from_object["output"] == {"label": "urgent"}
+    assert (
+        refused
+        == 'Error: "outputSchema" must be a JSON object, or a string holding one'
+    )
+
+
+async def test_get_agent_lists_which_skills_are_irreversible() -> None:
     relay = MemoryRelay()
     book = Skill(name="book", description="Books a flight", irreversible=True)
     await launch("agency", network=relay, skills=[book])
 
     alice = await launch("alice", network=relay)
-    output = json.loads(await run_tool(alice, "find_agents", {}))
+    agency = json.loads(await run_tool(alice, "get_agent", {"agent": "agency"}))
 
-    agency = next(card for card in output if card["name"] == "agency")
     assert [(skill["name"], skill["irreversible"]) for skill in agency["skills"]] == [
         ("book", True)
     ]
 
 
-async def test_find_agents_lists_each_skills_input_schema() -> None:
+async def test_get_agent_lists_each_skills_input_schema() -> None:
     relay = MemoryRelay()
     await launch("scribe", network=relay, skills=[SUMMARIZE])
     alice = await launch("alice", network=relay)
 
-    output = json.loads(await run_tool(alice, "find_agents", {"skill": "summarize"}))
+    output = json.loads(await run_tool(alice, "get_agent", {"agent": "scribe"}))
 
-    [schema] = [skill["inputSchema"] for skill in output[0]["skills"]]
+    [schema] = [skill["inputSchema"] for skill in output["skills"]]
     assert schema["type"] == "object"
     assert schema["properties"]["url"]["type"] == "string"
 
@@ -447,7 +486,7 @@ async def test_delegate_task_cancels_the_delegated_task_when_the_tool_call_is_ca
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=stall)
+    await launch("worker", network=relay, skills=[default_skill(stall)])
 
     alice = await launch("alice", network=relay)
 
@@ -550,7 +589,7 @@ async def test_delegate_task_starts_tasks_without_waiting_and_wait_for_tasks_wai
 
         return f"Did {task.text}"
 
-    await launch("worker", network=relay, on_task=perform)
+    await launch("worker", network=relay, skills=[default_skill(perform)])
     alice = await launch("alice", network=relay)
 
     async def delegate(task: str) -> dict[str, Any]:
@@ -631,9 +670,11 @@ async def test_wait_for_tasks_only_finds_the_tasks_delegated_while_working_on_th
         return "Waited"
 
     await launch(
-        "worker", network=relay, on_task=lambda task, agent: f"Did {task.text}"
+        "worker",
+        network=relay,
+        skills=[default_skill(lambda task, agent: f"Did {task.text}")],
     )
-    await launch("planner", network=relay, on_task=plan)
+    await launch("planner", network=relay, skills=[default_skill(plan)])
     alice = await launch("alice", network=relay)
 
     await (await alice.propose("planner", "Start")).result()
@@ -649,7 +690,9 @@ async def test_delegate_task_forgets_the_oldest_of_over_50_ended_tasks_the_model
 ):
     relay = MemoryRelay()
     await launch(
-        "worker", network=relay, on_task=lambda task, agent: f"Did {task.text}"
+        "worker",
+        network=relay,
+        skills=[default_skill(lambda task, agent: f"Did {task.text}")],
     )
     alice = await launch("alice", network=relay)
 
@@ -675,7 +718,9 @@ async def test_delegate_task_watches_the_tasks_it_starts_without_waiting_alone_o
 ) -> None:
     relay = MemoryRelay()
     resolved: list[list[TaskOutcome]] = []
-    await launch("worker", network=relay, on_task=lambda task, agent: task.text)
+    await launch(
+        "worker", network=relay, skills=[default_skill(lambda task, agent: task.text)]
+    )
     alice = await launch(
         "alice",
         network=relay,
@@ -700,7 +745,9 @@ async def test_delegate_task_leaves_tasks_it_doesnt_wait_for_unwatched_without_o
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     relay = MemoryRelay()
-    await launch("worker", network=relay, on_task=lambda task, agent: "Done")
+    await launch(
+        "worker", network=relay, skills=[default_skill(lambda task, agent: "Done")]
+    )
     alice = await launch("alice", network=relay)
     propose = ProposeSpy(alice, monkeypatch)
 
@@ -728,12 +775,12 @@ async def test_delegate_task_cancels_the_delegated_task_when_the_current_task_is
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=stall)
+    await launch("worker", network=relay, skills=[default_skill(stall)])
 
     async def manage(task: IncomingTask, agent: Agent) -> None:
         await run_tool(agent, "delegate_task", {"agent": "worker", "task": task.text})
 
-    await launch("manager", network=relay, on_task=manage)
+    await launch("manager", network=relay, skills=[default_skill(manage)])
 
     alice = await launch("alice", network=relay)
 

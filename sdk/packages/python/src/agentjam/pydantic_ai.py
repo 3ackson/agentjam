@@ -32,6 +32,7 @@ from pydantic_ai import TextPart as ResponseTextPart
 from pydantic_ai.models import Model
 from pydantic_core import to_json
 
+from agentjam._adapters.open import ModelAdapter, StructuredCall, StructuredRequest
 from agentjam._adapters.shared import (
     AdapterScreen,
     AdapterScreenSettings,
@@ -45,6 +46,7 @@ from agentjam._adapters.shared import (
     construct_model_content,
     construct_task_content,
     execute_tool,
+    get_loop_tools,
     get_network_tools,
     report_tool_call,
     report_tool_outcome,
@@ -57,7 +59,7 @@ from agentjam._content import LabeledContent
 from agentjam._screening import Judge, ScreenRequest
 from agentjam._tasks.incoming import IncomingTask
 from agentjam._tools.shared import NetworkTool, ToolName
-from agentjam._types import IncomingMessage, TaskInbox
+from agentjam._types import IncomingMessage, JsonObject, TaskInbox
 
 __all__ = [
     "AdapterScreenSettings",
@@ -204,7 +206,7 @@ def pydantic_ai_artifact(
         name: The artifact's file name.
         mime_type: The artifact's MIME type.
     Returns:
-        The labeled artifact, ready to return from `on_task`.
+        The labeled artifact, ready to return from a skill's `perform`.
     """
     return artifact(_read_events(events), name=name, mime_type=mime_type)
 
@@ -265,10 +267,27 @@ def _construct_judge(name: str | None) -> Callable[[AgentModel], Judge]:
     return judge_with
 
 
+def _construct_structured_call(model: AgentModel, name: str | None) -> StructuredCall:
+    async def call(request: StructuredRequest) -> JsonObject:
+        caller = PydanticAgent(
+            model,
+            name=f"{name} {request.name}" if name else None,
+            instructions=request.system,
+            output_type=StructuredDict(
+                {**request.schema}, name=request.name, description=request.description
+            ),
+        )
+        result = await caller.run(request.prompt)
+
+        return result.output
+
+    return call
+
+
 def from_pydantic_ai(
     agent: PydanticAgent[None, Any], *, screen: AdapterScreen[AgentModel] | None = None
-) -> AdapterHandlers:
-    """Runs incoming messages and tasks through a PydanticAI agent, adding the network tools to its own.
+) -> ModelAdapter:
+    """Runs incoming messages and open tasks through a PydanticAI agent, adding the network tools to its own.
 
     Task output streams back as a text artifact, and the requester's steering messages join the run at its next
     step, after the tool results of the current one. The screen can't read the agent's instructions, so pass the
@@ -278,7 +297,7 @@ def from_pydantic_ai(
         agent: The PydanticAI agent to run, including your own tools.
         screen: Screens each proposal with the agent's model, or a cheaper one, before accepting it. Defaults to off.
     Returns:
-        Handlers to spread into `connect()`.
+        The handlers to spread into `connect()`, and `open_skill()` to build the default skill the model runs.
     """
 
     async def answer_message(message: IncomingMessage, connected: Agent) -> str:
@@ -289,15 +308,17 @@ def from_pydantic_ai(
 
         return _to_text(result.output)
 
-    async def perform_task(task: IncomingTask, connected: Agent) -> LabeledContent:
+    async def perform_task(task: IncomingTask, connected: Agent) -> AsyncIterator[str]:
         inbox = task.open_inbox()
         prompt = _to_user_content(await construct_task_content(task))
 
-        return artifact(
-            _answer_steered(agent, pydantic_ai_tools(connected), prompt, inbox)
+        tools = FunctionToolset(
+            [_to_tool(tool) for tool in get_loop_tools(task, connected)]
         )
 
-    return AdapterHandlers(
+        return _answer_steered(agent, tools, prompt, inbox)
+
+    handlers = AdapterHandlers(
         tool_names=_get_tool_names(agent),
         screen=construct_adapter_screen(
             screen,
@@ -306,5 +327,8 @@ def from_pydantic_ai(
             judge_with=_construct_judge(agent.name),
         ),
         on_message=answer_message,
-        on_task=perform_task,
+    )
+
+    return ModelAdapter(
+        handlers, perform_task, _construct_structured_call(agent.model, agent.name)
     )

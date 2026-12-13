@@ -30,7 +30,7 @@ from agentjam.github import (
     github_webhooks,
     read_github_event,
 )
-from tests.helpers import drain, launch, read_json_config, wait_until
+from tests.helpers import drain, launch, read_json_config, wait_until, with_run
 from tests.sources import AccountSource
 from tests.webhooks import FakeContext, construct_schedule, settle
 
@@ -627,7 +627,7 @@ async def test_runs_an_issue_comment_schedule_once_per_delivery_even_when_github
         triggers={"issue_comment": triggers["issue_comment"]},
         connections=[GITHUB_ACCOUNT],
     )
-    triager = await launch("triager", network=relay, skills=[triage], on_task=answer)
+    triager = await launch("triager", network=relay, skills=[with_run(triage, answer)])
     alice = await launch("alice", network=relay)
     schedule = await alice.schedule(
         "triager",

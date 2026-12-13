@@ -35,6 +35,7 @@ from anthropic.types.beta import (
     BetaUserMessageParam,
 )
 
+from agentjam._adapters.open import ModelAdapter, StructuredCall, StructuredRequest
 from agentjam._adapters.shared import (
     AdapterScreen,
     AdapterScreenSettings,
@@ -48,6 +49,7 @@ from agentjam._adapters.shared import (
     construct_model_content,
     construct_task_content,
     execute_tool,
+    get_loop_tools,
     get_network_tools,
     report_tool_call,
     report_tool_outcome,
@@ -55,13 +57,11 @@ from agentjam._adapters.shared import (
 )
 from agentjam._agent import Agent
 from agentjam._agent_options import AdapterHandlers
-from agentjam._artifacts import artifact
-from agentjam._content import LabeledContent
 from agentjam._errors import AgentJamError
 from agentjam._screening import Judge, ScreenRequest
 from agentjam._tasks.incoming import IncomingTask
 from agentjam._tools.shared import NetworkTool, ToolName
-from agentjam._types import IncomingMessage, TaskInbox
+from agentjam._types import IncomingMessage, JsonObject, TaskInbox
 
 __all__ = [
     "AdapterScreenSettings",
@@ -371,34 +371,70 @@ def _get_tool_name(tool: AnthropicTool) -> str | None:
     return name if isinstance(name, str) else None
 
 
+async def _record(
+    client: AsyncAnthropic,
+    model: ModelParam,
+    max_tokens: int,
+    request: StructuredRequest,
+) -> object | None:
+    """Has the model record a reply with a forced tool, returning the tool's input, or None if it recorded none."""
+    reply = await client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        system=request.system,
+        messages=[{"role": "user", "content": request.prompt}],
+        tools=[
+            {
+                "name": request.name,
+                "description": request.description,
+                "input_schema": {**request.schema},
+            }
+        ],
+        tool_choice={"type": "tool", "name": request.name},
+    )
+    recorded = next(
+        (block for block in reply.content if block.type == "tool_use"), None
+    )
+
+    return None if recorded is None else recorded.input
+
+
 def _construct_judge(client: AsyncAnthropic) -> Callable[[ModelParam], Judge]:
     def judge_with(model: ModelParam) -> Judge:
         async def judge(request: ScreenRequest) -> str:
-            reply = await client.messages.create(
-                model=model,
-                max_tokens=SCREEN_TOKENS,
-                system=request.system,
-                messages=[{"role": "user", "content": request.prompt}],
-                tools=[
-                    {
-                        "name": FIT_TOOL,
-                        "description": "Records how fully the agent can do the proposal",
-                        "input_schema": {**request.schema},
-                    }
-                ],
-                tool_choice={"type": "tool", "name": FIT_TOOL},
-            )
-            recorded = next(
-                (block for block in reply.content if block.type == "tool_use"), None
+            recorded = await _record(
+                client,
+                model,
+                SCREEN_TOKENS,
+                StructuredRequest(
+                    system=request.system,
+                    prompt=request.prompt,
+                    schema={**request.schema},
+                    name=FIT_TOOL,
+                    description="Records how fully the agent can do the proposal",
+                ),
             )
             if recorded is None:
                 raise AgentJamError("The model recorded no fit")
 
-            return json.dumps(recorded.input)
+            return json.dumps(recorded)
 
         return judge
 
     return judge_with
+
+
+def _construct_structured_call(
+    client: AsyncAnthropic, model: ModelParam, max_tokens: int
+) -> StructuredCall:
+    async def call(request: StructuredRequest) -> JsonObject:
+        recorded = await _record(client, model, max_tokens, request)
+        if not isinstance(recorded, dict):
+            raise AgentJamError(f"The model recorded no {request.name}")
+
+        return recorded
+
+    return call
 
 
 def from_anthropic(
@@ -407,8 +443,8 @@ def from_anthropic(
     tools: Sequence[AnthropicTool] = (),
     screen: AdapterScreen[ModelParam] | None = None,
     **params: Unpack[AnthropicParams],
-) -> AdapterHandlers:
-    """Runs incoming messages and tasks through Anthropic's tool runner, adding the network tools to your own.
+) -> ModelAdapter:
+    """Runs incoming messages and open tasks through Anthropic's tool runner, adding the network tools to your own.
 
     Task output streams back as a text artifact, and the requester's steering messages reach Claude once its
     current turn ends, after the turn's tool results.
@@ -419,7 +455,7 @@ def from_anthropic(
         screen: Screens each proposal with the model, or a cheaper one, before accepting it. Defaults to off.
         **params: The tool runner params, such as `model`, `max_tokens` and `system`.
     Returns:
-        Handlers to spread into `connect()`.
+        The handlers to spread into `connect()`, and `open_skill()` to build the default skill the model runs.
     """
 
     def construct_tools(agent: Agent) -> list[AnthropicTool]:
@@ -434,16 +470,16 @@ def from_anthropic(
 
         return _get_text(await runner.until_done())
 
-    async def perform_task(task: IncomingTask, agent: Agent) -> LabeledContent:
+    async def perform_task(task: IncomingTask, agent: Agent) -> AsyncIterator[str]:
         inbox = task.open_inbox()
         content = await construct_task_content(task)
         messages = [_to_user_message(content)]
 
-        return artifact(
-            _answer_text(client, params, construct_tools(agent), messages, inbox)
-        )
+        loop_tools = [_RunnableTool(tool) for tool in get_loop_tools(task, agent)]
 
-    return AdapterHandlers(
+        return _answer_text(client, params, [*tools, *loop_tools], messages, inbox)
+
+    handlers = AdapterHandlers(
         tool_names=[
             name for tool in tools if (name := _get_tool_name(tool)) is not None
         ],
@@ -454,5 +490,10 @@ def from_anthropic(
             judge_with=_construct_judge(client),
         ),
         on_message=answer_message,
-        on_task=perform_task,
+    )
+
+    return ModelAdapter(
+        handlers,
+        perform_task,
+        _construct_structured_call(client, params["model"], params["max_tokens"]),
     )

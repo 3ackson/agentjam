@@ -30,10 +30,7 @@ from agentjam import (
 from agentjam._profile import construct_connection_card
 from agentjam.datadog import datadog_connection
 from agentjam.grafana import grafana_connection
-from tests.helpers import (
-    launch,
-    list_texts,
-)
+from tests.helpers import Run, launch, list_texts, with_run
 from tests.scripted_relay import ScriptedRelay
 
 GRAFANA = grafana_connection(descriptions={"token": "A Viewer token"})
@@ -94,10 +91,12 @@ class Setup:
         return text
 
 
-async def setup(stub: SecretStub | None, **executor: Unpack[ConnectOptions]) -> Setup:
-    """Connects a "factory" executor whose skill holds a Grafana credential, and an "alice" to send it tasks."""
+async def setup(
+    stub: SecretStub | None, *, run: Run = search, **executor: Unpack[ConnectOptions]
+) -> Setup:
+    """Connects a "factory" executor whose skill holds a Grafana credential and runs with `run`, and an "alice" to send it tasks."""
     relay = ScriptedRelay(secrets={} if stub is None else {"grafana": stub})
-    options = ConnectOptions(skills=[construct_investigate()], on_task=search)
+    options = ConnectOptions(skills=[with_run(construct_investigate(), run)])
     await launch("factory", network=relay, **(options | executor))
     requester = await launch("alice", network=relay)
 
@@ -112,8 +111,7 @@ async def test_advertises_a_presets_kind_descriptions_and_allowlist_on_the_agent
     await launch(
         "factory",
         network=network,
-        skills=[construct_investigate(allow_grafana(allow))],
-        on_task=search,
+        skills=[with_run(construct_investigate(allow_grafana(allow)), search)],
     )
     requester = await launch("alice", network=network)
 
@@ -184,7 +182,7 @@ async def test_passes_the_method_headers_and_body_of_a_request() -> None:
 
     started = await setup(
         SecretStub(base_url="https://tools.acme.com/grafana", fetch=grafana.fetch),
-        on_task=query,
+        run=query,
     )
 
     assert await started.investigate() == 'POST {"queries":[]}'
@@ -200,13 +198,13 @@ async def read_config(task: IncomingTask, agent: Agent) -> str:
 
 async def test_gives_a_task_the_non_secret_fields_the_human_entered() -> None:
     config = {"baseUrl": "https://acme.grafana.net"}
-    started = await setup(SecretStub(config=config), on_task=read_config)
+    started = await setup(SecretStub(config=config), run=read_config)
 
     assert await started.investigate() == json.dumps(config)
 
 
 async def test_defaults_the_config_to_the_stubs_base_url() -> None:
-    started = await setup(SecretStub(), on_task=read_config)
+    started = await setup(SecretStub(), run=read_config)
 
     assert await started.investigate() == json.dumps(
         {"baseUrl": "https://grafana.test/"}
@@ -220,7 +218,7 @@ async def test_never_hands_the_agent_the_credential_as_a_token() -> None:
         except AgentJamError as error:
             return str(error)
 
-    started = await setup(SecretStub(), on_task=read_token)
+    started = await setup(SecretStub(), run=read_token)
 
     assert "connection_fetch()" in await started.investigate()
 
@@ -243,7 +241,7 @@ async def test_passes_the_relays_refusal_of_a_request_on_to_the_task() -> None:
 
         return "sent"
 
-    started = await setup(SecretStub(fetch=grafana.fetch), on_task=send)
+    started = await setup(SecretStub(fetch=grafana.fetch), run=send)
     started.relay.refuse_next_request(
         RequestRefusedError(
             "grafana",
@@ -265,7 +263,7 @@ async def test_refuses_a_provider_the_skill_declares_no_secret_connection_to() -
 
         return "sent"
 
-    started = await setup(SecretStub(), on_task=send)
+    started = await setup(SecretStub(), run=send)
 
     assert "declares no datadog connection" in await started.investigate()
 
@@ -303,8 +301,12 @@ async def test_gives_a_triggers_on_schedule_active_the_same_access() -> None:
     await launch(
         "factory",
         network=relay,
-        skills=[construct_investigate(triggers={"alert": alert})],
-        on_task=lambda task, agent: "investigated",
+        skills=[
+            with_run(
+                construct_investigate(triggers={"alert": alert}),
+                lambda task, agent: "investigated",
+            )
+        ],
     )
     requester = await launch("alice", network=relay)
 

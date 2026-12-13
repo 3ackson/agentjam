@@ -36,6 +36,7 @@ from agentjam._protocol import (
     RejectEnvelope,
     ReplyEnvelope,
     RequireEnvelope,
+    ScheduledEnvelope,
     ScheduleEndEnvelope,
     ScheduleHandoverEnvelope,
     ScheduleStartEnvelope,
@@ -86,7 +87,7 @@ class EnvelopeRouter:
             case MessageEnvelope():
                 await self._executions.reply(envelope)
 
-            case ReplyEnvelope():
+            case ReplyEnvelope() | ScheduledEnvelope():
                 self._requests.settle(envelope)
 
             case ErrorEnvelope() | RejectEnvelope():

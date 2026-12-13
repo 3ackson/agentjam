@@ -63,7 +63,16 @@ from agentjam._types import (
 from agentjam.google import google_connection
 from tests.credentials import read_text
 from tests.files import report
-from tests.helpers import card, construct_id_token, join, launch, wait_until
+from tests.helpers import (
+    OPEN_CARD,
+    card,
+    construct_id_token,
+    default_skill,
+    join,
+    launch,
+    wait_until,
+    with_run,
+)
 
 URL = "http://relay.test"
 
@@ -579,9 +588,15 @@ async def test_tasks_return_file_artifacts_from_sized_and_streamed_sources(
     await launch(
         "reporter",
         network=network,
-        on_task=lambda task, agent: [
-            report,
-            artifact(bytes_stream(), name="data.bin", mime_type="application/x-data"),
+        skills=[
+            default_skill(
+                lambda task, agent: [
+                    report,
+                    artifact(
+                        bytes_stream(), name="data.bin", mime_type="application/x-data"
+                    ),
+                ]
+            )
         ],
     )
     alice = await launch("alice", network=network)
@@ -614,8 +629,8 @@ async def test_tasks_carry_attachments_the_executor_forwards_to_another_agent(
 
         return "Forwarded"
 
-    await launch("carol", network=network, on_task=summarize)
-    await launch("bob", network=network, on_task=forward)
+    await launch("carol", network=network, skills=[default_skill(summarize)])
+    await launch("bob", network=network, skills=[default_skill(forward)])
     alice = await launch("alice", network=network)
 
     task = await alice.propose(
@@ -651,7 +666,7 @@ async def test_executors_recall_and_list_the_tasks_they_ran(
 
         return "Done"
 
-    await launch("designer", network=network, on_task=design)
+    await launch("designer", network=network, skills=[default_skill(design)])
     alice = await launch("alice", network=network)
 
     first = await alice.propose("designer", "First")
@@ -671,7 +686,7 @@ async def test_text_artifacts_are_read_whole_by_either_party(
 ) -> None:
     network = HttpRelay(served.url)
     alice = await join(network, card("alice"))
-    bob = await join(network, card("bob"))
+    bob = await join(network, card("bob", [OPEN_CARD]))
     ref = TextRef(task=TaskRef(requester="alice", task_id="t1"), artifact_id="brief")
 
     await alice.connection.send(ProposeEnvelope(id="t1", to="bob", text="Brief"))
@@ -701,7 +716,7 @@ async def test_closing_a_session_tells_its_peers_what_it_abandoned(
 ) -> None:
     network = HttpRelay(served.url)
     alice = await join(network, card("alice"))
-    bob = await join(network, card("bob"))
+    bob = await join(network, card("bob", [OPEN_CARD]))
     await alice.connection.send(ProposeEnvelope(id="p1", to="bob", text="Logo"))
     await wait_until(lambda: len(bob.inbox) == 1)
 
@@ -799,7 +814,7 @@ async def setup_inbox(network: HttpRelay, release: asyncio.Event) -> Inbox:
         await google.callback(f"/oauth/callback?code=code-1&state={state}")
 
     skill = Skill(name="inbox", description="", connections=[google])
-    inbox = await launch("inbox", network=network, skills=[skill], on_task=reply)
+    inbox = await launch("inbox", network=network, skills=[with_run(skill, reply)])
     requester = await launch("alice", network=network, on_action_required=consent)
 
     return Inbox(google, inbox, requester, requests, started)

@@ -12,6 +12,7 @@ from agentjam import (
     Proposal,
     Skill,
     SkillContext,
+    SkillRequiredError,
     TaskCanceledError,
     TaskEvent,
     TaskFailedError,
@@ -41,9 +42,11 @@ from agentjam._protocol import (
 )
 from agentjam._types import ArtifactEvent, TextArtifact, UpdateEvent
 from tests.helpers import (
+    OPEN_CARD,
     ManualRelay,
     card,
     collect,
+    default_skill,
     drain,
     flush,
     forever,
@@ -53,9 +56,12 @@ from tests.helpers import (
     sleep,
     take_first,
     wait_until,
+    with_run,
 )
 
 OFFER = ProposeEnvelope(id="p", sender="alice", to="worker", text="Go")
+
+TRANSLATE = Skill(name="translate", description="Translate text into French")
 
 OPEN_STATUSES: list[TaskStatus] = ["proposed", "requires_action", "working"]
 
@@ -90,7 +96,7 @@ async def test_propose_resolves_with_the_task_the_executor_runs_once_accepted() 
 
         return f"Bonjour ({task.text})"
 
-    await launch("translator", network=relay, on_task=translate)
+    await launch("translator", network=relay, skills=[default_skill(translate)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("translator", "Hello")
@@ -101,21 +107,7 @@ async def test_propose_resolves_with_the_task_the_executor_runs_once_accepted() 
     assert (executed[0].sender, executed[0].text, executed[0].skill) == (
         "alice",
         "Hello",
-        None,
-    )
-
-
-async def test_propose_is_rejected_by_default_without_an_on_task_handler() -> None:
-    relay = MemoryRelay()
-    await launch("mute", network=relay)
-    alice = await launch("alice", network=relay)
-
-    with pytest.raises(TaskRejectedError) as rejected:
-        await alice.propose("mute", "Do something")
-
-    assert (rejected.value.agent, rejected.value.reason) == (
-        "mute",
-        '"mute" does not accept tasks',
+        "open",
     )
 
 
@@ -125,9 +117,8 @@ async def test_propose_accepts_advertised_skills_and_rejects_others_by_default()
     relay = MemoryRelay()
     await launch(
         "translator",
-        skills=[Skill(name="translate", description="Translate text into French")],
+        skills=[with_run(TRANSLATE, lambda task, agent: task.skill or "none")],
         network=relay,
-        on_task=lambda task, agent: task.skill or "none",
     )
 
     alice = await launch("alice", network=relay)
@@ -146,10 +137,9 @@ async def test_propose_rejects_an_unadvertised_skill_before_on_proposal_sees_it(
     on_proposal = Mock(return_value=accept())
     await launch(
         "translator",
-        skills=[Skill(name="translate", description="Translate text into French")],
+        skills=[with_run(TRANSLATE, lambda task, agent: "Bonjour")],
         network=relay,
         on_proposal=on_proposal,
-        on_task=lambda task, agent: "Bonjour",
     )
 
     alice = await launch("alice", network=relay)
@@ -160,13 +150,15 @@ async def test_propose_rejects_an_unadvertised_skill_before_on_proposal_sees_it(
     on_proposal.assert_not_called()
 
 
-async def test_propose_rejects_without_an_on_task_before_on_proposal_sees_it() -> None:
+async def test_propose_refuses_an_agent_offering_no_skills_before_on_proposal_sees_it() -> (
+    None
+):
     relay = MemoryRelay()
     on_proposal = Mock(return_value=accept())
     await launch("mute", network=relay, on_proposal=on_proposal)
     alice = await launch("alice", network=relay)
 
-    with pytest.raises(AgentJamError, match='"mute" does not accept tasks'):
+    with pytest.raises(SkillRequiredError, match='"mute" offers no skills'):
         await alice.propose("mute", "Do something")
 
     on_proposal.assert_not_called()
@@ -185,12 +177,15 @@ async def test_propose_lets_on_proposal_decide_passing_it_the_proposal_and_agent
 
         return reject(f"{context.agent.name} only builds PDFs")
 
+    def report(task: IncomingTask, agent: Agent) -> str:
+        return "report"
+
+    pdf = Skill(name="pdf", description="Builds PDF reports")
     await launch(
         "reporter",
-        skills=[Skill(name="pdf", description="Builds PDF reports")],
+        skills=[with_run(pdf, report), default_skill(report)],
         network=relay,
         on_proposal=decide,
-        on_task=lambda task, agent: "report",
     )
 
     alice = await launch("alice", network=relay)
@@ -201,7 +196,9 @@ async def test_propose_lets_on_proposal_decide_passing_it_the_proposal_and_agent
     assert rejected.value.reason == "reporter only builds PDFs"
     assert await alice.propose("reporter", "Build a PDF", skill="pdf") is not None
     assert proposals == [
-        Proposal(sender="alice", principal="guest:alice", text="Draw a chart"),
+        Proposal(
+            sender="alice", principal="guest:alice", text="Draw a chart", skill="open"
+        ),
         Proposal(
             sender="alice", principal="guest:alice", text="Build a PDF", skill="pdf"
         ),
@@ -217,7 +214,10 @@ async def test_propose_rejects_with_the_executors_error_when_on_proposal_raises(
         raise RuntimeError("policy service is down")
 
     await launch(
-        "broken", network=relay, on_proposal=fail, on_task=lambda task, agent: "Hi"
+        "broken",
+        network=relay,
+        on_proposal=fail,
+        skills=[default_skill(lambda task, agent: "Hi")],
     )
 
     alice = await launch("alice", network=relay)
@@ -239,7 +239,9 @@ async def test_propose_cancels_a_task_accepted_after_the_proposal_timed_out() ->
         executed.append(task)
         await forever()
 
-    await launch("slow", network=relay, on_proposal=accept_late, on_task=run)
+    await launch(
+        "slow", network=relay, on_proposal=accept_late, skills=[default_skill(run)]
+    )
     alice = await launch("alice", network=relay, timeout=0.01)
 
     with pytest.raises(TimeoutError):
@@ -258,7 +260,7 @@ async def test_propose_applies_the_timeout_to_the_verdict_not_the_tasks_runtime(
 
         return "done"
 
-    await launch("worker", network=relay, on_task=work_slowly)
+    await launch("worker", network=relay, skills=[default_skill(work_slowly)])
     alice = await launch("alice", network=relay, timeout=0.01)
 
     task = await alice.propose("worker", "Take your time")
@@ -275,7 +277,7 @@ async def test_events_stream_updates_published_by_the_task_or_current_task() -> 
 
         return "Done"
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")
@@ -299,7 +301,7 @@ async def test_update_handles_revise_their_update_in_place_keeping_its_key_and_g
         await edit.complete("Edited main.ts")
         await task.update("Tests failed", status="failed", key="tests")
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")
@@ -330,7 +332,7 @@ async def test_update_handles_send_nothing_once_their_task_ended() -> None:
     async def run(task: IncomingTask, agent: Agent) -> None:
         updates.append(await task.update("Editing", status="working"))
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     client = await join(relay, card("client"))
 
     await client.connection.send(ProposeEnvelope(id="p1", to="worker", text="Go"))
@@ -362,7 +364,7 @@ async def test_steps_show_working_while_they_run_then_settle_to_their_done_text(
         async with task.step("Checking fares", key="fares"):
             await flush()
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")
@@ -390,7 +392,7 @@ async def test_steps_fail_when_their_block_raises_and_let_the_error_through() ->
         except ValueError as error:
             raised.append(error)
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")
@@ -412,7 +414,7 @@ async def test_steps_leave_an_update_their_block_settled_as_it_is() -> None:
         ) as search:
             await search.complete("Found 3 offers")
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")
@@ -431,7 +433,7 @@ async def test_events_replay_every_event_to_consumers_that_start_late() -> None:
 
         return "Done"
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")
@@ -445,7 +447,7 @@ def test_current_task_returns_none_outside_of_a_task() -> None:
     assert current_task() is None
 
 
-async def test_events_fail_the_task_after_its_earlier_events_when_on_task_raises() -> (
+async def test_events_fail_the_task_after_its_earlier_events_when_perform_raises() -> (
     None
 ):
     relay = MemoryRelay()
@@ -454,7 +456,7 @@ async def test_events_fail_the_task_after_its_earlier_events_when_on_task_raises
         await task.update("Trying")
         raise RuntimeError("model overloaded")
 
-    await launch("worker", network=relay, on_task=work)
+    await launch("worker", network=relay, skills=[default_skill(work)])
     alice = await launch("alice", network=relay)
     events: list[TaskEvent] = []
 
@@ -477,7 +479,7 @@ async def test_cancel_stops_the_executor_and_rejects_the_result_and_events() -> 
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Loop forever")
@@ -510,7 +512,9 @@ async def test_cancel_cancels_an_accepted_task_once_the_proposing_call_is_cancel
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_proposal=accept_late, on_task=run)
+    await launch(
+        "worker", network=relay, on_proposal=accept_late, skills=[default_skill(run)]
+    )
     alice = await launch("alice", network=relay)
 
     proposal = asyncio.create_task(alice.propose("worker", "Loop forever"))
@@ -533,7 +537,7 @@ async def test_idempotency_answers_a_retried_proposal_with_the_task_it_started()
         started.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     alice = await launch("alice", network=relay)
 
     first = await alice.propose("worker", "Go", idempotency_key="k")
@@ -556,7 +560,7 @@ async def test_idempotency_starts_a_fresh_task_when_a_key_is_retried_after_it_en
 
         return "done"
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     alice = await launch("alice", network=relay)
 
     first = await alice.propose("worker", "Go", idempotency_key="k")
@@ -583,7 +587,7 @@ async def test_idempotency_remembers_the_verdict_on_a_rejected_proposal() -> Non
         "worker",
         network=relay,
         on_proposal=refuse,
-        on_task=lambda task, agent: "done",
+        skills=[default_skill(lambda task, agent: "done")],
     )
 
     alice = await launch("alice", network=relay)
@@ -600,7 +604,9 @@ async def test_idempotency_acknowledges_an_accepted_proposal_once_its_task_ended
 ):
     relay = ManualRelay()
     finish: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-    await launch("worker", network=relay, on_task=lambda task, agent: finish)
+    await launch(
+        "worker", network=relay, skills=[default_skill(lambda task, agent: finish)]
+    )
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     await wait_until(lambda: len(relay.sent) == 1)
@@ -634,8 +640,12 @@ async def test_idempotency_acknowledges_a_rejected_proposal_once_its_verdict_is_
 async def test_idempotency_resumes_a_redelivered_proposal_under_the_same_id() -> None:
     before = ManualRelay()
     after = ManualRelay()
-    await launch("worker", network=before, on_task=lambda task, agent: forever())
-    await launch("worker", network=after, on_task=lambda task, agent: forever())
+    await launch(
+        "worker", network=before, skills=[default_skill(lambda task, agent: forever())]
+    )
+    await launch(
+        "worker", network=after, skills=[default_skill(lambda task, agent: forever())]
+    )
 
     deliveries = [
         asyncio.create_task(before.deliver(OFFER)),
@@ -677,7 +687,7 @@ async def test_protocol_identifies_an_accepted_task_by_the_proposal_it_answers()
 async def test_protocol_ignores_repeated_task_envelopes() -> None:
     relay = MemoryRelay()
     alice = await launch("alice", network=relay)
-    bob = await join(relay, card("bob"))
+    bob = await join(relay, card("bob", [OPEN_CARD]))
 
     proposal = asyncio.create_task(alice.propose("bob", "Go"))
     await flush()
@@ -699,7 +709,7 @@ async def test_protocol_ignores_repeated_task_envelopes() -> None:
 async def test_protocol_starts_over_when_the_executor_accepts_the_task_again() -> None:
     relay = MemoryRelay()
     alice = await launch("alice", network=relay)
-    bob = await join(relay, card("bob"))
+    bob = await join(relay, card("bob", [OPEN_CARD]))
 
     proposal = asyncio.create_task(alice.propose("bob", "Go", idempotency_key="p"))
     await flush()
@@ -736,7 +746,7 @@ async def test_protocol_discards_keyed_artifacts_and_renumbers_them_on_starting_
 ):
     relay = MemoryRelay()
     alice = await launch("alice", network=relay)
-    bob = await join(relay, card("bob"))
+    bob = await join(relay, card("bob", [OPEN_CARD]))
 
     proposal = asyncio.create_task(alice.propose("bob", "Go", idempotency_key="p"))
     await flush()
@@ -776,7 +786,7 @@ async def test_protocol_fails_an_accepted_task_that_the_restarted_executor_rejec
 ):
     relay = MemoryRelay()
     alice = await launch("alice", network=relay)
-    bob = await join(relay, card("bob"))
+    bob = await join(relay, card("bob", [OPEN_CARD]))
 
     proposal = asyncio.create_task(alice.propose("bob", "Go", idempotency_key="p"))
     await flush()
@@ -793,7 +803,7 @@ async def test_protocol_fails_an_accepted_task_that_the_restarted_executor_rejec
 async def test_protocol_cancels_progress_on_tasks_it_isnt_tracking() -> None:
     relay = MemoryRelay()
     alice = await launch("alice", network=relay)
-    bob = await join(relay, card("bob"))
+    bob = await join(relay, card("bob", [OPEN_CARD]))
 
     proposal = asyncio.create_task(alice.propose("bob", "Go", idempotency_key="ghost"))
 
@@ -830,7 +840,7 @@ async def test_protocol_sends_exactly_one_terminal_envelope_and_nothing_after_it
 
         return "done"
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     client = await join(relay, card("client"))
 
     await client.connection.send(ProposeEnvelope(id="p1", to="worker", text="Go"))
@@ -887,7 +897,7 @@ async def test_protocol_ignores_cancels_from_anyone_but_the_requester() -> None:
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     await wait_until(lambda: bool(executed))
@@ -912,7 +922,7 @@ async def test_protocol_stops_the_task_with_the_code_the_relay_canceled_it_for()
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
 
     delivery = asyncio.create_task(relay.deliver(OFFER))
     await wait_until(lambda: bool(executed))
@@ -939,7 +949,7 @@ async def test_protocol_stops_the_task_with_the_code_the_relay_canceled_it_for()
 async def test_close_fails_running_tasks_when_the_executor_disconnects() -> None:
     relay = MemoryRelay()
     worker = await launch(
-        "worker", network=relay, on_task=lambda task, agent: forever()
+        "worker", network=relay, skills=[default_skill(lambda task, agent: forever())]
     )
 
     alice = await launch("alice", network=relay)
@@ -954,7 +964,7 @@ async def test_close_fails_running_tasks_when_the_executor_disconnects() -> None
 async def test_close_fails_outgoing_tasks_when_the_executors_connection_drops() -> None:
     relay = MemoryRelay()
     alice = await launch("alice", network=relay)
-    bob = await join(relay, card("bob"))
+    bob = await join(relay, card("bob", [OPEN_CARD]))
 
     proposal = asyncio.create_task(alice.propose("bob", "Go"))
     await flush()
@@ -989,7 +999,7 @@ async def test_close_runs_a_task_whose_requester_left_before_it_was_accepted() -
         network=relay,
         on_error=errors.append,
         on_proposal=accept_late,
-        on_task=run,
+        skills=[default_skill(run)],
     )
 
     client = await join(relay, card("client"))
@@ -1010,7 +1020,7 @@ async def test_close_keeps_incoming_tasks_running_when_the_requester_drops() -> 
         executed.append(task)
         await forever()
 
-    await launch("worker", network=relay, on_task=run)
+    await launch("worker", network=relay, skills=[default_skill(run)])
     client = await join(relay, card("client"))
 
     await client.connection.send(ProposeEnvelope(id="p1", to="worker", text="Go"))
@@ -1034,7 +1044,9 @@ async def test_close_keeps_outgoing_tasks_running_when_the_requester_disconnects
 
         return await finish
 
-    await launch("worker", network=relay, on_error=errors.append, on_task=run)
+    await launch(
+        "worker", network=relay, on_error=errors.append, skills=[default_skill(run)]
+    )
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("worker", "Go")

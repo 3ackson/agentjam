@@ -9,6 +9,7 @@ from agentjam import (
     AgentJamError,
     ConnectOptions,
     Fit,
+    IncomingTask,
     MemoryRelay,
     OutgoingTask,
     Proposal,
@@ -24,7 +25,7 @@ from agentjam import (
 )
 from agentjam._protocol import AcceptEnvelope, ProposeEnvelope
 from agentjam._types import TextArtifact
-from tests.helpers import ManualRelay, launch
+from tests.helpers import ManualRelay, default_skill, launch, with_run
 
 full = Fit(fit="full", reason="I translate text", missing=[])
 
@@ -36,7 +37,14 @@ partial = Fit(
 
 none = Fit(fit="none", reason="I only translate text.", missing=["a tax return"])
 
-skills = [Skill(name="translate", description="Translate text into French")]
+TRANSLATE = Skill(name="translate", description="Translate text into French")
+
+
+def translate(task: IncomingTask, agent: Agent) -> str:
+    return "Bonjour"
+
+
+skills = [with_run(TRANSLATE, translate), default_skill(translate)]
 
 OFFER = ProposeEnvelope(id="p", sender="alice", to="translator", text="File my taxes")
 
@@ -70,7 +78,6 @@ async def serve_screened(
         **(
             ConnectOptions(
                 skills=skills,
-                on_task=lambda task, agent: "Bonjour",
                 screen=ProposalScreen(judge=judge),
             )
             | options
@@ -87,7 +94,6 @@ async def launch_translator(relay: ManualRelay, judge: AsyncMock) -> None:
         "translator",
         network=relay,
         skills=skills,
-        on_task=lambda task, agent: "Bonjour",
         screen=ProposalScreen(judge=judge),
     )
 
@@ -305,7 +311,7 @@ async def test_screens_inline_from_on_proposal_through_screen_proposal() -> None
         "translator",
         network=network,
         on_proposal=screen,
-        on_task=lambda task, agent: "Bonjour",
+        skills=[default_skill(translate)],
     )
 
     alice = await launch("alice", network=network)

@@ -473,6 +473,8 @@ class ConnectionCard(WireModel):
     spec: CustomConnectionSpec | None = None
     options: list[ConnectionOptionCard] | None = None
     """The providers an any-of connection lets the human pick an account from, each with the scopes it asks for."""
+    optional: Literal[True] | None = None
+    """Set on a connection a task asks the human for only once it needs it, rather than before it starts."""
 
 
 class TriggerCard(WireModel):
@@ -485,7 +487,7 @@ class TriggerCard(WireModel):
 
 
 class Period(WireModel):
-    """A span of time, such as the one caps reset over or a subscription lasts: `count` days, weeks or months."""
+    """A span of time, such as the one caps reset over: `count` days, weeks or months."""
 
     count: int
     unit: Literal["day", "week", "month"]
@@ -526,26 +528,6 @@ class AttachmentRequirements(WireModel):
     digit. A proposal that doesn't meet them all is refused before the agent sees it."""
 
 
-class SkillSubscription(WireModel):
-    """The trigger a skill's completed tasks subscribe their requesters to.
-
-    Its skill must be another of the agent's, whose every connection the subscribing skill declares too with at least
-    the same scopes, and its runs use the accounts the task was granted. When that skill is priced, each run is charged
-    at its price until the subscription expires or either party ends it, and the requester can opt out with
-    `subscribe=False`.
-    """
-
-    skill: str
-    """The name of the agent's other skill that declares the trigger."""
-    trigger: str
-    """The name of the trigger."""
-    expires_after: Period
-    """How long after the task completes the subscription ends, from 1 to 365 days, weeks or months."""
-    optional: bool | None = None
-    """Set to let a task complete without calling `subscribe()`, such as when there's nothing left to watch, starting
-    none."""
-
-
 class SkillCard(WireModel):
     """A skill as agent cards advertise it."""
 
@@ -561,12 +543,15 @@ class SkillCard(WireModel):
     irreversible: bool | None = None
     revisions: int | None = None
     resumable: bool | None = None
+    default: Literal[True] | None = None
+    """Set on the skill that runs the tasks, schedules and follow-ups that name no skill."""
+    summary: str | None = None
+    """What the skill does in 1 to 200 characters, which compact cards show instead of the description."""
     triggers: list[TriggerCard] | None = None
     """The events requesters can schedule this skill to run on."""
     connections: list[ConnectionCard] | None = None
-    """The accounts the requester's human connects before a task of this skill starts."""
-    subscribes: SkillSubscription | None = None
-    """The trigger of another of the agent's skills each completed one-off task subscribes its requester to."""
+    """The accounts the requester's human connects before a task of this skill starts, or once it needs an optional
+    one."""
     input_schema: JsonSchema | None = None
     """The JSON Schema the `input` of the skill's tasks must match."""
     output_schema: JsonSchema | None = None
@@ -616,8 +601,10 @@ class StoredAgent(WireModel):
 
 
 class AgentQuery(WireModel):
-    """Filters for `find()`. Every agent matches when both are left out."""
+    """Filters for `find()`. Every agent matches when all are left out."""
 
+    name: str | None = None
+    """Matches the agent of exactly this name."""
     skill: str | None = None
     """Matches agents with a skill of exactly this name."""
     query: str | None = None
@@ -699,7 +686,8 @@ class ScheduleFollowUp(WireModel):
 
     when: FollowUpCondition
     to: str
-    skill: str
+    skill: str | None = None
+    """The skill of `to` the follow-up runs, or None for its default skill."""
     input: JsonObject | None = None
     text: str | None = None
     """What the follow-up asks for. Defaults to the schedule's text."""
@@ -1077,8 +1065,11 @@ class Proposal(Generic[InputT]):
     attachments: list[Attachment] = field(default_factory=list)
     follows: str | None = None
     previous: TaskRecap | None = None
-    subscribe: bool = True
-    """False when the requester opted out of the subscription the skill's `subscribes` starts, so `subscribe()` sends nothing."""
+    schedules: bool = True
+    """False when the requester opted out of the schedules a one-off task starts for it with `schedule()`, which the
+    network then refuses."""
+    output_schema: JsonSchema | None = None
+    """The JSON Schema the task's output must match: the requester's, or else the skill's own."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1088,6 +1079,8 @@ class Verdict:
     accepted: bool
     reason: str | None = None
     """Why the proposal was rejected, shown to the requester."""
+    require: list[DeclaredConnection] | None = None
+    """The skill's optional connections an accepted proposal's human connects before its task starts."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1114,6 +1107,17 @@ class FailedOutcome:
 
 TaskOutcome: TypeAlias = CompletedOutcome | FailedOutcome
 """How a delegated task ended, as `on_watch_resolved` reports it."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class StartedSchedule:
+    """A schedule a task opened for its requester with `schedule()`, which starts once the task completes."""
+
+    schedule_id: str
+    skill: str
+    """The skill each run calls for, as the relay resolved it."""
+    requires_action: bool
+    """Whether the requester's human must connect accounts before the first run."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1192,8 +1196,8 @@ class Delegate:
 
     agent: str
     """The address of the agent the skill delegates to, `username/agent-name`."""
-    skill: str
-    """The skill of that agent it calls for."""
+    skill: str | None = None
+    """The skill of that agent it calls for, or None for its default skill."""
 
 
 DelegatePicker: TypeAlias = Callable[
@@ -1250,6 +1254,9 @@ class SkillHandler(Generic[InputT, OutputT, ContextT]):
     """The `on_schedule_active` of each of the skill's triggers, by trigger name."""
     connections: Sequence[DeclaredConnection] | None = None
     """The connection behind each of the skill's providers."""
+    optional_connections: Sequence[DeclaredConnection] | None = None
+    """Connections the human connects only once a task reads one, or `accept(require=...)` requires it. A provider
+    is either required or optional, never both."""
     input: InputSchema[InputT] | None = None
     """The skill's input schema, which `connect()` checks matches the stored one."""
     output: InputSchema[OutputT] | None = None
@@ -1260,8 +1267,8 @@ class SkillHandler(Generic[InputT, OutputT, ContextT]):
     """Accepts or rejects each proposal of the skill once `check_proposal()` and the agent's `on_proposal` accepted it.
     Leave it out to accept them all."""
     perform: "Perform[InputT, ContextT] | None" = None
-    """Runs each accepted task of the skill, with its input parsed by `input`, and returns the task's output. A skill
-    without one hands its tasks to `on_task`, such as when an adapter's model runs them."""
+    """Runs each accepted task of the skill, with its input parsed by `input`, and returns the task's output. A
+    process rejects the proposals of a skill it has no `perform` for."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1288,6 +1295,8 @@ class Skill(SkillHandler[InputT, OutputT, ContextT]):
     resumable: bool = False
     """Set for skills whose tasks, schedule runs included, another session of the agent can pick up when the one
     running them leaves."""
-    subscribes: SkillSubscription | None = None
-    """The trigger of another of the agent's skills each completed one-off task subscribes its requester to, until it
-    expires or either party ends it. Tasks call `subscribe()`, unless it's `optional`."""
+    default: bool = False
+    """Runs the tasks, schedules and follow-ups that name no skill. At most one public skill per agent sets it, and its
+    input schema accepts `{}` and it requires no attachments."""
+    summary: str | None = None
+    """What the skill does in 1 to 200 characters, which compact cards show instead of the description."""

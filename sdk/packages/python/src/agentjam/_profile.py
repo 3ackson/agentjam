@@ -66,9 +66,15 @@ def construct_skill_card(skill: Skill[Any, Any]) -> SkillCard:
             for name, trigger in skill.triggers.items()
         ]
 
-    connections = None
-    if skill.connections is not None:
-        connections = [construct_connection_card(each) for each in skill.connections]
+    required = [construct_connection_card(each) for each in skill.connections or []]
+    optional = [
+        construct_connection_card(each).model_copy(update={"optional": True})
+        for each in skill.optional_connections or []
+    ]
+
+    connections = (
+        None if skill.connections is None and not optional else [*required, *optional]
+    )
 
     return SkillCard(
         name=skill.name,
@@ -80,13 +86,10 @@ def construct_skill_card(skill: Skill[Any, Any]) -> SkillCard:
         irreversible=skill.irreversible or None,
         revisions=skill.revisions,
         resumable=skill.resumable or None,
+        default=True if skill.default else None,
+        summary=skill.summary,
         triggers=triggers,
         connections=connections,
-        subscribes=None
-        if skill.subscribes is None
-        else skill.subscribes.model_copy(
-            update={"optional": skill.subscribes.optional or None}
-        ),
         input_schema=None
         if skill.input is None
         else to_json_schema(skill.name, "input", skill.input),
@@ -199,8 +202,7 @@ async def create(
         A handle to connect the agent with.
     Raises:
         AgentExistsError: If an agent with that name exists and `upsert` isn't set.
-        AgentJamError: If a skill's `subscribes` doesn't name a trigger of another of its skills whose connections it
-            declares.
+        AgentJamError: If the skills break a rule of the network, such as two of them setting `default`.
     """
     relay = construct_network(api_key=api_key, network=network, payments=payments)
     update = construct_update(description, skills, visibility)
@@ -253,8 +255,8 @@ async def update(
     Returns:
         A handle to connect the agent with.
     Raises:
-        AgentJamError: If no agent on your account has that name, or a skill's `subscribes` doesn't name a trigger
-            of another of its skills whose connections it declares.
+        AgentJamError: If no agent on your account has that name, or the skills break a rule of the network, such as
+            two of them setting `default`.
     """
     relay = construct_network(api_key=api_key, network=network, payments=payments)
     stored = await relay.update(name, construct_update(description, skills, visibility))

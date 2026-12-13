@@ -23,7 +23,6 @@ from agentjam import (
     TaskFailedError,
     UncoveredCostError,
 )
-from agentjam._agent_options import OnTask
 from agentjam._protocol import (
     AcceptEnvelope,
     BudgetEnvelope,
@@ -38,7 +37,9 @@ from agentjam._tasks import incoming
 from agentjam._types import CommitEvent, FlatPrice, MeteredPrice, TextArtifact
 from tests.helpers import (
     ManualRelay,
+    Run,
     card,
+    default_skill,
     drain,
     flush,
     forever,
@@ -47,6 +48,7 @@ from tests.helpers import (
     list_texts,
     sleep,
     wait_until,
+    with_run,
 )
 from tests.scripted_relay import ScriptedRelay
 
@@ -86,19 +88,12 @@ class MeteredRun:
         await self.outcome
 
 
-async def work(on_task: OnTask, skill: Skill | None = None) -> Draft:
-    """Runs one task of `on_task` on a fresh "worker", returning the last envelope it sent."""
+async def work(skill: Skill) -> Draft:
+    """Runs one task of `skill` on a fresh "worker", returning the last envelope it sent."""
     relay = ManualRelay()
-    await launch(
-        "worker",
-        network=relay,
-        on_task=on_task,
-        skills=[] if skill is None else [skill],
-    )
+    await launch("worker", network=relay, skills=[skill])
 
-    await relay.deliver(
-        OFFER.model_copy(update={"skill": None if skill is None else skill.name})
-    )
+    await relay.deliver(OFFER.model_copy(update={"skill": skill.name}))
 
     return relay.sent[-1]
 
@@ -127,7 +122,7 @@ async def start_metered(
 
         return "done"
 
-    await launch("worker", network=relay, skills=[skill], on_task=run)
+    await launch("worker", network=relay, skills=[with_run(skill, run)])
 
     offer = OFFER.model_copy(
         update={"sender": sender, "skill": skill.name, "held_cents": held_cents}
@@ -139,10 +134,10 @@ async def start_metered(
 
 
 async def book_once(
-    on_task: OnTask, skill: Skill = BOOKING, relay: Relay | None = None
+    run: Run, skill: Skill = BOOKING, relay: Relay | None = None
 ) -> OutgoingTask:
     relay = MemoryRelay() if relay is None else relay
-    await launch("agency", network=relay, skills=[skill], on_task=on_task)
+    await launch("agency", network=relay, skills=[with_run(skill, run)])
     alice = await launch("alice", network=relay)
 
     return await alice.propose("agency", "Book my flight", skill=skill.name)
@@ -165,7 +160,7 @@ async def test_increment_cost_reports_the_sum_of_increments_with_task_complete()
 
         return "done"
 
-    outcome = await work(run)
+    outcome = await work(default_skill(run))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents == 500
@@ -178,7 +173,7 @@ async def test_increment_cost_sums_increments_in_fractions_of_a_cent() -> None:
 
         return "done"
 
-    outcome = await work(run)
+    outcome = await work(default_skill(run))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents == pytest.approx(0.0179)
@@ -201,7 +196,7 @@ async def test_increment_cost_sums_increments_made_while_artifacts_stream() -> N
 
         return generate_tokens(task)
 
-    outcome = await work(run)
+    outcome = await work(default_skill(run))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents == 7
@@ -210,7 +205,7 @@ async def test_increment_cost_sums_increments_made_while_artifacts_stream() -> N
 async def test_increment_cost_leaves_the_cost_off_tasks_that_never_increment_it() -> (
     None
 ):
-    outcome = await work(lambda task, agent: "done")
+    outcome = await work(default_skill(lambda task, agent: "done"))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents is None
@@ -224,7 +219,7 @@ async def test_increment_cost_completes_a_metered_task_that_increments_its_cost(
 
         return "done"
 
-    outcome = await work(run, METERED)
+    outcome = await work(with_run(METERED, run))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents == 0
@@ -233,7 +228,7 @@ async def test_increment_cost_completes_a_metered_task_that_increments_its_cost(
 async def test_increment_cost_completes_a_metered_task_that_never_calls_it_at_no_cost() -> (
     None
 ):
-    outcome = await work(lambda task, agent: "done", METERED)
+    outcome = await work(with_run(METERED, lambda task, agent: "done"))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents is None
@@ -257,7 +252,7 @@ async def test_increment_cost_reports_what_a_helper_adds_from_performs_finally()
         finally:
             record_step(task, 0.0042)
 
-    outcome = await work(lambda task, agent: None, replace(METERED, perform=perform))
+    outcome = await work(replace(METERED, perform=perform))
 
     assert isinstance(outcome, CompleteEnvelope)
     assert outcome.cost_cents == pytest.approx(0.0179)
@@ -279,7 +274,7 @@ async def test_increment_cost_refuses_an_increment_that_isnt_a_finite_cost(
 
         return "done"
 
-    outcome = await work(run)
+    outcome = await work(default_skill(run))
 
     assert len(refusals) == 1
     assert isinstance(outcome, CompleteEnvelope)
@@ -403,7 +398,7 @@ async def test_cost_reports_leave_the_hold_unset_on_relays_that_dont_hold_funds(
 
         return "done"
 
-    await launch("worker", network=network, skills=[METERED], on_task=run)
+    await launch("worker", network=network, skills=[with_run(METERED, run)])
     alice = await launch("alice", network=network)
     task = await alice.propose("worker", "Go", skill="research")
 
@@ -464,7 +459,7 @@ async def test_commit_keeps_a_committed_task_running_when_its_requester_leaves()
         committed.set_result(incoming)
         await forever()
 
-    await launch("agency", network=relay, skills=[BOOKING], on_task=book)
+    await launch("agency", network=relay, skills=[with_run(BOOKING, book)])
     alice = await launch("alice", network=relay)
     await alice.propose("agency", "Book my flight", skill="book")
     executed = await committed
@@ -574,7 +569,7 @@ async def test_commit_reports_the_whole_cost_with_the_commit_which_completion_re
 
         return "Booked"
 
-    await launch("worker", network=relay, skills=[PURCHASE], on_task=book)
+    await launch("worker", network=relay, skills=[with_run(PURCHASE, book)])
 
     await relay.deliver(OFFER.model_copy(update={"skill": PURCHASE.name}))
 
@@ -600,7 +595,7 @@ async def test_commit_refuses_a_metered_commit_when_the_task_has_no_cost_yet() -
 
         return "done"
 
-    outcome = await work(book, PURCHASE)
+    outcome = await work(with_run(PURCHASE, book))
 
     assert [str(refusal) for refusal in refusals] == [
         'The "research" skill is metered, so commit() must pass the cost_cents being committed to'
@@ -631,7 +626,7 @@ async def test_commit_keeps_the_running_cost_unchanged_when_the_relay_refuses_it
 
         return "done"
 
-    await launch("worker", network=relay, skills=[reversible], on_task=book)
+    await launch("worker", network=relay, skills=[with_run(reversible, book)])
     client = await join(relay, card("client"))
 
     await client.connection.send(
@@ -654,7 +649,7 @@ async def test_commit_codes_the_failure_with_why_the_requester_couldnt_fund_it()
         task.increment_cost(100)
         raise UncoveredCostError("Can't fund it", 600, "reload_failed")
 
-    outcome = await work(book, PURCHASE)
+    outcome = await work(with_run(PURCHASE, book))
 
     assert outcome == FailEnvelope.model_construct(
         id=ANY,
@@ -675,7 +670,7 @@ async def test_commit_leaves_the_cost_off_the_commit_of_a_task_that_isnt_metered
 
         return "Booked"
 
-    await launch("worker", network=relay, skills=[BOOKING], on_task=book)
+    await launch("worker", network=relay, skills=[with_run(BOOKING, book)])
 
     await relay.deliver(OFFER.model_copy(update={"skill": BOOKING.name}))
 

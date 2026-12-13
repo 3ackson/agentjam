@@ -17,7 +17,7 @@ from agentjam._protocol import (
 )
 from agentjam._relay.grant_book import HeldWork
 from agentjam._relay.sessions import request_key
-from agentjam._types import ActionOrigin, ConnectionHolder
+from agentjam._types import ActionOrigin, ConnectionHolder, ProposalAction
 from agentjam._utils import create_id
 
 
@@ -150,6 +150,28 @@ class ChainBook:
             open=True,
             actions=[],
             copies=[],
+        )
+
+    def start(
+        self,
+        requester: str,
+        task_id: str,
+        schedule_id: str,
+        actions: list[ProposalAction],
+    ) -> list[ActionsEnvelope]:
+        """Records a schedule the task `task_id` started in the task's place in the chain, waiting on `actions`."""
+        task = self._links.get(request_key(requester, task_id))
+        if task is None:
+            return []
+
+        self._links[request_key(requester, schedule_id)] = replace(
+            task, task_id=schedule_id, open=True, actions=[], copies=[]
+        )
+
+        return self.require(
+            RequireEnvelope(
+                id=create_id(), to=requester, reply_to=schedule_id, actions=actions
+            )
         )
 
     def require(self, required: RequireEnvelope) -> list[ActionsEnvelope]:

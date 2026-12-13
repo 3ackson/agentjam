@@ -65,6 +65,7 @@ from tests.helpers import (
     ExtendedConnection,
     ExtendedRelay,
     ManualRelay,
+    default_skill,
     launch,
     start_first_runs_right_away,
     wait_until,
@@ -141,7 +142,7 @@ async def launch_reporter(
         "reporter",
         network=relay,
         on_proposal=record,
-        on_task=lambda task, agent: "done",
+        skills=[default_skill(lambda task, agent: "done")],
         max_buffered_bytes=max_buffered_bytes,
     )
 
@@ -163,7 +164,7 @@ async def receive_proposal(
         "reporter",
         network=ExtendedRelay(relay, upload=uploads.upload),
         on_proposal=record,
-        on_task=lambda task, agent: "done",
+        skills=[default_skill(lambda task, agent: "done")],
     )
 
     await relay.deliver(construct_proposal("https://blobs.example/notes.txt", refs))
@@ -232,8 +233,10 @@ async def deliver_report() -> ReportDelivery:
 
         return "done"
 
-    await launch("bob", network=relay, on_task=lambda task, agent: report)
-    await launch("carol", network=relay, on_task=keep)
+    await launch(
+        "bob", network=relay, skills=[default_skill(lambda task, agent: report)]
+    )
+    await launch("carol", network=relay, skills=[default_skill(keep)])
     alice = await launch("alice", network=relay)
 
     task = await alice.propose("bob", "Write the Q3 report")
@@ -277,7 +280,12 @@ async def test_attachments_reach_on_proposal_and_the_task_downloaded_with_their_
 
         return "done"
 
-    await launch("reporter", network=relay, on_proposal=record, on_task=perform)
+    await launch(
+        "reporter",
+        network=relay,
+        on_proposal=record,
+        skills=[default_skill(perform)],
+    )
     alice = await launch("alice", network=relay)
 
     task = await alice.propose(
@@ -314,7 +322,7 @@ async def test_attachments_reach_every_run_of_a_schedule() -> None:
 
         return "digest"
 
-    await launch("reporter", network=relay, on_task=perform)
+    await launch("reporter", network=relay, skills=[default_skill(perform)])
     alice = await launch("alice", network=relay)
 
     await alice.schedule(
@@ -529,7 +537,7 @@ async def test_message_attachments_reach_a_question_about_a_task_and_come_back_w
 
         return AttachedReply(text="Warmer", attachments=["warm palette"])
 
-    await launch("designer", network=relay, on_task=ask)
+    await launch("designer", network=relay, skills=[default_skill(ask)])
     alice = await launch("alice", network=relay, on_message=answer)
 
     task = await alice.propose("designer", "Make a video")
@@ -740,7 +748,9 @@ async def test_forwarded_files_reach_a_memory_relay_that_never_linked_them_as_an
     None
 ):
     relay = MemoryRelay()
-    await launch("bob", network=relay, on_task=lambda task, agent: "done")
+    await launch(
+        "bob", network=relay, skills=[default_skill(lambda task, agent: "done")]
+    )
     alice = await launch("alice", network=relay)
     stray = construct_linked_file(
         FileDetails(id="a9", name="stray.txt"),

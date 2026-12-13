@@ -24,7 +24,7 @@ from agentjam import (
     TriggerEvent,
     read_source_request,
 )
-from tests.helpers import flush, launch, take_first
+from tests.helpers import flush, launch, take_first, with_run
 from tests.sources import RevokingSource
 
 ANSWER = SourceResponse(status=200, body="ok")
@@ -89,8 +89,7 @@ async def setup(
     executor = await launch(
         "inbox",
         network=relay,
-        skills=[triage],
-        on_task=perform,
+        skills=[with_run(triage, perform)],
         on_error=errors.append,
     )
     requester = await launch("alice", network=relay)

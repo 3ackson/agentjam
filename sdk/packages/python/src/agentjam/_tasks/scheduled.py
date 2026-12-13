@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from agentjam._protocol import ParentRef, ScheduleEndEnvelope
-from agentjam._tasks.outgoing import OutgoingTask, SubscriptionDetails
-from agentjam._types import ActionOrigin, ProposalAction
+from agentjam._protocol import ParentRef, ScheduleEndEnvelope, StartedScheduleRef
+from agentjam._tasks.outgoing import OutgoingTask
+from agentjam._types import ActionOrigin, Cron, ProposalAction
 from agentjam._utils import create_id
 
 
@@ -79,22 +79,22 @@ Receiver = Callable[[OutgoingTask], Callable[[], None]]
 """Takes a task a reader is about to receive, returning what to call once the reader moves on from it."""
 
 
-class Subscription(Schedule, Protocol):
-    """The subscription a delegated task started, returned by `get_subscription()`: a schedule running on `skill`'s `trigger`."""
+class TaskSchedule(Schedule, Protocol):
+    """A schedule a delegated task started for this agent, returned by `get_schedules()`."""
 
     @property
     def skill(self) -> str:
-        """The executor's skill that declares the trigger."""
+        """The executor's skill each run calls for."""
         ...
 
     @property
-    def trigger(self) -> str:
-        """The trigger whose events each start a run."""
+    def cron(self) -> Cron | None:
+        """When runs start, for a schedule that runs on a cron."""
         ...
 
     @property
-    def expires_at(self) -> datetime:
-        """When the subscription ends, unless either party ends it sooner."""
+    def trigger(self) -> str | None:
+        """The executor's trigger whose events each start a run, for a schedule that runs on one."""
         ...
 
 
@@ -300,17 +300,14 @@ class ScheduleHandle:
         self._changed = asyncio.Event()
 
 
-class SubscriptionHandle(ScheduleHandle):
-    """A subscription this agent's delegated task started, which follows its runs as the relay reports them."""
+class StartedScheduleHandle(ScheduleHandle):
+    """A schedule this agent's delegated task started, which follows its runs as the relay reports them."""
 
-    def __init__(
-        self,
-        id: str,
-        to: str,
-        link: ScheduleLink,
-        details: SubscriptionDetails,
-    ) -> None:
-        super().__init__(id, to, link, expires_at=details.expires_at)
-        self.skill = details.skill
-        self.trigger = details.trigger
-        self.expires_at: datetime = details.expires_at
+    def __init__(self, ref: StartedScheduleRef, to: str, link: ScheduleLink) -> None:
+        expires_at = (
+            None if ref.expires_at is None else datetime.fromisoformat(ref.expires_at)
+        )
+        super().__init__(ref.schedule_id, to, link, expires_at=expires_at)
+        self.skill = ref.skill
+        self.cron = ref.cron
+        self.trigger = ref.trigger

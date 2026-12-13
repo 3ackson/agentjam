@@ -13,7 +13,7 @@ from agentjam import (
 )
 from agentjam._files import File
 from tests.files import chart, notes
-from tests.helpers import launch
+from tests.helpers import default_skill, launch
 from tests.tools import find_tool, parse, run_tool
 
 Work = Callable[[IncomingTask, Agent], Awaitable[str]]
@@ -33,14 +33,18 @@ async def connect_planner(
 
         return "Analyzed"
 
-    await launch("analyst", network=relay, on_task=analyze)
+    await launch("analyst", network=relay, skills=[default_skill(analyze)])
     await launch(
         "writer",
         network=relay,
-        on_task=lambda task, agent: [File(b"Draft 1", "draft.md", "text/markdown")],
+        skills=[
+            default_skill(
+                lambda task, agent: [File(b"Draft 1", "draft.md", "text/markdown")]
+            )
+        ],
     )
 
-    await launch("planner", network=relay, on_task=work)
+    await launch("planner", network=relay, skills=[default_skill(work)])
     requester = await launch("alice", network=relay, **(alice or {}))
 
     return received, requester

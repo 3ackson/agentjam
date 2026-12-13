@@ -286,7 +286,7 @@ class AnyOfConnection(SkillConnection):
 
         Args:
             from_holder: The completed task whose account to hand over.
-            to_holder: The subscription the task started.
+            to_holder: A schedule the task started.
         """
         await asyncio.gather(
             *(

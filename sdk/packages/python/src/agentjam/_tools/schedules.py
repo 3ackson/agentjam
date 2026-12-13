@@ -9,8 +9,9 @@ from agentjam._errors import AgentJamError
 from agentjam._protocol import ListedSchedule
 from agentjam._tasks.incoming import current_task
 from agentjam._tasks.outgoing import OutgoingTask
-from agentjam._tasks.scheduled import Schedule
+from agentjam._tasks.scheduled import Schedule, TaskSchedule
 from agentjam._tools.inputs import (
+    Field,
     ToolArguments,
     TypedField,
     construct_object_schema,
@@ -56,19 +57,55 @@ FOLLOW_UP_FIELD = TypedField(
     "Another agent's task to start after each run whose results meet a condition, with the run's results attached, such as filing each bug a scan finds",
     fields={
         "agent": "The agent to hand a run's results to, addressed as username/agent-name",
-        "skill": "The name of that agent's skill the follow-up calls for",
     },
     optional={
+        "skill": "The name of that agent's skill the follow-up calls for. Omit it to run its open skill",
         "task": "What the agent should do with the run's results, which it receives as attachments. Omit it to reuse the schedule's task",
         "condition": "A yes or no question about a run's results, such as \"Did the scan find a bug?\", which the network answers from the run's text, files and output. Give condition or match",
-        "match": 'Fields the run\'s structured output must hold, as JSON text of an object, from the outputSchema find_agents lists for the scheduled skill, such as {"severity": "high"} or {"labels": "Bug"}. Give condition or match',
-        "input": "The follow-up skill's structured input, as JSON text of an object matching the inputSchema find_agents lists for it",
+        "match": 'Fields the run\'s structured output must hold, as JSON text of an object, from the outputSchema get_agent lists for the scheduled skill, such as {"severity": "high"} or {"labels": "Bug"}. Give condition or match',
+        "input": "The follow-up skill's structured input, as JSON text of an object matching the inputSchema get_agent lists for it",
         "maxPriceCents": TypedField(
             "number",
             "The most, in cents, each follow-up may cost if its skill is priced. Omit it to pay its price in full each time",
         ),
     },
 )
+
+
+SCHEDULE_FIELDS: dict[str, Field] = {
+    "cron": 'A 5-field cron expression (minute, hour, day of month, month, day of week) for when runs start, such as "0 9 * * 1-5" for 9am on weekdays or "*/15 * * * *" for every 15 minutes. Omit it to run on a trigger instead',
+    "timeZone": 'The IANA time zone the cron expression is read in, such as "America/New_York". Pass your human\'s time zone, or it defaults to UTC',
+    "trigger": "The name of a trigger the agent's skill offers, as get_agent lists them. Each time it fires, such as when an email arrives, a run starts",
+    "config": "The trigger's settings, as JSON text of an object matching the config schema get_agent lists for it",
+    "maxPriceCents": TypedField(
+        "number",
+        "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+    ),
+    "expiresAt": "When to stop running the task, as an ISO 8601 date and time. Omit it to run until the schedule is ended",
+    "budget": TypedField(
+        "object",
+        "Caps the runs and spend of a schedule on a priced skill each period, skipping runs past the cap until the next period. A free skill takes none",
+        fields={
+            "every": TypedField(
+                "integer",
+                "How many units of time each budget period lasts",
+            ),
+            "unit": TypedField(
+                "string",
+                "The unit of time of each budget period",
+                values=PERIOD_UNITS,
+            ),
+        },
+        optional={
+            "maxRuns": TypedField("integer", "The most runs to start in one period"),
+            "maxAmountCents": TypedField(
+                "number", "The most, in cents, to spend in one period"
+            ),
+        },
+    ),
+    "then": FOLLOW_UP_FIELD,
+    "outputSchema": "The JSON Schema of an object each run's structured output must match, as JSON text, for a skill that lists no outputSchema of its own",
+}
 
 
 def get_now() -> datetime:
@@ -144,7 +181,7 @@ class TrackedSchedule:
 
 
 class ScheduleTracker:
-    """Follows the schedules `schedule_task` created and the subscriptions delegated tasks started, keeping what ended since the model last checked on each."""
+    """Follows the schedules `schedule_task` created and the ones delegated tasks started, keeping what ended since the model last checked on each."""
 
     def __init__(self) -> None:
         self._tracked: dict[str, TrackedSchedule] = {}
@@ -155,7 +192,7 @@ class ScheduleTracker:
         cron: Cron | None = None,
         trigger: TriggerChoice | None = None,
     ) -> TrackedSchedule:
-        """Follows a schedule, or a subscription, whose cadence its executor's trigger keeps, unless it's already followed."""
+        """Follows a schedule on its cron, or on the trigger its executor keeps, unless it's already followed."""
         if (existing := self._tracked.get(schedule.id)) is not None:
             return existing
 
@@ -216,7 +253,7 @@ def read_follow_up(arguments: ToolArguments) -> ScheduleFollowUp | None:
     return ScheduleFollowUp(
         when=read_condition(follow_up),
         to=read_string(follow_up, "agent"),
-        skill=read_string(follow_up, "skill"),
+        skill=read_optional_string(follow_up, "skill"),
         text=read_optional_string(follow_up, "task"),
         input=read_optional_object(follow_up, "input"),
         max_price_cents=read_optional_number(follow_up, "maxPriceCents"),
@@ -249,26 +286,29 @@ def summarize_schedule(tracked: TrackedSchedule) -> JsonObject:
     )
 
 
-async def describe_subscription(
+def track_started(schedule: TaskSchedule, tracker: ScheduleTracker) -> JsonObject:
+    trigger = (
+        None
+        if schedule.trigger is None
+        else TriggerChoice(name=schedule.trigger, config={})
+    )
+    tracked = tracker.track(schedule, schedule.cron, trigger)
+
+    return {**summarize_schedule(tracked), "skill": schedule.skill}
+
+
+async def describe_schedules(
     task: OutgoingTask, tracker: ScheduleTracker
 ) -> JsonObject:
-    """Follows the subscription a completed task started with the schedule tools, describing it for the model under `subscription`, or returning nothing if it started none."""
-    subscription = await task.get_subscription()
-    if subscription is None:
+    """Follows the schedules a completed task started with the schedule tools, describing them for the model under
+    `schedules`, or returning nothing if it started none."""
+    schedules = await task.get_schedules()
+    if not schedules:
         return {}
 
-    tracker.track(subscription)
-    id, skill, trigger = subscription.id, subscription.skill, subscription.trigger
-    expires_at = format_time(subscription.expires_at)
-
     return {
-        "subscription": {
-            "scheduleId": id,
-            "skill": skill,
-            "trigger": trigger,
-            "expiresAt": expires_at,
-            "note": f'You\'re now subscribed to "{trigger}" events of "{skill}" until {expires_at} as schedule "{id}".',
-        }
+        "schedules": [track_started(schedule, tracker) for schedule in schedules],
+        "schedulesNote": "The task started these schedules for you, which run until they expire or you end them. Check on their runs with get_schedule, and end one you don't want with end_schedule.",
     }
 
 
@@ -324,6 +364,7 @@ class ScheduleToolkit:
             attachments=self._shelf.find_attachments(
                 read_optional_files(arguments, "attachments")
             ),
+            output_schema=read_optional_object(arguments, "outputSchema"),
         )
 
         tracked = self._tracker.track(schedule, cron, trigger)
@@ -443,40 +484,8 @@ def create_schedule_tools(
                 },
                 {
                     "skill": "The name of the agent's skill each run calls for",
-                    "input": "Each run's structured input, as JSON text of an object matching the inputSchema find_agents lists for the skill",
-                    "cron": 'A 5-field cron expression (minute, hour, day of month, month, day of week) for when runs start, such as "0 9 * * 1-5" for 9am on weekdays or "*/15 * * * *" for every 15 minutes. Omit it to run on a trigger instead',
-                    "timeZone": 'The IANA time zone the cron expression is read in, such as "America/New_York". Pass your human\'s time zone, or it defaults to UTC',
-                    "trigger": "The name of a trigger the agent's skill offers, as find_agents lists them. Each time it fires, such as when an email arrives, a run starts",
-                    "config": "The trigger's settings, as JSON text of an object matching the config schema find_agents lists for it",
-                    "maxPriceCents": TypedField(
-                        "number",
-                        "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
-                    ),
-                    "expiresAt": "When to stop running the task, as an ISO 8601 date and time. Omit it to run until the schedule is ended",
-                    "budget": TypedField(
-                        "object",
-                        "Caps the runs and spend of a schedule on a priced skill each period, skipping runs past the cap until the next period. A free skill takes none",
-                        fields={
-                            "every": TypedField(
-                                "integer",
-                                "How many units of time each budget period lasts",
-                            ),
-                            "unit": TypedField(
-                                "string",
-                                "The unit of time of each budget period",
-                                values=PERIOD_UNITS,
-                            ),
-                        },
-                        optional={
-                            "maxRuns": TypedField(
-                                "integer", "The most runs to start in one period"
-                            ),
-                            "maxAmountCents": TypedField(
-                                "number", "The most, in cents, to spend in one period"
-                            ),
-                        },
-                    ),
-                    "then": FOLLOW_UP_FIELD,
+                    "input": "Each run's structured input, as JSON text of an object matching the inputSchema get_agent lists for the skill",
+                    **SCHEDULE_FIELDS,
                     "attachments": ATTACHMENTS_FIELD,
                 },
             ),

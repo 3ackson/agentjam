@@ -35,7 +35,7 @@ from tests.credentials import (
     schedule_inbox,
     setup,
 )
-from tests.helpers import launch, start_first_runs_right_away
+from tests.helpers import default_skill, launch, start_first_runs_right_away, with_run
 from tests.sources import ConnectedSource
 
 REASON = "Give the app access to acme/api"
@@ -80,9 +80,9 @@ async def setup_requiring(
 
         return "Done"
 
-    return await setup(
-        google, skills=[construct_inbox_skill(google, **skill)], on_task=perform
-    )
+    inbox = construct_inbox_skill(google, **skill)
+
+    return await setup(google, skills=[with_run(inbox, perform)])
 
 
 async def capture_refusal(
@@ -185,7 +185,7 @@ async def test_stops_waiting_on_access_once_its_requester_cancels_the_task() -> 
 async def test_refuses_access_to_a_provider_the_skill_doesnt_declare() -> None:
     refusal: asyncio.Future[BaseException] = asyncio.get_running_loop().create_future()
     started = await setup(
-        on_task=lambda task, agent: capture_refusal(task, refusal, GITHUB)
+        run=lambda task, agent: capture_refusal(task, refusal, GITHUB)
     )
 
     task = await propose_inbox(started.requester)
@@ -209,7 +209,7 @@ async def test_needs_a_url_for_a_connection_that_cant_link_to_its_access_setting
 
         return "Done"
 
-    started = await setup(skills=[construct_inbox_skill(vault)], on_task=perform)
+    started = await setup(skills=[with_run(construct_inbox_skill(vault), perform)])
 
     await propose_inbox(started.requester)
 
@@ -227,7 +227,7 @@ async def test_reaches_the_human_through_the_agent_they_delegated_to_from_an_age
         "planner",
         network=started.relay,
         on_action_required=lambda request, agent: planner_heard.append(request),
-        on_task=relay_to("inbox", "inbox"),
+        skills=[default_skill(relay_to("inbox", "inbox"))],
     )
 
     planned = await started.requester.propose("planner", "Plan my week")
@@ -318,9 +318,8 @@ async def test_reaches_a_runs_human_through_the_agent_they_delegated_to_never_th
     await launch(
         "planner",
         network=started.relay,
-        skills=[construct_digest()],
+        skills=[with_run(construct_digest(), plan)],
         on_action_required=lambda request, agent: planner_heard.append(request),
-        on_task=plan,
     )
 
     planned = await started.requester.propose("planner", "Plan my week", skill="digest")
@@ -411,9 +410,7 @@ async def test_asks_again_for_the_run_that_required_access_not_its_schedule(
 
         return "Done"
 
-    started = await setup(
-        google, skills=[construct_inbox_skill(google)], on_task=perform
-    )
+    started = await setup(google, run=perform)
 
     schedule = await schedule_inbox(started.requester)
     first_run = await_first_run(schedule)

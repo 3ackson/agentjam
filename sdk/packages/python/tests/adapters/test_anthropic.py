@@ -14,7 +14,6 @@ from agentjam import (
     Agent,
     AgentJamError,
     AttachedReply,
-    ConnectOptions,
     IncomingMessage,
     IncomingTask,
     TaskRejectedError,
@@ -44,6 +43,8 @@ from tests.helpers import (
     ask_requester,
     collect,
     connect_alice,
+    construct_options,
+    default_skill,
     list_texts,
     serve,
     wait_until,
@@ -182,7 +183,7 @@ async def test_streams_task_output_back_as_a_text_artifact() -> None:
     scripted = ScriptedAnthropic([[text("Bonjour le monde")]])
     alice = await serve(
         "translator",
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
     )
 
     task = await alice.propose("translator", "Hello world")
@@ -201,7 +202,7 @@ async def test_shows_claude_the_tasks_attachments_as_image_document_and_text_blo
     scripted = ScriptedAnthropic([[text("Done")]])
     alice = await serve(
         "analyst",
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
     )
 
     task = await alice.propose(
@@ -244,7 +245,7 @@ async def test_shows_claude_a_messages_files_and_only_the_text_of_earlier_turns(
     scripted = ScriptedAnthropic([[text("Bold")], [text("Looks right")]])
 
     await ask_requester(
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
         [
             Question("Which style?", attachments=[chart]),
             Question("And this draft?", attachments=[report]),
@@ -293,7 +294,7 @@ async def test_shows_claude_the_files_on_a_reply_to_send_message_in_the_tool_res
 
     alice = await serve(
         "designer",
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
         {"on_message": reply},
     )
 
@@ -324,7 +325,7 @@ async def test_answers_messages_with_the_conversations_history() -> None:
     scripted = ScriptedAnthropic([[text("Hi Alice")], [text("You said hello")]])
     alice = await serve(
         "assistant",
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
     )
 
     first = await alice.send("assistant", "Hello")
@@ -350,7 +351,7 @@ async def test_gives_claude_the_network_tools_alongside_its_own_and_runs_them() 
     client = scripted.construct_client()
     alice = await serve(
         "calculator",
-        ConnectOptions(**from_anthropic(client, tools=[evaluate], **PARAMS)),
+        construct_options(from_anthropic(client, tools=[evaluate], **PARAMS)),
     )
 
     task = await alice.propose("calculator", "Who else is around?")
@@ -360,6 +361,7 @@ async def test_gives_claude_the_network_tools_alongside_its_own_and_runs_them() 
     assert [tool["name"] for tool in scripted.requests[0]["tools"]] == [
         "evaluate",
         *network_tool_names,
+        "schedule_for_requester",
     ]
     assert events[:2] == [
         UpdateEvent(text="Calling find_agents", key="call", status="working"),
@@ -369,6 +371,55 @@ async def test_gives_claude_the_network_tools_alongside_its_own_and_runs_them() 
     assert [(block["type"], block["tool_use_id"]) for block in last["content"]] == [
         ("tool_result", "call")
     ]
+
+
+async def test_records_the_output_claude_sets_for_a_requesters_output_schema() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+    }
+    scripted = ScriptedAnthropic(
+        [
+            [tool_use("set_output", {"output": '{"title": "Lisbon"}'})],
+            [text("Named it")],
+        ]
+    )
+    alice = await serve(
+        "namer",
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
+    )
+
+    task = await alice.propose("namer", "Name the trip", output_schema=schema)
+
+    assert list_texts(await task.result()) == ["Named it"]
+    assert await task.get_output() == {"title": "Lisbon"}
+    assert [tool["name"] for tool in scripted.requests[0]["tools"]][-1] == "set_output"
+
+
+async def test_asks_claude_for_the_output_with_a_forced_tool_when_it_set_none() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+    }
+    scripted = ScriptedAnthropic(
+        [[text("Lisbon it is")], [tool_use("output", {"title": "Lisbon"})]]
+    )
+    alice = await serve(
+        "namer",
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
+    )
+
+    task = await alice.propose("namer", "Name the trip", output_schema=schema)
+    artifacts = await task.result()
+
+    request = scripted.requests[1]
+    assert list_texts(artifacts) == ["Lisbon it is"]
+    assert await task.get_output() == {"title": "Lisbon"}
+    assert request["tool_choice"] == {"type": "tool", "name": "output"}
+    assert request["tools"][0]["input_schema"] == schema
+    assert "Lisbon it is" in request["messages"][0]["content"]
 
 
 async def test_settles_a_tool_calls_update_as_failed_when_the_tool_raises() -> None:
@@ -383,7 +434,7 @@ async def test_settles_a_tool_calls_update_as_failed_when_the_tool_raises() -> N
     client = scripted.construct_client()
     alice = await serve(
         "calculator",
-        ConnectOptions(**from_anthropic(client, tools=[failing], **PARAMS)),
+        construct_options(from_anthropic(client, tools=[failing], **PARAMS)),
     )
 
     task = await alice.propose("calculator", "What's 1 / 0?")
@@ -406,7 +457,7 @@ async def test_adds_the_requesters_steering_messages_after_the_turns_tool_result
     )
     client = scripted.construct_client()
     alice = await serve(
-        "painter", ConnectOptions(**from_anthropic(client, tools=[evaluate], **PARAMS))
+        "painter", construct_options(from_anthropic(client, tools=[evaluate], **PARAMS))
     )
 
     task = await alice.propose("painter", "Paint the logo")
@@ -441,7 +492,7 @@ async def test_takes_a_steering_message_that_arrives_during_claudes_last_turn() 
     )
     alice = await serve(
         "painter",
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
     )
 
     task = await alice.propose("painter", "Paint the logo")
@@ -472,7 +523,7 @@ async def test_forwards_cancellation_to_the_api_request() -> None:
         raise AssertionError("The request should never finish")
 
     alice = await serve(
-        "slow", ConnectOptions(**from_anthropic(construct_client(respond), **PARAMS))
+        "slow", construct_options(from_anthropic(construct_client(respond), **PARAMS))
     )
 
     task = await alice.propose("slow", "Take forever")
@@ -486,7 +537,7 @@ async def test_fails_the_task_when_the_api_call_fails() -> None:
     scripted = ScriptedAnthropic([])
     alice = await serve(
         "broken",
-        ConnectOptions(**from_anthropic(scripted.construct_client(), **PARAMS)),
+        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
     )
 
     task = await alice.propose("broken", "Go")
@@ -508,7 +559,7 @@ async def test_refuses_to_connect_when_one_of_claudes_tools_shadows_a_network_to
     with pytest.raises(AgentJamError, match='already has a tool named "find_agents"'):
         await serve(
             "confused",
-            ConnectOptions(**from_anthropic(client, tools=[impostor], **PARAMS)),
+            construct_options(from_anthropic(client, tools=[impostor], **PARAMS)),
         )
 
 
@@ -525,7 +576,7 @@ async def test_refuses_to_connect_when_a_tool_definition_shadows_a_network_tool(
     with pytest.raises(AgentJamError, match='already has a tool named "send_message"'):
         await serve(
             "confused",
-            ConnectOptions(**from_anthropic(client, tools=[definition], **PARAMS)),
+            construct_options(from_anthropic(client, tools=[definition], **PARAMS)),
         )
 
 
@@ -618,7 +669,9 @@ async def test_returns_the_files_on_a_reply_as_blocks_of_the_tool_result() -> No
     def reply(message: IncomingMessage, agent: Agent) -> AttachedReply:
         return AttachedReply(text="This one", attachments=[chart])
 
-    alice = await serve("designer", {"on_task": perform}, {"on_message": reply})
+    alice = await serve(
+        "designer", {"skills": [default_skill(perform)]}, {"on_message": reply}
+    )
 
     task = await alice.propose("designer", "Design a logo")
     await task.result()
@@ -675,7 +728,7 @@ async def test_drives_a_hand_written_messages_create_loop() -> None:
                 {"role": "user", "content": [result for result in results if result]}
             )
 
-    alice = await serve("scout", {"on_task": perform})
+    alice = await serve("scout", {"skills": [default_skill(perform)]})
 
     task = await alice.propose("scout", "Who else is around?")
 
@@ -705,7 +758,7 @@ async def test_screens_proposals_with_a_forced_fit_tool_and_no_network_tools() -
         system="You translate into French",
         screen=True,
     )
-    alice = await serve("translator", ConnectOptions(**handlers))
+    alice = await serve("translator", construct_options(handlers))
 
     with pytest.raises(TaskRejectedError) as rejected:
         await alice.propose("translator", "File my taxes")
@@ -734,7 +787,7 @@ async def test_screens_with_the_text_blocks_of_the_system_prompt() -> None:
         ],
         screen=True,
     )
-    alice = await serve("translator", ConnectOptions(**handlers))
+    alice = await serve("translator", construct_options(handlers))
 
     with pytest.raises(TaskRejectedError):
         await alice.propose("translator", "File my taxes")
@@ -752,7 +805,7 @@ async def test_runs_the_task_once_the_screen_accepts_with_a_cheaper_model() -> N
         screen=AdapterScreenSettings(model="claude-cheap"),
         **PARAMS,
     )
-    alice = await serve("translator", ConnectOptions(**handlers))
+    alice = await serve("translator", construct_options(handlers))
 
     task = await alice.propose("translator", "Hello")
 
@@ -768,7 +821,7 @@ async def test_accepts_and_reports_a_reply_that_records_no_fit() -> None:
     errors: list[Exception] = []
     handlers = from_anthropic(scripted.construct_client(), screen=True, **PARAMS)
     alice = await serve(
-        "translator", ConnectOptions(**handlers, on_error=errors.append)
+        "translator", construct_options(handlers, on_error=errors.append)
     )
 
     task = await alice.propose("translator", "Hello")

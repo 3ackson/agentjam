@@ -52,10 +52,12 @@ from tests.credentials import (
 )
 from tests.helpers import (
     collect,
+    default_skill,
     flush,
     launch,
     start_first_runs_right_away,
     wait_until,
+    with_run,
 )
 from tests.sources import AccountSource, ConnectedSource
 
@@ -124,7 +126,7 @@ async def test_holds_a_task_until_the_human_connects_then_passes_it_a_token_and_
 
         return await read_token(task, agent)
 
-    started = await setup(google, on_task=perform)
+    started = await setup(google, run=perform)
 
     task = await propose_inbox(started.requester)
     request = await started.next()
@@ -168,7 +170,11 @@ async def test_reuses_a_humans_grant_for_a_task_another_agent_delegates_on_their
     google_api: FakeGoogle,
 ) -> None:
     started = await setup()
-    await launch("planner", network=started.relay, on_task=relay_to("inbox", "inbox"))
+    await launch(
+        "planner",
+        network=started.relay,
+        skills=[default_skill(relay_to("inbox", "inbox"))],
+    )
 
     direct = await propose_inbox(started.requester)
     await started.google.callback(approve(await started.next()))
@@ -189,7 +195,7 @@ async def test_asks_the_human_to_connect_for_an_agent_a_task_went_on_to_only_thr
         "planner",
         network=started.relay,
         on_action_required=lambda request, agent: planner_heard.append(request),
-        on_task=relay_to("inbox", "inbox"),
+        skills=[default_skill(relay_to("inbox", "inbox"))],
     )
 
     planned = await started.requester.propose("planner", "Plan my week")
@@ -212,7 +218,7 @@ async def test_asks_the_human_to_connect_for_an_agent_a_task_went_on_to_only_thr
 
 async def test_rejects_a_task_whose_human_denies_access_without_running_it() -> None:
     performed: list[IncomingTask] = []
-    started = await setup(on_task=lambda task, agent: performed.append(task))
+    started = await setup(run=lambda task, agent: performed.append(task))
 
     task = await propose_inbox(started.requester)
     with contextlib.suppress(AgentJamError):
@@ -250,7 +256,7 @@ async def test_starts_no_run_of_a_schedule_until_the_human_connects() -> None:
 
         return await read_token(task, agent)
 
-    started = await setup(google, on_task=perform)
+    started = await setup(google, run=perform)
 
     schedule = await schedule_inbox(started.requester)
     first_run = await_first_run(schedule)
@@ -287,10 +293,8 @@ async def test_activates_a_trigger_only_once_the_human_connects_so_it_can_use_th
         config={"type": "object"},
         on_schedule_active=watch,
     )
-    started = await setup(
-        google,
-        skills=[construct_inbox_skill(google, triggers={"new_email": new_email})],
-    )
+    inbox = construct_inbox_skill(google, triggers={"new_email": new_email})
+    started = await setup(google, skills=[with_run(inbox, construct_reader(google))])
 
     schedule = await started.requester.schedule(
         "inbox",
@@ -375,7 +379,14 @@ async def test_asks_the_human_again_for_a_skill_whose_scopes_the_grant_lacks(
     inbox = construct_google([GMAIL])
     planner = construct_google([CALENDAR])
     plans = Skill(name="planner", description="Plans your week", connections=[planner])
-    started = await setup(inbox, skills=[construct_inbox_skill(inbox), plans])
+    read_token = construct_reader(inbox)
+    started = await setup(
+        inbox,
+        skills=[
+            with_run(construct_inbox_skill(inbox), read_token),
+            with_run(plans, read_token),
+        ],
+    )
     schedule = await schedule_inbox(started.requester)
     await inbox.callback(approve(await started.next()))
     google_api.respond({"access_token": "access-2", "scope": f"{GMAIL} {CALENDAR}"})
@@ -431,7 +442,7 @@ async def test_tells_the_requester_once_the_executor_revokes_a_grant_and_the_rel
 
         return None
 
-    started = await setup(on_task=perform)
+    started = await setup(run=perform)
     schedule = await schedule_inbox(started.requester)
     await started.google.callback(approve(await started.next()))
     task = await started.requester.propose("inbox", "Watch", skill="inbox")
@@ -459,7 +470,7 @@ async def test_tells_the_requester_once_the_executor_revokes_a_grant_and_the_rel
 async def test_fails_a_task_that_asks_for_credentials_its_skill_doesnt_declare() -> (
     None
 ):
-    started = await setup(on_task=lambda task, agent: task.credentials(GITHUB))
+    started = await setup(run=lambda task, agent: task.credentials(GITHUB))
 
     task = await propose_inbox(started.requester)
     await started.google.callback(approve(await started.next()))
@@ -491,9 +502,8 @@ def describe_access(
 
 async def run_with(source: ConnectedSource) -> str | None:
     """Runs a task of an "inbox" skill whose only connection is `source`, reporting what it can reach."""
-    started = await setup(
-        skills=[construct_inbox_skill(source)], on_task=describe_access(source)
-    )
+    skill = with_run(construct_inbox_skill(source), describe_access(source))
+    started = await setup(skills=[skill])
 
     task = await propose_inbox(started.requester)
 
@@ -522,7 +532,7 @@ async def test_refuses_the_account_of_a_provider_the_skill_doesnt_declare() -> N
 
         return account.id if account else None
 
-    started = await setup(skills=[construct_inbox_skill(vault)], on_task=read_account)
+    started = await setup(skills=[with_run(construct_inbox_skill(vault), read_account)])
 
     task = await propose_inbox(started.requester)
 
@@ -539,8 +549,11 @@ async def test_warns_about_the_link_by_default(
     await launch(
         "inbox",
         network=relay,
-        skills=[construct_inbox_skill(construct_google())],
-        on_task=lambda task, agent: "Done",
+        skills=[
+            with_run(
+                construct_inbox_skill(construct_google()), lambda task, agent: "Done"
+            )
+        ],
     )
 
     requester = await launch("alice", network=relay)

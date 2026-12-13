@@ -209,7 +209,7 @@ class SecretSource(CredentialSource):
     async def hand_over(
         self, from_holder: ConnectionHolder, to_holder: ConnectionHolder
     ) -> None:
-        """Does nothing, since the network itself moves a completed task's grant to the subscription the task starts."""
+        """Does nothing, since the network itself moves a completed task's grant to each schedule the task starts."""
 
     def watch(self, listener: ConnectionListener) -> Callable[[], None]:
         return lambda: None

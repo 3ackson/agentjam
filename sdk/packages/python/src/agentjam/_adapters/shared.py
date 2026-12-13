@@ -21,10 +21,16 @@ from agentjam._screening import (
     ScreenSettings,
     add_section,
 )
-from agentjam._tasks.incoming import current_task
+from agentjam._tasks.incoming import IncomingTask, current_task
 from agentjam._tools.network import pick_tools
 from agentjam._tools.shared import NetworkTool, ToolName
-from agentjam._types import Attachment, IncomingMessage, JsonObject, TaskRecap
+from agentjam._types import (
+    Attachment,
+    IncomingMessage,
+    JsonObject,
+    JsonSchema,
+    TaskRecap,
+)
 from agentjam._utils import encode_data
 
 if TYPE_CHECKING:
@@ -128,6 +134,9 @@ class AttachedText(Protocol):
 class TaskDetails(AttachedText, Protocol):
     @property
     def input(self) -> JsonObject | None: ...
+
+    @property
+    def output_schema(self) -> JsonSchema | None: ...
 
     @property
     def previous(self) -> TaskRecap | None: ...
@@ -325,6 +334,15 @@ async def construct_task_content(task: TaskDetails) -> ModelContent:
     if task.input is not None:
         add_section(context, "input", "Input", encode_data(task.input))
 
+    if task.output_schema is not None:
+        add_section(
+            context,
+            "output",
+            "Output",
+            "Your answer also becomes structured output matching this JSON Schema, so cover what it asks for:",
+            encode_data(task.output_schema),
+        )
+
     if task.attachments:
         listed = [{"fileId": file.id, "name": file.name} for file in task.attachments]
         add_section(
@@ -446,6 +464,18 @@ def get_network_tools(
         AgentJamError: If a name in `pick` isn't among the agent's tools.
     """
     return list(agent.tools) if pick is None else pick_tools(agent.tools, pick)
+
+
+def get_loop_tools(task: IncomingTask, agent: "Agent") -> list[NetworkTool]:
+    """Returns the tools an adapter's loop performing a task adds to its own: the network tools, then the task's.
+
+    Args:
+        task: The task the loop performs.
+        agent: The agent performing it.
+    Returns:
+        The tools, network tools first.
+    """
+    return [*agent.tools, *agent.get_task_tools(task)]
 
 
 def construct_adapter_screen(

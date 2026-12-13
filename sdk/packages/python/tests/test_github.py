@@ -38,7 +38,7 @@ from agentjam._types import (
 from agentjam._utils import resolve_value, spawn
 from agentjam._watermarks import MemoryWatermarkStore
 from agentjam.github import github_triggers, github_webhooks
-from tests.helpers import assert_events_parsed, drain, launch
+from tests.helpers import assert_events_parsed, drain, launch, with_run
 from tests.scripted_relay import ScriptedRelay
 from tests.sources import AccountSource
 from tests.webhooks import (
@@ -752,7 +752,7 @@ def construct_reviewer(
 
         return f"Reviewed {data.number if data else None}"
 
-    return ConnectOptions(skills=[review], on_task=perform)
+    return ConnectOptions(skills=[with_run(review, perform)])
 
 
 async def schedule_review(relay: Relay) -> tuple[Schedule, list[OutgoingTask]]:

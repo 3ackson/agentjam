@@ -11,9 +11,16 @@ from agentjam import (
     Skill,
     create,
 )
-from agentjam._agent_options import OnTask
 from agentjam._protocol import DrainDraft
-from tests.helpers import ManualRelay, launch, launched, list_texts, sleep
+from tests.helpers import (
+    ManualRelay,
+    Run,
+    launch,
+    launched,
+    list_texts,
+    sleep,
+    with_run,
+)
 
 TRANSLATE = Skill(name="translate", description="Translates a text", resumable=True)
 
@@ -33,13 +40,14 @@ async def read_text(task: OutgoingTask) -> str:
     return text
 
 
-async def connect_bob(network: Relay, on_task: OnTask) -> Agent:
+async def connect_bob(network: Relay, run: Run) -> Agent:
     """Connects another session of "bob", creating the agent if it doesn't exist yet."""
+    translate = with_run(TRANSLATE, run)
     handle = await create(
-        "bob", description="Bob", skills=[TRANSLATE], network=network, upsert=True
+        "bob", description="Bob", skills=[translate], network=network, upsert=True
     )
 
-    bob = await handle.connect(on_task=on_task)
+    bob = await handle.connect(skills=[translate])
     launched.append(bob)
 
     return bob

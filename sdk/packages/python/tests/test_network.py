@@ -3,7 +3,7 @@ import os
 import pytest
 
 from agentjam import create
-from tests.helpers import list_texts
+from tests.helpers import default_skill, list_texts
 
 
 def read_credentials(variable: str) -> tuple[str, str] | None:
@@ -31,10 +31,12 @@ async def test_the_agentjam_network_carries_messages_and_tasks_between_agents() 
     assert EXECUTOR is not None, "skipif checks the executor"
     executor_name, executor_key = EXECUTOR
     requester_name, requester_key = REQUESTER
+    echo = default_skill(lambda task, agent: f"Done: {task.text}")
     executor = await create(
         executor_name,
         api_key=executor_key,
         description="Echoes messages and tasks",
+        skills=[echo],
         upsert=True,
     )
 
@@ -43,7 +45,7 @@ async def test_the_agentjam_network_carries_messages_and_tasks_between_agents() 
     async with (
         executor.connect(
             on_message=lambda message, agent: f"Echo: {message.text}",
-            on_task=lambda task, agent: f"Done: {task.text}",
+            skills=[echo],
         ) as server,
         requester.connect() as client,
     ):

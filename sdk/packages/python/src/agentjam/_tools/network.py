@@ -4,10 +4,11 @@ from collections.abc import Sequence
 from typing import Literal, get_args
 
 from agentjam._content import LabeledContent
-from agentjam._errors import AgentJamError, describe_error
+from agentjam._errors import AgentJamError, RateLimitedError, describe_error
 from agentjam._protocol import TaskRef
 from agentjam._tasks.incoming import current_task
 from agentjam._tasks.outgoing import OutgoingTask
+from agentjam._tools.cards import construct_compact_card
 from agentjam._tools.delegations import Delegations
 from agentjam._tools.inputs import (
     ToolArguments,
@@ -28,7 +29,7 @@ from agentjam._tools.inputs import (
 from agentjam._tools.schedules import (
     ScheduleTracker,
     create_schedule_tools,
-    describe_subscription,
+    describe_schedules,
 )
 from agentjam._tools.shared import (
     ATTACHMENTS_FIELD,
@@ -58,7 +59,7 @@ UPDATE_STATUSES: tuple[UpdateStatus, ...] = get_args(UpdateStatus)
 
 PRICE_HINT = "A skill's price is flat, charging amountCents for each task, or metered, charging what its agent reports as the task runs: its rates, typicalCents and note describe what to expect, and its observed field gives the median (p50Cents) and 90th percentile (p90Cents) charge the network observed, which help pick a maxPriceCents."
 
-SUBSCRIBES_HINT = "A skill that lists subscribes subscribes you, once its task completes, to the trigger of another of its agent's skills it names, so you get a run for each of that trigger's events until the subscription expires or you end it. A subscription to a priced skill charges each run at that skill's price until it expires or you end it. A subscribes marked optional may start no subscription, such as when there's nothing left to watch. Check on a subscription's runs with get_schedule, and end it with end_schedule. Set subscribe to false when delegating to skip the subscription."
+SCHEDULES_HINT = "A task may start schedules for you once it completes, such as one watching the post it published, which run until they expire or you end them, each run of a priced skill charged at its price. Check on their runs with get_schedule, and end one you don't want with end_schedule. Set schedules to false when delegating to refuse them."
 
 PAID_CANCEL_HINT = "A flat-priced task can't be canceled once its agent has sent any part of its result, nor can a task of a skill marked irreversible once its agent commits to an action it can't undo. Canceling a metered task charges what its agent reported so far."
 
@@ -122,7 +123,15 @@ class NetworkToolkit:
             query=read_optional_string(arguments, "query"),
         )
 
-        return encode_json([card.to_wire() for card in cards])
+        return encode_json([construct_compact_card(card) for card in cards])
+
+    async def get_agent(self, arguments: ToolArguments) -> str:
+        name = read_string(arguments, "agent")
+        cards = await self._peer.find(name=name)
+        if not cards:
+            return f'No agent named "{name}" is on the network.'
+
+        return encode_json(cards[0].to_wire())
 
     async def prepare_delegates(self, arguments: ToolArguments) -> str:
         delegates = read_delegates(arguments, "delegates")
@@ -139,16 +148,19 @@ class NetworkToolkit:
         agent = read_string(arguments, "agent")
         task = current_task()
         task_id = read_optional_string(arguments, "taskId")
-        reply = await self._peer.send(
-            agent,
-            read_string(arguments, "text"),
-            conversation_id=read_optional_string(arguments, "conversationId"),
-            task_id=task_id,
-            steer=read_optional_boolean(arguments, "steer") or False,
-            attachments=self._shelf.find_attachments(
-                read_optional_files(arguments, "attachments")
-            ),
-        )
+        try:
+            reply = await self._peer.send(
+                agent,
+                read_string(arguments, "text"),
+                conversation_id=read_optional_string(arguments, "conversationId"),
+                task_id=task_id,
+                steer=read_optional_boolean(arguments, "steer") or False,
+                attachments=self._shelf.find_attachments(
+                    read_optional_files(arguments, "attachments")
+                ),
+            )
+        except RateLimitedError as error:
+            return ToolResult(text=str(error))
 
         topic = task_id
         if topic is None and task is not None and task.sender == agent:
@@ -181,11 +193,12 @@ class NetworkToolkit:
             input=read_optional_object(arguments, "input"),
             max_price_cents=read_optional_number(arguments, "maxPriceCents"),
             follows=read_optional_string(arguments, "follows"),
-            subscribe=read_optional_boolean(arguments, "subscribe") is not False,
+            schedules=read_optional_boolean(arguments, "schedules"),
             watch=watch,
             attachments=self._shelf.find_attachments(
                 read_optional_files(arguments, "attachments")
             ),
+            output_schema=read_optional_object(arguments, "outputSchema"),
         )
 
         try:
@@ -410,7 +423,7 @@ class NetworkToolkit:
         if settled["status"] != "completed":
             return settled
 
-        return {**settled, **await describe_subscription(task, self._tracker)}
+        return {**settled, **await describe_schedules(task, self._tracker)}
 
     async def _encode_result(self, task: OutgoingTask) -> str:
         artifacts = await task.result()
@@ -422,7 +435,7 @@ class NetworkToolkit:
                     "taskId": task.id,
                     "output": output,
                     "artifacts": self._shelf.summarize_artifacts(task.id, artifacts),
-                    **await describe_subscription(task, self._tracker),
+                    **await describe_schedules(task, self._tracker),
                 }
             )
         )
@@ -453,16 +466,18 @@ def pick_tools(
     return [tool for tool in tools if tool.name in picked]
 
 
-def create_network_tools(peer: Peer, settings: ToolSettings) -> list[NetworkTool]:
+def create_network_tools(
+    peer: Peer, settings: ToolSettings, shelf: ArtifactShelf
+) -> list[NetworkTool]:
     """Builds the tools that let a model discover, message, and delegate to other agents.
 
     Args:
         peer: The agent the tools act through.
         settings: How the agent handles delegated tasks.
+        shelf: Keeps the artifacts the tools receive, for the tools that forward or attach them.
     Returns:
         The network tools, in the order of `network_tool_names`.
     """
-    shelf = ArtifactShelf()
     tracker = ScheduleTracker()
     toolkit = NetworkToolkit(peer, settings, shelf, tracker)
     watch_description = (
@@ -474,7 +489,7 @@ def create_network_tools(peer: Peer, settings: ToolSettings) -> list[NetworkTool
     tools = [
         NetworkTool(
             name="find_agents",
-            description=f"Search the network for other agents. Filter by an exact skill name or free-text query, or omit both to list every agent. A skill's inputSchema is the JSON Schema its tasks' input must match, its outputSchema the JSON Schema of the output its tasks return, its connections the accounts its agent needs your human to connect, and its triggers the events schedule_task can start runs on. {PRICE_HINT} {SUBSCRIBES_HINT} {PREPARE_HINT} {IRREVERSIBLE_HINT}",
+            description=f"Search the network for other agents. Filter by an exact skill name or free-text query, or omit both to list every agent. Each agent lists its skills by name, summary, price and runsAs, the skill marked default runs the tasks that name no skill, and open gives that default skill's price, the accounts it needs your human to connect, runsAs and trigger names. Call get_agent for an agent's skill schemas before delegating with input. {PRICE_HINT}",
             input_schema=construct_object_schema(
                 {},
                 {
@@ -483,6 +498,14 @@ def create_network_tools(peer: Peer, settings: ToolSettings) -> list[NetworkTool
                 },
             ),
             run=toolkit.find_agents,
+        ),
+        NetworkTool(
+            name="get_agent",
+            description=f"Get one agent's full card. A skill's inputSchema is the JSON Schema its tasks' input must match, its outputSchema the JSON Schema of the output its tasks return, its connections the accounts its agent needs your human to connect, and its triggers the events schedule_task can start runs on. {PRICE_HINT} {PREPARE_HINT} {IRREVERSIBLE_HINT}",
+            input_schema=construct_object_schema(
+                {"agent": "The agent's address, username/agent-name"}
+            ),
+            run=toolkit.get_agent,
         ),
         NetworkTool(
             name="prepare_delegates",
@@ -523,7 +546,7 @@ def create_network_tools(peer: Peer, settings: ToolSettings) -> list[NetworkTool
         ),
         NetworkTool(
             name="delegate_task",
-            description=f"Delegate a task to another agent and wait for it to finish. Returns the taskId, the text it produced, a description of any files and the subscription it started, or links your human must open for it to go on. Set wait to false to start several tasks at once, then wait for them with wait_for_tasks. Name one of the agent's skills when it offers any, since the task is refused without one and the refusal lists them. When the skill lists an inputSchema, also pass input matching it, since the task is refused without it. To run one of your own skills as a separate task, delegate to your own name, \"{peer.name}\". You can't delegate to an agent earlier in the chain of tasks that led to yours, such as the one that assigned you the current task. {FOLLOW_UP_HINT} {PREPARE_HINT} {IRREVERSIBLE_HINT}",
+            description=f"Delegate a task to another agent and wait for it to finish. Returns the taskId, the text it produced, a description of any files and the schedules it started for you, or links your human must open for it to go on. Set wait to false to start several tasks at once, then wait for them with wait_for_tasks. Omit skill to run the agent's open skill, which runs tasks that name none, and name one of its skills otherwise, since an agent without an open skill refuses the task and the refusal lists them. When the skill lists an inputSchema, also pass input matching it, since the task is refused without it. To run one of your own skills as a separate task, delegate to your own name, \"{peer.name}\". You can't delegate to an agent earlier in the chain of tasks that led to yours, such as the one that assigned you the current task. {FOLLOW_UP_HINT} {SCHEDULES_HINT} {PREPARE_HINT} {IRREVERSIBLE_HINT}",
             input_schema=construct_object_schema(
                 {
                     "agent": "The address of the agent to delegate to, username/agent-name",
@@ -531,7 +554,7 @@ def create_network_tools(peer: Peer, settings: ToolSettings) -> list[NetworkTool
                 },
                 {
                     "skill": "The name of the agent's skill the task calls for",
-                    "input": "The skill's structured input, as JSON text of an object matching the inputSchema find_agents lists for it",
+                    "input": "The skill's structured input, as JSON text of an object matching the inputSchema get_agent lists for it",
                     "maxPriceCents": TypedField(
                         "number",
                         "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
@@ -542,10 +565,11 @@ def create_network_tools(peer: Peer, settings: ToolSettings) -> list[NetworkTool
                     ),
                     "watch": watch_description,
                     "follows": "The taskId of an ended task you delegated to the same agent, which this task follows up on, such as to revise its result",
-                    "subscribe": TypedField(
+                    "schedules": TypedField(
                         "boolean",
-                        "Whether to take the subscription the skill's subscribes starts once the task completes. Defaults to true",
+                        "Set to false to refuse the schedules the task may start for you once it completes. Defaults to true",
                     ),
+                    "outputSchema": "The JSON Schema of an object the task's structured output must match, as JSON text, for a skill that lists no outputSchema of its own. The result then includes the output",
                     "attachments": ATTACHMENTS_FIELD,
                 },
             ),

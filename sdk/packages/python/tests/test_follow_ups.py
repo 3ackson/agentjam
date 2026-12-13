@@ -51,11 +51,13 @@ from agentjam._protocol import (
 from agentjam._types import RecappedText
 from tests.helpers import (
     ManualRelay,
+    default_skill,
     deliver_soon,
     flush,
     launch,
     take_first,
     wait_until,
+    with_run,
 )
 from tests.scripted_relay import ScriptedRelay
 
@@ -103,7 +105,10 @@ async def connect_writer() -> Writing:
         ]
 
     writer = await launch(
-        "writer", network=network, skills=[DRAFT], on_proposal=approve, on_task=write
+        "writer",
+        network=network,
+        skills=[with_run(DRAFT, write)],
+        on_proposal=approve,
     )
 
     alice = await launch("alice", network=network)
@@ -244,7 +249,7 @@ async def test_follow_ups_from_a_memory_relay_merge_the_input_fields_they_name_o
         return "Post"
 
     styled = Skill(name="draft", description="Draft a post", input=StyledTopic)
-    await launch("writer", network=network, skills=[styled], on_task=write)
+    await launch("writer", network=network, skills=[with_run(styled, write)])
     alice = await launch("alice", network=network)
 
     first = await alice.propose(
@@ -367,7 +372,7 @@ async def recap_from_memory_relay(output: TaskOutput, *, updates: int = 0) -> Ta
 
         return output
 
-    await launch("writer", network=network, skills=[DRAFT], on_task=write)
+    await launch("writer", network=network, skills=[with_run(DRAFT, write)])
     alice = await launch("alice", network=network)
 
     first = await alice.propose("writer", "Draft a post", skill="draft", input=topic)
@@ -433,7 +438,7 @@ async def test_recaps_from_a_memory_relay_keep_each_keyed_updates_latest_revisio
 
         return "Post"
 
-    await launch("writer", network=network, skills=[DRAFT], on_task=write)
+    await launch("writer", network=network, skills=[with_run(DRAFT, write)])
     alice = await launch("alice", network=network)
 
     first = await alice.propose("writer", "Draft a post", skill="draft", input=topic)
@@ -535,7 +540,7 @@ async def test_recapped_texts_cut_short_fail_read_when_the_relay_cant_read_texts
 
         return "Shorter"
 
-    await launch("writer", network=relay, on_task=shorten)
+    await launch("writer", network=relay, skills=[default_skill(shorten)])
     cut = RecappedArtifactRef(
         artifact_id="post", kind="text", text="Pos", length=6, truncated=True
     )
@@ -576,7 +581,7 @@ async def test_messages_about_a_task_carry_the_relays_recap_of_it_to_its_executo
     await launch(
         "writer",
         network=network,
-        on_task=lambda task, agent: "Post",
+        skills=[default_skill(lambda task, agent: "Post")],
         on_message=note,
     )
     alice = await launch("alice", network=network)
@@ -788,8 +793,12 @@ async def test_schedule_follow_ups_are_prepared_by_the_schedules_executor() -> N
     await launch(
         "scanner",
         network=relay,
-        skills=[Skill(name="scan", description="Scans a repo")],
-        on_task=lambda task, agent: "No bugs",
+        skills=[
+            with_run(
+                Skill(name="scan", description="Scans a repo"),
+                lambda task, agent: "No bugs",
+            )
+        ],
     )
 
     deliver_soon(

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from agents import Agent as OpenAIAgent
 from agents import function_tool
 
-from agentjam import Agent, IncomingTask, MemoryRelay, Skill, create
+from agentjam import IncomingTask, MemoryRelay, Skill, SkillContext, create
 from agentjam.openai_agents import from_openai_agents
 
 
@@ -19,7 +19,7 @@ def local_time(timezone: str) -> str:
     return datetime.now(ZoneInfo(timezone)).strftime("%I:%M %p")
 
 
-def forecast(task: IncomingTask, agent: Agent) -> str:
+def forecast(task: IncomingTask, context: SkillContext) -> str:
     return f"Forecast for {task.text}: light rain, 14°C"
 
 
@@ -29,10 +29,16 @@ async def main() -> None:
     weather = await create(
         "weather",
         description="Reports the current weather for a city",
-        skills=[Skill(name="forecast", description="Current weather for a city")],
+        skills=[
+            Skill(
+                name="forecast",
+                description="Current weather for a city",
+                perform=forecast,
+            )
+        ],
         network=network,
     )
-    await weather.connect(on_task=forecast)
+    await weather.connect()
 
     concierge = OpenAIAgent[None](
         name="concierge",
@@ -41,10 +47,14 @@ async def main() -> None:
         model="gpt-5.5",
         tools=[local_time],
     )
+    model = from_openai_agents(concierge)
     concierge_handle = await create(
-        "concierge", description="Plans days for travelers", network=network
+        "concierge",
+        description="Plans days for travelers",
+        skills=[model.open_skill(description="Plans a traveler's day")],
+        network=network,
     )
-    await concierge_handle.connect(**from_openai_agents(concierge))
+    await concierge_handle.connect(**model.handlers)
 
     requester = await create("alice", network=network)
     alice = await requester.connect()

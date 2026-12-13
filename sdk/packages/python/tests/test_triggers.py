@@ -64,12 +64,15 @@ from tests.helpers import (
     ExtendedConnection,
     FakeClock,
     ManualRelay,
+    Run,
+    default_skill,
     drain,
     forever,
     launch,
     launched,
     list_texts,
     settle,
+    with_run,
 )
 from tests.scripted_relay import ScriptedRelay
 from tests.sources import ConnectedSource
@@ -139,12 +142,15 @@ class Mailbox:
 
 
 def construct_triage(trigger: Trigger, price: Price | None = None) -> Skill[Any, Any]:
-    return Skill(
+    """Returns a "triage" skill fired by `trigger` that reports each run."""
+    triage = Skill(
         name="triage",
         description="Triages email",
         triggers={"new-email": trigger},
         price=price,
     )
+
+    return with_run(triage, report)
 
 
 @dataclass
@@ -169,14 +175,16 @@ class Triaging:
 
 
 async def connect_inbox(
-    inbox: ConnectOptions | None = None, box: Mailbox | None = None
+    inbox: ConnectOptions | None = None,
+    box: Mailbox | None = None,
+    *,
+    run: Run = report,
 ) -> Triaging:
-    """Connects an "inbox" executor with the mailbox trigger, and an "alice" to schedule it."""
+    """Connects an "inbox" executor whose skill has the mailbox trigger and runs with `run`, and an "alice" to schedule it."""
     relay = ScriptedRelay()
     box = Mailbox() if box is None else box
     options: ConnectOptions = {
-        "skills": [construct_triage(box.trigger)],
-        "on_task": report,
+        "skills": [with_run(construct_triage(box.trigger), run)],
         **(inbox or {}),
     }
     executor = await launch("inbox", network=relay, **options)
@@ -206,7 +214,7 @@ def follow(schedule: Schedule) -> list[OutgoingTask]:
 
 
 class Executed:
-    """An `on_task` that reports each task, keeping the tasks it ran."""
+    """A run that reports each task, keeping the tasks it ran."""
 
     def __init__(self) -> None:
         self.tasks: list[IncomingTask] = []
@@ -273,7 +281,7 @@ async def test_start_the_trigger_with_the_requesters_input() -> None:
 
 async def test_run_once_per_fired_event_which_both_agents_see() -> None:
     executed = Executed()
-    triaging = await connect_inbox({"on_task": executed})
+    triaging = await connect_inbox(run=executed)
 
     schedule = await triaging.schedule_triage()
     runs = follow(schedule)
@@ -299,7 +307,7 @@ async def test_run_once_per_fired_event_which_both_agents_see() -> None:
 
 async def test_hand_an_events_data_to_the_executor_alone() -> None:
     executed = Executed()
-    triaging = await connect_inbox({"on_task": executed})
+    triaging = await connect_inbox(run=executed)
 
     schedule = await triaging.schedule_triage()
     runs = follow(schedule)
@@ -328,7 +336,7 @@ async def test_let_runs_overlap_unlike_cron_schedules() -> None:
 
         return report(task, agent)
 
-    triaging = await connect_inbox({"on_task": run})
+    triaging = await connect_inbox(run=run)
 
     schedule = await triaging.schedule_triage()
     await settle()
@@ -342,7 +350,7 @@ async def test_let_runs_overlap_unlike_cron_schedules() -> None:
 
 async def test_stop_the_trigger_once_the_requester_ends_the_schedule() -> None:
     executed = Executed()
-    triaging = await connect_inbox({"on_task": executed})
+    triaging = await connect_inbox(run=executed)
 
     schedule = await triaging.schedule_triage()
     await settle()
@@ -545,7 +553,7 @@ async def test_event_keys_start_a_run_of_the_subscribed_schedule_once_per_event(
     None
 ):
     executed = Executed()
-    triaging = await connect_inbox({"on_task": executed}, Mailbox(list_sender_keys))
+    triaging = await connect_inbox(box=Mailbox(list_sender_keys), run=executed)
     executor = triaging.executor
 
     schedule = await triaging.schedule_triage()
@@ -608,7 +616,7 @@ async def test_event_keys_run_events_another_session_of_the_executor_dispatches(
 
 async def test_event_keys_dont_run_once_the_schedule_ends() -> None:
     executed = Executed()
-    triaging = await connect_inbox({"on_task": executed}, Mailbox(list_sender_keys))
+    triaging = await connect_inbox(box=Mailbox(list_sender_keys), run=executed)
 
     schedule = await triaging.schedule_triage()
     await settle()
@@ -904,7 +912,7 @@ async def test_listed_trigger_schedules_arent_requested_by_agents_without_trigge
 
     relay = ManualRelay(list_triggers)
 
-    await launch("inbox", network=relay, on_task=report)
+    await launch("inbox", network=relay, skills=[default_skill(report)])
 
     assert calls == 0
 
@@ -914,9 +922,7 @@ async def test_started_trigger_schedules_start_once_the_relay_says_theyre_active
 ):
     box = Mailbox()
     relay = ManualRelay()
-    await launch(
-        "inbox", network=relay, skills=[construct_triage(box.trigger)], on_task=report
-    )
+    await launch("inbox", network=relay, skills=[construct_triage(box.trigger)])
 
     await relay.deliver(
         ProposeEnvelope(
@@ -991,7 +997,7 @@ async def watch_grafana(stop: TriggerStop, inbox: ConnectOptions) -> Watching:
 
     watching = dataclasses.replace(Mailbox().trigger, on_schedule_active=watch)
     triage = dataclasses.replace(construct_triage(watching), connections=[GRAFANA])
-    options: ConnectOptions = {"skills": [triage], "on_task": report, **inbox}
+    options: ConnectOptions = {"skills": [triage], **inbox}
     await launch("inbox", network=relay, **options)
 
     requester = await launch("alice", network=relay)
@@ -1081,7 +1087,12 @@ async def test_trigger_stops_get_closing_once_an_unrelieved_draining_session_clo
 async def test_failed_trigger_fires_are_reported_to_on_error_with_the_event() -> None:
     relay = ManualRelay()
     errors: list[Exception] = []
-    await launch("inbox", network=relay, on_task=report, on_error=errors.append)
+    await launch(
+        "inbox",
+        network=relay,
+        skills=[default_skill(report)],
+        on_error=errors.append,
+    )
 
     await relay.deliver(
         TriggerFailedEnvelope(
@@ -1132,8 +1143,7 @@ async def test_trigger_declarations_are_checked_by_the_default_on_proposal() -> 
     await launch(
         "inbox",
         network=relay,
-        skills=[Skill(name="triage", description="Triages email")],
-        on_task=report,
+        skills=[with_run(Skill(name="triage", description="Triages email"), report)],
     )
 
     await relay.deliver(

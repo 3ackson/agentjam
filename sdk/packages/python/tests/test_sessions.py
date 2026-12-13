@@ -21,6 +21,7 @@ from agentjam._protocol import (
 from agentjam._utils import create_id
 from tests.helpers import (
     ManualRelay,
+    default_skill,
     deliver_soon,
     flush,
     forever,
@@ -48,7 +49,9 @@ async def start_busy_alice() -> BusyAlice:
         started.set_result(task)
         await forever()
 
-    alice = await launch("alice", network=relay, on_error=errors.append, on_task=hold)
+    alice = await launch(
+        "alice", network=relay, on_error=errors.append, skills=[default_skill(hold)]
+    )
 
     proposal = asyncio.create_task(alice.propose("bob", "Report"))
     await wait_until(lambda: len(relay.sent) == 1)

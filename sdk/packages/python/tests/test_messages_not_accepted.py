@@ -14,7 +14,7 @@ from agentjam import (
     MessagesNotAcceptedError,
 )
 from agentjam._protocol import ErrorEnvelope, ReplyFailure
-from tests.helpers import ManualRelay, flush, launch, list_texts
+from tests.helpers import ManualRelay, default_skill, flush, launch, list_texts
 
 REFUSAL = '"alice" doesn\'t take messages, so propose a task to it instead'
 
@@ -33,7 +33,7 @@ async def ask_alice(
         except Exception as error:
             answer.set_result(error)
 
-    await launch("writer", network=network, on_task=write)
+    await launch("writer", network=network, skills=[default_skill(write)])
     alice = await launch("alice", network=network)
 
     return alice, answer
@@ -100,11 +100,11 @@ async def test_an_agent_without_on_message_refuses_questions_passed_up_a_chain_t
         delegated = await agent.propose("translator", task.text)
         await delegated.result()
 
-    await launch("translator", network=network, on_task=translate)
+    await launch("translator", network=network, skills=[default_skill(translate)])
     await launch(
         "planner",
         network=network,
-        on_task=plan,
+        skills=[default_skill(plan)],
         on_message=lambda message, agent: "Ask alice",
     )
     alice = await launch("alice", network=network)
@@ -132,8 +132,8 @@ async def test_send_with_default_falls_back_once_a_question_is_passed_up_a_chain
 
         return next(iter(list_texts(await delegated.result())), "")
 
-    await launch("translator", network=network, on_task=translate)
-    await launch("planner", network=network, on_task=plan)
+    await launch("translator", network=network, skills=[default_skill(translate)])
+    await launch("planner", network=network, skills=[default_skill(plan)])
     alice = await launch("alice", network=network)
 
     task = await alice.propose("planner", "Translate this")
@@ -177,7 +177,7 @@ async def test_an_agent_without_on_message_refuses_steering_even_with_its_inbox_
         opened.set()
         await asyncio.Event().wait()
 
-    await launch("painter", network=network, on_task=paint)
+    await launch("painter", network=network, skills=[default_skill(paint)])
     alice = await launch("alice", network=network)
 
     task = await alice.propose("painter", "Paint the logo")

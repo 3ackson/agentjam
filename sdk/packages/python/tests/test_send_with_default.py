@@ -11,7 +11,7 @@ from agentjam import (
     MessageReply,
     TaskCanceledError,
 )
-from tests.helpers import launch
+from tests.helpers import default_skill, launch
 
 Ask = Callable[[IncomingTask], Awaitable[MessageReply | str]]
 
@@ -49,7 +49,7 @@ async def ask_alice(
             answer.set_result(error)
             raise
 
-    await launch("writer", network=network, on_task=write)
+    await launch("writer", network=network, skills=[default_skill(write)])
     alice = await launch("alice", network=network, on_message=on_message)
 
     return alice, answer
@@ -119,8 +119,8 @@ async def test_returns_the_fallback_once_a_question_passed_up_the_chain_finds_th
     async def plan(task: IncomingTask, agent: Agent) -> None:
         await (await agent.propose("translator", task.text)).result()
 
-    await launch("translator", network=network, on_task=translate)
-    await launch("planner", network=network, on_task=plan)
+    await launch("translator", network=network, skills=[default_skill(translate)])
+    await launch("planner", network=network, skills=[default_skill(plan)])
     alice = await launch("alice", network=network)
 
     await alice.propose("planner", "Translate this")

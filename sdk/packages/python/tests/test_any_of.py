@@ -39,7 +39,13 @@ from agentjam._oauth_callbacks import receive_oauth_callback
 from agentjam.google import google_connection
 from agentjam.microsoft import microsoft_connection
 from tests.bound_grants import BoundGrants
-from tests.helpers import construct_id_token, launch, list_texts, wait_until
+from tests.helpers import (
+    construct_id_token,
+    launch,
+    list_texts,
+    wait_until,
+    with_run,
+)
 from tests.scripted_relay import ScriptedRelay
 from tests.sources import ConnectedSource
 
@@ -200,13 +206,15 @@ async def launch_inbox(network: Relay | None = None) -> Inbox:
         "inbox",
         network=relay,
         skills=[
-            Skill(
-                name="triage",
-                description="Triages your email",
-                connections=[started.email],
+            with_run(
+                Skill(
+                    name="triage",
+                    description="Triages your email",
+                    connections=[started.email],
+                ),
+                perform,
             )
         ],
-        on_task=perform,
     )
     requester = await launch(
         "alice",

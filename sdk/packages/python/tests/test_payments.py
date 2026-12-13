@@ -44,7 +44,7 @@ from agentjam.mpp import (
     stablecoin_payments,
     stripe_payments,
 )
-from tests.helpers import card, launched
+from tests.helpers import card, launched, with_run
 from tests.payment_gateway import FakePaymentGateway, Reload, TopUp
 from tests.transport import FakeTransport, JsonObject
 
@@ -203,7 +203,7 @@ def relays(transport: FakeTransport, gateway: FakePaymentGateway) -> Relays:
 @pytest.fixture(autouse=True)
 async def bob(relays: Relays) -> Agent:
     agent = await connect(
-        "bob", skills=[PAINT], network=relays("bob", None), on_task=paint
+        "bob", skills=[with_run(PAINT, paint)], network=relays("bob", None)
     )
     launched.append(agent)
 

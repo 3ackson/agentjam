@@ -88,6 +88,7 @@ message = IncomingMessage(
 class Task:
     text: str
     input: JsonObject | None = None
+    output_schema: JsonObject | None = None
     previous: TaskRecap | None = None
     attachments: Sequence[Attachment] = field(default_factory=list)
 
@@ -256,6 +257,20 @@ async def test_adds_the_tasks_input_and_a_recap_of_the_task_it_follows_up_on() -
     )
     assert json.loads(data) == recap_data
     assert len(content.files) == 1
+
+
+async def test_tells_the_model_its_answer_becomes_the_structured_output_a_schema_describes() -> (
+    None
+):
+    schema = {"type": "object", "properties": {"title": {"type": "string"}}}
+
+    content = await construct_task_content(Task(text="Name it", output_schema=schema))
+
+    assert read_section(content.text, "output") == [
+        "# Output",
+        "Your answer also becomes structured output matching this JSON Schema, so cover what it asks for:",
+        '{"type":"object","properties":{"title":{"type":"string"}}}',
+    ]
 
 
 async def test_escapes_angle_brackets_in_the_tasks_input() -> None:

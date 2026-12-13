@@ -16,7 +16,7 @@ from agentjam import (
     Verdict,
     accept,
 )
-from tests.helpers import serve, wait_until
+from tests.helpers import default_skill, serve, wait_until
 
 EXPIRED = AgentDeclinedError("The offer expired")
 
@@ -61,7 +61,10 @@ async def test_consider_raising_it_rejects_the_proposal() -> None:
 async def test_on_proposal_raising_it_rejects_the_proposal() -> None:
     alice = await serve(
         "agent",
-        {"on_proposal": consider_booking, "on_task": lambda task, agent: "booked"},
+        {
+            "on_proposal": consider_booking,
+            "skills": [default_skill(lambda task, agent: "booked")],
+        },
     )
 
     with pytest.raises(TaskRejectedError) as raised:
@@ -112,7 +115,7 @@ async def test_it_is_an_ordinary_error_anywhere_else() -> None:
     alice = await serve(
         "agent",
         {
-            "on_task": lambda task, agent: "booked",
+            "skills": [default_skill(lambda task, agent: "booked")],
             "on_task_ended": lambda task, context, ending: confirm_offer(),
             "on_error": errors.append,
         },

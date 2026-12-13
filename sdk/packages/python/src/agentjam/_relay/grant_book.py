@@ -220,12 +220,12 @@ class GrantBook:
         self._links: dict[tuple[str, str], Link] = {}
         self._grants: list[Grant] = []
         self._inherited: dict[tuple[str, str], str] = {}
-        """The principal of each subscription a completed task handed its grants to, which the relay knows no chain of."""
+        """The principal of each schedule a completed task handed its grants to, which the relay knows no chain of."""
 
     def hand_over(
         self, from_holder: ConnectionHolder, to_holder: ConnectionHolder
     ) -> None:
-        """Lets `to_holder` hold every grant `from_holder` holds, as a subscription keeps its task's accounts."""
+        """Lets `to_holder` hold every grant `from_holder` holds, as a schedule a task started keeps the task's accounts."""
         for grant in self._grants:
             if any(is_same_holder(held, from_holder) for held in grant.holders):
                 grant.holders = add_holders(grant.holders, [to_holder])

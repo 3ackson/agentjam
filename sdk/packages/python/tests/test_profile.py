@@ -13,7 +13,6 @@ from agentjam import (
     ConnectionCard,
     CredentialChannel,
     IncomingMessage,
-    IncomingTask,
     MemoryRelay,
     ProfileUpdate,
     SessionEvents,
@@ -278,9 +277,10 @@ class TestCreate:
                     description="A new email", config={}, on_schedule_active=activate
                 )
             },
+            perform=lambda task, context: "Triaged",
         )
         handle = await create("inbox", network=network, skills=[triage])
-        launched.append(await handle.connect(on_task=lambda task, agent: "Triaged"))
+        launched.append(await handle.connect())
         alice = await launch("alice", network=network)
 
         await alice.schedule(
@@ -362,6 +362,13 @@ class TestConnect:
                     name="triage", connections=[construct_connection("slack", [])]
                 ),
             ),
+            (
+                'slack connection on its "triage" skill',
+                SkillHandler[Any, Any](
+                    name="triage",
+                    optional_connections=[construct_connection("slack", [])],
+                ),
+            ),
         ],
     )
     async def test_refuses_handlers_for_a_part_the_agent_doesnt_have(
@@ -431,26 +438,6 @@ class TestConnect:
 
         async with connect("scribe", network=network, skills=[handler]) as agent:
             assert agent.card.skills[0].input_schema == SUMMARIZE_SCHEMA
-
-    async def test_handles_proposals_for_stored_skills_it_has_no_handlers_for(
-        self,
-    ) -> None:
-        network = MemoryRelay()
-        await create("translator", network=network, skills=[TRANSLATE])
-
-        def translate(task: IncomingTask, agent: Agent) -> str:
-            return f"Translated: {task.text}"
-
-        launched.append(await connect("translator", network=network, on_task=translate))
-        alice = await launch("alice", network=network)
-
-        task = await alice.propose("translator", "Hola", skill="translate")
-
-        [artifact] = await task.result()
-        assert (artifact.type, getattr(artifact, "text", None)) == (
-            "text",
-            "Translated: Hola",
-        )
 
     async def test_knows_its_name_before_it_handles_envelopes_delivered_as_it_connects(
         self,

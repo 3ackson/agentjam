@@ -12,10 +12,9 @@ from agentjam._errors import (
     AgentNotFoundError,
     InvalidInputError,
     MessagesNotAcceptedError,
-    SkillRequiredError,
 )
 from agentjam._files import File, StreamedFile, UploadSource, read_range
-from agentjam._inputs import input_problem
+from agentjam._inputs import config_problem, find_schema_problem, input_problem
 from agentjam._protocol import (
     AcceptEnvelope,
     ActionsEnvelope,
@@ -48,9 +47,11 @@ from agentjam._protocol import (
     RejectEnvelope,
     ReplyEnvelope,
     RequireEnvelope,
+    ScheduledEnvelope,
     ScheduleEndEnvelope,
     ScheduleHandoverEnvelope,
     ScheduleStartEnvelope,
+    ScheduleTaskDraft,
     TaskFileRef,
     TaskRecapRef,
     TaskRef,
@@ -73,6 +74,7 @@ from agentjam._relay.chains import ChainBook
 from agentjam._relay.grant_book import GrantBook, RevocationNotice
 from agentjam._relay.grants import OAuthChannel
 from agentjam._relay.history import TaskHistory
+from agentjam._relay.limits import MessageLimiter, MessageLimits
 from agentjam._relay.resumes import ResumeLedger, Started
 from agentjam._relay.revisions import RevisionLedger
 from agentjam._relay.schedules import ScheduleBook
@@ -83,14 +85,18 @@ from agentjam._relay.sessions import (
     conversation_key,
     request_key,
 )
-from agentjam._relay.subscriptions import StartedSubscription, SubscriptionBook
+from agentjam._relay.started_schedules import (
+    PendingSchedule,
+    StartedScheduleBook,
+    construct_proposal,
+)
 from agentjam._relay.texts import TextLedger
 from agentjam._relay.uploads import DEFAULT_MIME_TYPE
 from agentjam._signals import Signal
 from agentjam._skill_checks import (
     assert_skill_cards,
-    describe_missing_skill,
     find_proposal_problem,
+    find_proposed_skill,
     list_offered_files,
     list_visible_skills,
 )
@@ -118,11 +124,26 @@ def is_matching_card(card: AgentCard, query: AgentQuery) -> bool:
         words += [skill.name, skill.description]
 
     text = " ".join(words).lower()
+    is_named = not query.name or card.name == query.name
     is_skilled = not query.skill or any(
         skill.name == query.skill for skill in card.skills
     )
 
-    return is_skilled and (not query.query or query.query.lower() in text)
+    return is_named and is_skilled and (not query.query or query.query.lower() in text)
+
+
+def find_config_problem(card: AgentCard, proposal: ProposeEnvelope) -> str | None:
+    skill = next((each for each in card.skills if each.name == proposal.skill), None)
+    choice = proposal.trigger
+    triggers = [] if skill is None else skill.triggers or []
+    trigger = next(
+        (each for each in triggers if choice is not None and each.name == choice.name),
+        None,
+    )
+    if trigger is None or choice is None:
+        return None
+
+    return config_problem(trigger, choice.config)
 
 
 def construct_file_key(kind: str, id: str) -> str:
@@ -155,22 +176,42 @@ def reuse_input(proposal: ProposeEnvelope) -> ProposeEnvelope:
     )
 
 
+def resolve_skill(card: AgentCard, proposal: ProposeEnvelope) -> ProposeEnvelope:
+    """Stamps the default skill onto a proposal naming none, with the empty input it reads when it has an input schema.
+
+    Raises:
+        SkillRequiredError: If it names no skill and the agent has no default skill.
+    """
+    offered = list_visible_skills(card, proposal.sender)
+    skill = find_proposed_skill(card.name, offered, proposal.skill)
+    if skill is None or proposal.skill is not None:
+        return proposal
+
+    empty = proposal.input is None and skill.input_schema is not None
+
+    return proposal.model_copy(
+        update={"skill": skill.name, "input": {} if empty else proposal.input}
+    )
+
+
 def assert_proposable(card: AgentCard, proposal: ProposeEnvelope) -> None:
     """Raises what the network fails a proposal with before its executor sees it, which never fails a preparation.
 
     Raises:
-        SkillRequiredError: If it names no skill of an agent that charges for any of them.
-        InvalidInputError: If its input doesn't suit its skill's input schema.
+        AgentJamError: If it sets an output schema for a skill with its own.
+        InvalidInputError: If its input doesn't suit its skill's input schema, or its output schema isn't a JSON Schema
+            of an object.
     """
     if proposal.prepare:
         return
 
     skills = list_visible_skills(card, proposal.sender)
-    if proposal.skill is None and any(skill.price is not None for skill in skills):
-        raise SkillRequiredError(card.name, describe_missing_skill(card.name, skills))
-
     skill = next((skill for skill in skills if skill.name == proposal.skill), None)
-    problem = input_problem(proposal.input, skill)
+    requested = proposal.output_schema
+    if requested is not None and skill is not None and skill.output_schema is not None:
+        raise AgentJamError(f'The "{skill.name}" skill has its own output schema')
+
+    problem = input_problem(proposal.input, skill) or find_schema_problem(requested)
     if problem is not None:
         raise InvalidInputError(card.name, problem)
 
@@ -193,11 +234,14 @@ class MemoryRelay:
     task whose executor's session drains or closes moves to the executor's next session, as on the network. Uploads
     stay in memory and reach their recipients as data URLs, as do the received files agents forward, and secret
     connections reach the stubs in `secrets`. Schedules run on their cron or trigger until either agent has no
-    session left, as do the subscriptions completed tasks start, and the actions of a delegated task are copied up its
+    session left, as do the schedules completed tasks start, and the actions of a delegated task are copied up its
     chain. OAuth connections keep their grants in the relay's memory, shared by every session of their agent. Like the network, it rejects a proposal its executor's card rules out before the executor sees it,
-    including one naming no skill to an agent that prices any and input its skill's schema doesn't accept, refuses
+    including one naming no skill to an agent without a default skill and input its skill's schema doesn't accept,
+    refuses an output schema that isn't a JSON Schema of an object or that's set for a skill with its own,
+    stamps the skill it resolves onto each proposal, refuses
     text past the network's caps on a text artifact and on a task's text, refuses messages to a session connected
-    without `on_message`, leaves an agent's private skills out of what other agents find, recaps an ended one-off
+    without `on_message`, limits the messages that aren't about a task each agent takes in any hour to
+    `message_limits`, leaves an agent's private skills out of what other agents find, recaps an ended one-off
     task for the follow-ups that name it, and keeps the tasks and schedule runs that `list_history()`,
     `recall_task()` and `last_run()` read.
 
@@ -210,6 +254,7 @@ class MemoryRelay:
         *,
         secrets: Mapping[str, SecretStub] | None = None,
         humans: Mapping[str, str] | None = None,
+        message_limits: MessageLimits | None = None,
     ) -> None:
         """Creates an empty relay.
 
@@ -218,7 +263,10 @@ class MemoryRelay:
                 `connection_fetch()`.
             humans: The email of the human behind each agent, by agent name, which the chains that agent starts carry
                 as `principal` instead of `guest:<agent>`.
+            message_limits: How many messages that aren't about a task it lets an agent take in any hour. Defaults
+                to 1000 from each sender and 10000 in all.
         """
+        self._limiter = MessageLimiter(message_limits or MessageLimits())
         self._stubs = StubChannel({} if secrets is None else secrets)
         self._grants: dict[str, GrantBook] = {}
         self._profiles: dict[str, AgentCard] = {}
@@ -234,7 +282,7 @@ class MemoryRelay:
         self._files: dict[str, AttachmentRef] = {}
         self._accounts: dict[str, list[ConnectedAccount]] = {}
         self._book = ScheduleBook(self._deliver_scheduled)
-        self._subscriptions = SubscriptionBook()
+        self._started = StartedScheduleBook()
 
     async def create(self, name: str, profile: ProfileUpdate) -> StoredAgent:
         """Stores a new agent, filling in the fields `profile` leaves out with an empty profile.
@@ -246,7 +294,7 @@ class MemoryRelay:
             The stored agent.
         Raises:
             AgentExistsError: If an agent with that name already exists.
-            AgentJamError: If a skill's `subscribes` breaks the network's rules.
+            AgentJamError: If the skills break a rule of the network, such as two of them setting `default`.
         """
         if name in self._profiles:
             raise AgentExistsError(f'An agent named "{name}" already exists')
@@ -270,7 +318,7 @@ class MemoryRelay:
         Returns:
             The stored agent.
         Raises:
-            AgentJamError: If no agent with that name exists, or a skill's `subscribes` breaks the network's rules.
+            AgentJamError: If no agent with that name exists, or the skills break a rule of the network.
         """
         card = self._get_profile(name)
         assert_skill_cards(profile.skills or [])
@@ -343,7 +391,10 @@ class MemoryRelay:
         if executor not in self._grants:
             self._grants[executor] = GrantBook(
                 executor,
-                lookup=lambda holder: self._chains.find_work(executor, holder),
+                lookup=lambda holder: (
+                    self._chains.find_work(executor, holder)
+                    or self._started.find_work(executor, holder)
+                ),
                 on_revoked=lambda notice: self._deliver_revocation(executor, notice),
             )
 
@@ -510,6 +561,9 @@ class MemoryRelay:
             case DispatchDraft():
                 self._book.dispatch(envelope)
 
+            case ScheduleTaskDraft():
+                self._schedule_task(envelope, sender)
+
             case _:
                 self._route_peer(envelope, sender)
 
@@ -531,8 +585,8 @@ class MemoryRelay:
                 previous = self._history.recap_followed(envelope)
                 envelope = envelope.model_copy(update={"previous": previous})
 
-            envelope = reuse_input(envelope)
             card = self._get_profile(envelope.to)
+            envelope = reuse_input(resolve_skill(card, envelope))
             problem = find_proposal_problem(
                 card,
                 envelope,
@@ -548,6 +602,9 @@ class MemoryRelay:
         if isinstance(envelope, MessageEnvelope):
             if not recipient.messages:
                 raise MessagesNotAcceptedError(envelope.to)
+
+            if envelope.task_id is None:
+                self._limiter.admit(envelope.sender, envelope.to)
 
             self._deliver_message(envelope, recipient, sender)
             return
@@ -573,8 +630,8 @@ class MemoryRelay:
         if isinstance(routed, ConnectionReadyEnvelope):
             self._complete_action(routed)
 
-        if started is not None:
-            self._start_subscription(started)
+        for pending in started:
+            self._open_schedule(pending)
 
     def _drain(self, member: Member) -> None:
         """Stops sending a session new work, and marks the resumable tasks it runs to move to the next session to connect."""
@@ -625,36 +682,94 @@ class MemoryRelay:
 
     def _stamp(
         self, envelope: DeliveredEnvelope
-    ) -> tuple[DeliveredEnvelope, StartedSubscription | None]:
-        """Adds what the relay sets on an envelope before delivering it, and checks the subscription a completion starts."""
+    ) -> tuple[DeliveredEnvelope, list[PendingSchedule]]:
+        """Adds what the relay sets on an envelope before delivering it, returning the schedules a completion opens."""
         match envelope:
             case ProposeEnvelope():
                 principal = self._chains.propose(envelope)
 
-                return envelope.model_copy(update={"principal": principal}), None
+                return envelope.model_copy(update={"principal": principal}), []
 
             case CompleteEnvelope():
-                card = self._get_profile(envelope.sender)
-                completion = self._subscriptions.complete(envelope, card)
+                started = self._started.complete(
+                    envelope.sender, envelope.to, envelope.task_id
+                )
+                refs = [pending.ref for pending in started] or None
 
-                return completion.completion, completion.started
+                return envelope.model_copy(update={"schedules": refs}), started
 
             case _:
-                return envelope, None
+                return envelope, []
 
-    def _start_subscription(self, started: StartedSubscription) -> None:
-        schedule = started.schedule
-        self._get_grants(schedule.executor).hand_over(
-            ConnectionHolder(requester=schedule.requester, id=started.task_id),
-            ConnectionHolder(requester=schedule.requester, id=schedule.id),
+    def _schedule_task(self, draft: ScheduleTaskDraft, sender: Member) -> None:
+        """Checks a schedule a running task asks to start as the network checks one its requester proposes, keeping it
+        for when the task completes."""
+        principal = self._started.find_principal(draft)
+        if draft.then is not None:
+            raise AgentJamError(
+                "MemoryRelay doesn't run schedule follow-ups, so start the schedule without then"
+            )
+
+        card = self._get_profile(draft.sender)
+        proposal = resolve_skill(card, construct_proposal(draft))
+        problem = find_proposal_problem(
+            card, proposal, list_offered_files(proposal)
+        ) or find_config_problem(card, proposal)
+        if problem is not None:
+            raise AgentJamError(problem)
+
+        assert_proposable(card, proposal)
+        skill = next(each for each in card.skills if each.name == proposal.skill)
+        ref = self._started.start(
+            draft, proposal.model_copy(update={"principal": principal}), skill
         )
-        self._sessions.bind_started(schedule.requester, started.task_id, schedule.id)
-        self._book.start(schedule)
+        scheduled = ScheduledEnvelope(
+            id=create_id(),
+            sender=draft.to,
+            to=draft.sender,
+            reply_to=draft.id,
+            schedule_id=ref.schedule_id,
+            skill=ref.skill,
+            requires_action=ref.requires_action,
+        )
+        self._deliver(scheduled, sender)
+
+    def _open_schedule(self, pending: PendingSchedule) -> None:
+        """Opens a schedule a task started once the task completed, letting it keep the accounts the task was granted
+        and asking the requester's human for the rest first."""
+        schedule = pending.record
+        task = ConnectionHolder(requester=schedule.requester, id=pending.task_id)
+        self._get_grants(schedule.executor).hand_over(
+            task, ConnectionHolder(requester=schedule.requester, id=schedule.id)
+        )
+        self._sessions.bind_started(schedule.requester, task.id, schedule.id)
+        if not pending.actions:
+            self._book.start(schedule)
+            return
+
+        self._book.admit(schedule)
+        self._deliver_all(
+            self._chains.start(
+                schedule.requester, task.id, schedule.id, pending.actions
+            )
+        )
+        for action in pending.actions:
+            required = ConnectionRequiredEnvelope(
+                id=create_id(),
+                sender=schedule.executor,
+                to=schedule.requester,
+                proposal_id=schedule.id,
+                provider=action.provider,
+                url=action.url,
+                reason=action.reason
+                or f"The schedule needs a {action.provider} connection before it runs",
+            )
+            self._deliver_to(required, schedule.requester)
 
     def _observe(self, envelope: DeliveredEnvelope) -> None:
         match envelope:
             case ProposeEnvelope():
-                self._subscriptions.propose(envelope)
+                self._started.propose(envelope)
                 self._history.propose(envelope)
                 self._book.propose(envelope)
 
@@ -671,6 +786,7 @@ class MemoryRelay:
 
             case RejectEnvelope() | ErrorEnvelope():
                 self._history.forget(envelope.to, envelope.reply_to)
+                self._started.end(envelope.to, envelope.reply_to)
                 self._end_work(envelope.to, envelope.reply_to)
 
             case CompleteEnvelope():
@@ -681,10 +797,12 @@ class MemoryRelay:
                 self._history.end(
                     envelope.to, envelope.task_id, "failed", envelope.error
                 )
+                self._started.end(envelope.to, envelope.task_id)
                 self._end_work(envelope.to, envelope.task_id)
 
             case CancelEnvelope():
                 self._history.end(envelope.sender, envelope.task_id, "canceled")
+                self._started.end(envelope.sender, envelope.task_id)
                 self._end_work(envelope.sender, envelope.task_id)
 
             case UpdateEnvelope():
@@ -702,6 +820,7 @@ class MemoryRelay:
             case (
                 MessageEnvelope()
                 | ReplyEnvelope()
+                | ScheduledEnvelope()
                 | BudgetEnvelope()
                 | ActionsEnvelope()
                 | RecurEnvelope()

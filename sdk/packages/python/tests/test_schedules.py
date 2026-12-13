@@ -40,15 +40,19 @@ from agentjam._types import FlatPrice
 from agentjam._utils import spawn
 from tests.conftest import CLOCK_START
 from tests.helpers import (
+    OPEN_CARD,
     FakeClock,
     ManualRelay,
+    Run,
     card,
+    default_skill,
     drain,
     join,
     launch,
     launched,
     list_texts,
     wait_until,
+    with_run,
 )
 
 HOUR = 60 * 60.0
@@ -56,6 +60,8 @@ HOUR = 60 * 60.0
 DAY = 24 * HOUR
 
 DAILY = Cron(expression="0 9 * * *")
+
+REPORTER = card("reporter", [OPEN_CARD])
 
 
 class Topics(BaseModel):
@@ -77,11 +83,14 @@ class Scheduling:
 
 
 async def connect_reporter(
-    reporter: ConnectOptions | None = None, alice: ConnectOptions | None = None
+    reporter: ConnectOptions | None = None,
+    alice: ConnectOptions | None = None,
+    *,
+    run: Run = report,
 ) -> Scheduling:
-    """Connects a "reporter" that runs every task it's given, and an "alice" to schedule them."""
+    """Connects a "reporter" that runs every task it's given with `run`, and an "alice" to schedule them."""
     relay = MemoryRelay()
-    options: ConnectOptions = {"on_task": report, **(reporter or {})}
+    options: ConnectOptions = {"skills": [default_skill(run)], **(reporter or {})}
     executor = await launch("reporter", network=relay, **options)
     requester = await launch("alice", network=relay, **(alice or {}))
 
@@ -97,7 +106,7 @@ def follow(schedule: Schedule) -> list[OutgoingTask]:
 
 
 class Executed:
-    """An `on_task` that reports each task, keeping the tasks it ran."""
+    """Reports each task it runs, keeping the tasks it ran."""
 
     def __init__(self) -> None:
         self.tasks: list[IncomingTask] = []
@@ -115,7 +124,7 @@ async def test_runs_the_task_on_each_match_of_its_cron_the_first_once_the_next_c
     clock: FakeClock,
 ) -> None:
     executed = Executed()
-    scheduling = await connect_reporter({"on_task": executed})
+    scheduling = await connect_reporter(run=executed)
 
     schedule = await scheduling.requester.schedule(
         "reporter", "Daily digest", cron=DAILY
@@ -227,7 +236,7 @@ async def test_fails_a_run_whose_input_the_skills_schema_no_longer_accepts(
             return topics
 
     gated = Skill(name="digest", description="Writes a digest", input=GatedTopics)
-    scheduling = await connect_reporter({"skills": [gated]})
+    scheduling = await connect_reporter({"skills": [with_run(gated, report)]})
 
     schedule = await scheduling.requester.schedule(
         "reporter",
@@ -271,6 +280,7 @@ async def test_passes_the_cron_and_expiry_to_on_proposal(clock: FakeClock) -> No
             sender="alice",
             principal="guest:alice",
             text="Weekly digest",
+            skill="open",
             cron=weekly,
             expires_at=expires_at,
             attachments=[],
@@ -327,7 +337,7 @@ def test_carries_a_crons_catch_up_window_on_the_wire_in_milliseconds() -> None:
 
 async def test_runs_on_its_crons_matches_in_its_time_zone(clock: FakeClock) -> None:
     executed = Executed()
-    scheduling = await connect_reporter({"on_task": executed})
+    scheduling = await connect_reporter(run=executed)
 
     await scheduling.requester.schedule(
         "reporter",
@@ -344,7 +354,7 @@ async def test_runs_on_its_crons_matches_in_its_time_zone(clock: FakeClock) -> N
 async def test_starts_no_runs_once_rejected(clock: FakeClock) -> None:
     executed = Executed()
     scheduling = await connect_reporter(
-        {"on_proposal": lambda proposal, agent: reject("Busy"), "on_task": executed}
+        {"on_proposal": lambda proposal, agent: reject("Busy")}, run=executed
     )
 
     with pytest.raises(TaskRejectedError):
@@ -373,7 +383,7 @@ async def test_ends_after_its_expiry(clock: FakeClock) -> None:
 
 async def test_stops_running_once_the_requester_ends_it(clock: FakeClock) -> None:
     executed = Executed()
-    scheduling = await connect_reporter({"on_task": executed})
+    scheduling = await connect_reporter(run=executed)
 
     schedule = await scheduling.requester.schedule("reporter", "Digest", cron=DAILY)
     await clock.advance(HOUR)
@@ -388,7 +398,7 @@ async def test_stops_running_once_the_requester_ends_it_by_id_after_its_handle_c
     clock: FakeClock,
 ) -> None:
     executed = Executed()
-    scheduling = await connect_reporter({"on_task": executed})
+    scheduling = await connect_reporter(run=executed)
     restarted = await connect("alice", network=scheduling.relay)
     launched.append(restarted)
     schedule = await scheduling.requester.schedule("reporter", "Digest", cron=DAILY)
@@ -453,7 +463,7 @@ async def test_tells_the_executor_why_the_requester_ended_it_by_id(
 
 async def test_closes_once_the_executor_ends_it(clock: FakeClock) -> None:
     relay = MemoryRelay()
-    reporter = await join(relay, card("reporter"))
+    reporter = await join(relay, REPORTER)
     alice = await launch("alice", network=relay)
 
     scheduling = asyncio.create_task(alice.schedule("reporter", "Digest", cron=DAILY))
@@ -477,7 +487,7 @@ async def test_tells_each_party_that_ends_it_of_its_own_ending_once(
     clock: FakeClock,
 ) -> None:
     relay = MemoryRelay()
-    reporter = await join(relay, card("reporter"))
+    reporter = await join(relay, REPORTER)
     alice = await join(relay, card("alice"))
     await alice.connection.send(
         ProposeEnvelope(id="digest", to="reporter", text="Digest", cron=DAILY)
@@ -514,7 +524,7 @@ async def test_ends_the_schedule_for_the_executor_once_the_requester_closes(
     clock: FakeClock,
 ) -> None:
     executed = Executed()
-    scheduling = await connect_reporter({"on_task": executed})
+    scheduling = await connect_reporter(run=executed)
     schedule = await scheduling.requester.schedule("reporter", "Digest", cron=DAILY)
     await clock.advance(HOUR)
     await scheduling.requester.close()
@@ -545,7 +555,7 @@ async def test_runs_every_run_of_a_schedule_on_a_priced_skill_for_free(
         description="Summarize the news",
         price=FlatPrice(amount_cents=50),
     )
-    scheduling = await connect_reporter({"skills": [digest]})
+    scheduling = await connect_reporter({"skills": [with_run(digest, report)]})
 
     schedule = await scheduling.requester.schedule(
         "reporter", "Digest", cron=DAILY, skill="digest"

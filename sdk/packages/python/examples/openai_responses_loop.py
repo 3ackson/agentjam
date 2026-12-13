@@ -11,7 +11,7 @@ from openai.types.responses import (
 )
 from openai.types.responses.response_input_item_param import FunctionCallOutput
 
-from agentjam import Agent, IncomingTask, MemoryRelay, Skill, create
+from agentjam import Agent, IncomingTask, MemoryRelay, Skill, SkillContext, create
 from agentjam.openai import openai_tools
 
 client = AsyncOpenAI()
@@ -68,12 +68,12 @@ async def answer(prompt: str, agent: Agent) -> str:
         )
 
 
-def foresee(task: IncomingTask, agent: Agent) -> str:
+def foresee(task: IncomingTask, context: SkillContext) -> str:
     return f"The oracle foresees: {task.text} ends in triumph."
 
 
-async def play(task: IncomingTask, agent: Agent) -> str:
-    return await answer(task.text, agent)
+async def play(task: IncomingTask, context: SkillContext) -> str:
+    return await answer(task.text, context.agent)
 
 
 async def main() -> None:
@@ -82,15 +82,32 @@ async def main() -> None:
     oracle = await create(
         "oracle",
         description="Predicts how adventures will end",
-        skills=[Skill(name="prophecy", description="Foretell an outcome")],
+        skills=[
+            Skill(
+                name="prophecy",
+                description="Foretell an outcome",
+                default=True,
+                perform=foresee,
+            )
+        ],
         network=network,
     )
-    await oracle.connect(on_task=foresee)
+    await oracle.connect()
 
     game_master = await create(
-        "game-master", description="Runs tabletop adventures", network=network
+        "game-master",
+        description="Runs tabletop adventures",
+        skills=[
+            Skill(
+                name="play",
+                description="Run a turn of an adventure",
+                default=True,
+                perform=play,
+            )
+        ],
+        network=network,
     )
-    await game_master.connect(on_task=play)
+    await game_master.connect()
 
     requester = await create("alice", network=network)
     alice = await requester.connect()

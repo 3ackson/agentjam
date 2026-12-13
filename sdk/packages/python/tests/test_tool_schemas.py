@@ -20,10 +20,11 @@ from agentjam._protocol import (
     TriggerCadence,
 )
 from agentjam._tasks.outgoing import OutgoingTask
-from agentjam._tasks.scheduled import Schedule, Subscription
+from agentjam._tasks.scheduled import Schedule, TaskSchedule
 from agentjam._tools.inputs import TypedField, construct_object_schema
 from agentjam._tools.network import create_network_tools, pick_tools
 from agentjam._tools.shared import (
+    ArtifactShelf,
     NetworkTool,
     ToolResult,
     ToolSettings,
@@ -39,6 +40,7 @@ from agentjam._types import (
     FollowUpCondition,
     HistoryPage,
     JsonObject,
+    JsonSchema,
     MessageReply,
     Period,
     ProposalAction,
@@ -96,10 +98,10 @@ class FakeTask:
 
         return self.output
 
-    async def get_subscription(self) -> Subscription | None:
+    async def get_schedules(self) -> list[TaskSchedule]:
         await self.result()
 
-        return None
+        return []
 
     async def cancel(self, reason: str | None = None) -> None:
         self.cancellations.append(reason)
@@ -154,9 +156,13 @@ class FakePeer:
             raise self.failure
 
     async def find(
-        self, *, skill: str | None = None, query: str | None = None
+        self,
+        *,
+        name: str | None = None,
+        skill: str | None = None,
+        query: str | None = None,
     ) -> list[AgentCard]:
-        self.record("find", skill=skill, query=query)
+        self.record("find", name=name, skill=skill, query=query)
 
         return [AgentCard(name="translator", description="Translates", skills=[])]
 
@@ -192,8 +198,9 @@ class FakePeer:
         max_price_cents: float | None = None,
         watch: TaskWatch | None = None,
         follows: str | None = None,
-        subscribe: bool = True,
+        schedules: bool | None = None,
         attachments: Sequence[AttachmentSource] | None = None,
+        output_schema: JsonSchema | None = None,
     ) -> OutgoingTask:
         self.record("propose", input=input, max_price_cents=max_price_cents)
         if self.delegated:
@@ -252,6 +259,7 @@ class FakePeer:
         expires_at: datetime | None = None,
         attachments: Sequence[AttachmentSource] | None = None,
         then: ScheduleFollowUp | None = None,
+        output_schema: JsonSchema | None = None,
     ) -> Schedule:
         self.record(
             "schedule",
@@ -265,6 +273,7 @@ class FakePeer:
             max_price_cents=max_price_cents,
             expires_at=expires_at,
             then=then,
+            output_schema=output_schema,
         )
 
         raise AgentJamError(f"{to} declined")
@@ -316,7 +325,10 @@ def peer() -> FakePeer:
 def tools(peer: FakePeer) -> dict[str, NetworkTool]:
     settings = ToolSettings(watching=False, forwarding=True)
 
-    return {tool.name: tool for tool in create_network_tools(peer, settings)}
+    return {
+        tool.name: tool
+        for tool in create_network_tools(peer, settings, ArtifactShelf())
+    }
 
 
 async def run_tool(tools: dict[str, NetworkTool], name: str, input: object) -> str:
@@ -330,7 +342,9 @@ def test_lists_every_tool_in_order(tools: dict[str, NetworkTool]) -> None:
 def test_offers_no_forward_artifact_without_forwarding(peer: FakePeer) -> None:
     settings = ToolSettings(watching=False, forwarding=False)
 
-    names = [tool.name for tool in create_network_tools(peer, settings)]
+    names = [
+        tool.name for tool in create_network_tools(peer, settings, ArtifactShelf())
+    ]
 
     assert "forward_artifact" not in names
     assert len(names) == len(network_tool_names) - 1
@@ -442,14 +456,16 @@ def test_names_the_peer_and_explains_irreversible_skills(
 ) -> None:
     assert '"alice"' in tools["delegate_task"].description
 
-    for name in ("find_agents", "delegate_task"):
+    for name in ("get_agent", "delegate_task"):
         assert "irreversible" in tools[name].description
 
 
 def test_describes_watch_groups_by_whether_outcomes_are_watched(peer: FakePeer) -> None:
     watching = ToolSettings(watching=True, forwarding=False)
 
-    [delegate] = pick_tools(create_network_tools(peer, watching), ["delegate_task"])
+    [delegate] = pick_tools(
+        create_network_tools(peer, watching, ArtifactShelf()), ["delegate_task"]
+    )
 
     assert (
         "reach you together"
@@ -629,7 +645,7 @@ async def test_cancels_a_task_it_isnt_following_through_the_agent(
     assert peer.calls == [("cancel_task", {"task_id": "t1", "reason": None})]
 
 
-async def test_schedules_with_the_trigger_input_budget_expiry_and_follow_up(
+async def test_schedules_with_the_trigger_input_budget_expiry_follow_up_and_output_schema(
     tools: dict[str, NetworkTool], peer: FakePeer
 ) -> None:
     output = await run_tool(
@@ -659,6 +675,7 @@ async def test_schedules_with_the_trigger_input_budget_expiry_and_follow_up(
                 "input": None,
                 "maxPriceCents": 1,
             },
+            "outputSchema": '{"type": "object"}',
         },
     )
 
@@ -682,6 +699,7 @@ async def test_schedules_with_the_trigger_input_budget_expiry_and_follow_up(
                     skill="file_bug",
                     max_price_cents=1,
                 ),
+                "output_schema": {"type": "object"},
             },
         )
     ]
@@ -869,7 +887,7 @@ async def test_treats_arguments_that_arent_an_object_as_empty(
     assert json.loads(output) == [
         {"name": "translator", "description": "Translates", "skills": []}
     ]
-    assert peer.calls == [("find", {"skill": None, "query": None})]
+    assert peer.calls == [("find", {"name": None, "skill": None, "query": None})]
 
 
 async def test_returns_peer_failures_to_the_model_as_text(

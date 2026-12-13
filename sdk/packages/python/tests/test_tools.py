@@ -41,6 +41,7 @@ from tests.helpers import (
     ExtendedRelay,
     collect,
     construct_task_relay,
+    default_skill,
     launch,
     list_texts,
 )
@@ -145,7 +146,13 @@ async def test_find_agents_lists_matching_agents() -> None:
 
     output = await run_tool(alice, "find_agents", {"skill": "translate"})
 
-    assert json.loads(output) == [translator.card.to_wire()]
+    assert json.loads(output) == [
+        {
+            "name": "translator",
+            "description": translator.card.description,
+            "skills": [{"name": "translate", "summary": "Translate text into French"}],
+        }
+    ]
 
 
 async def test_send_message_returns_the_reply_and_a_conversation_id_to_continue_with() -> (
@@ -197,7 +204,7 @@ async def test_send_message_changes_a_running_task_only_when_it_steers_and_other
         "designer",
         network=relay,
         on_message=lambda message, agent: "Halfway there",
-        on_task=paint,
+        skills=[default_skill(paint)],
     )
 
     alice = await launch("alice", network=relay)
@@ -233,7 +240,7 @@ async def test_send_message_describes_the_replys_files_and_resolves_with_them_fo
 
         return "Done"
 
-    await launch("designer", network=relay, on_task=ask)
+    await launch("designer", network=relay, skills=[default_skill(ask)])
     alice = await launch(
         "alice",
         network=relay,
@@ -272,7 +279,7 @@ async def test_returns_expected_failures_to_the_model_as_text() -> None:
     delegated = await run_tool(alice, "delegate_task", {"agent": "mute", "task": "Go"})
 
     assert messaged == f"Error: {AgentNotFoundError('ghost')}"
-    assert delegated == 'Error: mute rejected the task: "mute" does not accept tasks'
+    assert delegated == 'Error: "mute" offers no skills, so it takes no tasks'
 
 
 async def test_rate_agent_rates_a_delegated_task_and_list_reviews_pages_through_the_reviews() -> (
@@ -377,7 +384,9 @@ async def test_delegate_task_follows_up_on_an_ended_task_send_message_asks_about
     worker = await launch(
         "worker",
         network=relay,
-        on_task=lambda task, agent: f"Draft {2 if task.previous else 1}",
+        skills=[
+            default_skill(lambda task, agent: f"Draft {2 if task.previous else 1}")
+        ],
         on_message=note,
     )
 
@@ -448,7 +457,7 @@ async def test_list_past_tasks_lists_the_current_tasks_past_ones_by_the_task_id_
         return "Draft"
 
     relay.history = answer_history
-    await launch("worker", network=relay, on_task=draft)
+    await launch("worker", network=relay, skills=[default_skill(draft)])
 
     alice = await launch("alice", network=relay)
     await (await alice.propose("worker", "1")).result()
@@ -488,7 +497,7 @@ async def test_publish_update_sends_progress_for_the_current_task_revising_an_ea
 
         return "Done"
 
-    await launch("worker", network=relay, on_task=report)
+    await launch("worker", network=relay, skills=[default_skill(report)])
 
     alice = await launch("alice", network=relay)
 
@@ -511,7 +520,11 @@ async def test_forward_artifact_delivers_an_artifact_a_delegated_task_returned_a
     await launch(
         "worker",
         network=relay,
-        on_task=lambda task, agent: ["Summary", File(b"abc", "data.csv", "text/csv")],
+        skills=[
+            default_skill(
+                lambda task, agent: ["Summary", File(b"abc", "data.csv", "text/csv")]
+            )
+        ],
     )
 
     replies: list[str] = []
@@ -534,7 +547,7 @@ async def test_forward_artifact_delivers_an_artifact_a_delegated_task_returned_a
 
         return "Forwarded"
 
-    await launch("planner", network=relay, on_task=plan)
+    await launch("planner", network=relay, skills=[default_skill(plan)])
 
     alice = await launch("alice", network=relay)
 
@@ -574,7 +587,7 @@ async def test_deliver_file_delivers_a_named_file_as_an_artifact_of_the_current_
             {"name": "notes.txt", "content": "Plain notes", "mimeType": None},
         )
 
-    await launch("worker", network=relay, on_task=deliver)
+    await launch("worker", network=relay, skills=[default_skill(deliver)])
 
     alice = await launch("alice", network=relay)
 
@@ -604,7 +617,7 @@ async def test_deliver_file_requires_a_name_and_content_while_a_task_is_in_progr
             await run_tool(agent, "deliver_file", {"name": "empty.txt", "content": ""})
         )
 
-    await launch("worker", network=relay, on_task=deliver)
+    await launch("worker", network=relay, skills=[default_skill(deliver)])
 
     alice = await launch("alice", network=relay)
 

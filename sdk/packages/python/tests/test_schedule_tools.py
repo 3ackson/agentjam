@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 from agentjam import (
     Agent,
     AgentJamError,
-    ConnectOptions,
     Cron,
     CronCadence,
     DispatchedEvent,
@@ -17,7 +16,15 @@ from agentjam import (
     Trigger,
     TriggerActivation,
 )
-from tests.helpers import ExtendedRelay, FakeClock, flush, launch
+from tests.helpers import (
+    ExtendedRelay,
+    FakeClock,
+    Run,
+    default_skill,
+    flush,
+    launch,
+    with_run,
+)
 
 HOUR = 60 * 60.0
 
@@ -68,16 +75,15 @@ def construct_overseeing(listed: list[ListedSchedule]) -> dict[str, AsyncMock]:
 
 
 async def connect_requester(
-    reporter: ConnectOptions | None = None,
-    methods: dict[str, AsyncMock] | None = None,
+    run: Run = report, methods: dict[str, AsyncMock] | None = None
 ) -> tuple[Agent, Agent]:
-    """Connects a "reporter" that runs every task it's given, and an "alice" whose model uses the schedule tools.
+    """Connects a "reporter" that runs every task it's given with `run`, and an "alice" whose model uses the schedule tools.
 
     Alice's connection also answers with `methods`.
     """
     relay = MemoryRelay()
-    options: ConnectOptions = {"on_task": report, "skills": SKILLS, **(reporter or {})}
-    executor = await launch("reporter", network=relay, **options)
+    skills = [default_skill(run), *(with_run(skill, run) for skill in SKILLS)]
+    executor = await launch("reporter", network=relay, skills=skills)
     requester = await launch("alice", network=ExtendedRelay(relay, **(methods or {})))
 
     return executor, requester
@@ -181,7 +187,7 @@ async def test_get_schedule_lists_the_runs_still_working_and_why_runs_failed(
 
         return "Done"
 
-    _, requester = await connect_requester({"on_task": perform})
+    _, requester = await connect_requester(perform)
     schedule_id = await schedule_daily(requester)
 
     await clock.advance(HOUR)
@@ -207,7 +213,7 @@ async def test_cancel_task_stops_a_run_of_a_schedule_thats_still_working(
 
         return "Done"
 
-    _, requester = await connect_requester({"on_task": perform})
+    _, requester = await connect_requester(perform)
     schedule_id = await schedule_daily(requester)
 
     await clock.advance(HOUR)
@@ -304,7 +310,7 @@ async def test_end_schedule_stops_a_schedule_from_running_again(
 
         return report(task, agent)
 
-    _, requester = await connect_requester({"on_task": perform})
+    _, requester = await connect_requester(perform)
     schedule_id = await schedule_daily(requester)
 
     await clock.advance(HOUR)
@@ -341,7 +347,7 @@ async def test_end_schedule_ends_one_schedule_task_didnt_create_on_its_listed_ag
         return report(task, agent)
 
     _, requester = await connect_requester(
-        {"on_task": perform}, construct_overseeing(listed_schedules)
+        perform, construct_overseeing(listed_schedules)
     )
     schedule = await requester.schedule(
         "reporter", "Digest", cron=Cron(expression="0 9 * * *")

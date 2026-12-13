@@ -12,9 +12,11 @@ from collections.abc import (
 )
 from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import partial
 from typing import Any, Protocol, TypeAlias, cast, overload
 
+import httpx
 from pydantic_core import to_jsonable_python
 from typing_extensions import TypeVar
 
@@ -53,9 +55,9 @@ from agentjam._files import DiskFile, File, StreamedFile, UploadSource
 from agentjam._inputs import (
     SchemaField,
     ValueProblem,
-    config_problem,
     output_problem,
     parse_value,
+    resolve_output_schema,
 )
 from agentjam._principals import resolve_chain_principal
 from agentjam._protocol import (
@@ -64,7 +66,7 @@ from agentjam._protocol import (
     CompleteEnvelope,
     CostDraft,
     FailEnvelope,
-    SubscriptionRef,
+    ScheduleTaskDraft,
     TaskEndCode,
     TaskEnvelope,
     TaskRef,
@@ -78,7 +80,9 @@ from agentjam._tasks.updates import TaskUpdate, settle_step
 from agentjam._types import (
     Account,
     Attachment,
+    Budget,
     ConnectionFetch,
+    Cron,
     DeclaredConnection,
     Delegate,
     FiredEvent,
@@ -86,20 +90,23 @@ from agentjam._types import (
     HistoryQuery,
     IncomingMessage,
     JsonObject,
+    JsonSchema,
     MessageReply,
     MeteredPrice,
     OutputT,
     Price,
+    ScheduleFollowUp,
     SecretConnection,
     SkillCard,
     SkillHandler,
+    StartedSchedule,
     TaskEnding,
     TaskInbox,
     TaskRecap,
-    TriggerCard,
+    TriggerChoice,
     UpdateStatus,
 )
-from agentjam._utils import create_id, spawn
+from agentjam._utils import create_id, format_time, spawn
 
 T = TypeVar("T")
 InputT_co = TypeVar("InputT_co", covariant=True, default=Any)
@@ -112,7 +119,7 @@ UNANSWERED = (
 )
 
 TaskOutput: TypeAlias = ArtifactSource | list[ArtifactSource] | None
-"""What `on_task` may return: nothing, one artifact source, or several to send in order."""
+"""What a skill's `perform` may return: nothing, one artifact source, or several to send in order."""
 
 COST_REPORT_INTERVAL = 1.0
 
@@ -145,7 +152,7 @@ class TaskChain:
 
 
 class IncomingTask(Protocol[InputT_co]):
-    """A task this agent accepted. It's passed to its skill's `perform` or `on_task`, and available through `current_task()`."""
+    """A task this agent accepted. It's passed to its skill's `perform`, and available through `current_task()`."""
 
     @property
     def id(self) -> str:
@@ -175,6 +182,16 @@ class IncomingTask(Protocol[InputT_co]):
     @property
     def input(self) -> InputT_co:
         """The requester's structured input, parsed by the skill's `input` schema when it has one, so its validators ran."""
+        ...
+
+    @property
+    def output_schema(self) -> JsonSchema | None:
+        """The JSON Schema the task's output must match: the requester's, or else the skill's own."""
+        ...
+
+    @property
+    def output(self) -> JsonObject | None:
+        """The structured output `set_output()` set so far, if any."""
         ...
 
     @property
@@ -246,7 +263,7 @@ class IncomingTask(Protocol[InputT_co]):
     def cancellation(self) -> Exception | None:
         """Why the task stopped, such as a `TaskCanceledError` once its requester canceled it, or None while it runs.
 
-        `on_task` gets an `asyncio.CancelledError` at its next await once it's set. A `ReassignedError` means the task
+        `perform` gets an `asyncio.CancelledError` at its next await once it's set. A `ReassignedError` means the task
         moved to another session of this agent, after which nothing this session sends for it reaches the requester.
         """
         ...
@@ -426,15 +443,18 @@ class IncomingTask(Protocol[InputT_co]):
         """Gets an access token for the requester's account through `connection`, refreshing it when it expired.
 
         For an any-of connection, it gets the option the task uses, such as `gmail` or `outlook`, with its account
-        and a current access token for it.
+        and a current access token for it. An optional connection the human hasn't connected waits on them as
+        `require_access()` does.
 
         Args:
-            connection: A connection in the `connections` of the task's skill.
+            connection: A connection in the `connections` or `optional_connections` of the task's skill.
             name: The token to get, such as Slack's `user` token, for a provider that issues several.
         Returns:
             A current access token, or an any-of connection's option, account and token.
         Raises:
             ConnectionRevokedError: If the account is no longer connected.
+            TaskCanceledError: If the human didn't connect an optional connection within an hour.
+            TaskCommittedError: If the task was committed before the human connected an optional connection.
             AgentJamError: If the task's skill doesn't declare `connection`, or the grant has no token named `name`.
         """
         ...
@@ -442,12 +462,16 @@ class IncomingTask(Protocol[InputT_co]):
     async def account(self, connection: CredentialSource) -> Account | None:
         """Gets the requester's account through `connection`, such as their Slack workspace and user.
 
+        An optional connection the human hasn't connected waits on them as `require_access()` does.
+
         Args:
-            connection: A connection in the `connections` of the task's skill.
+            connection: A connection in the `connections` or `optional_connections` of the task's skill.
         Returns:
             The account, or None if the connection doesn't know it.
         Raises:
             ConnectionRevokedError: If the account is no longer connected.
+            TaskCanceledError: If the human didn't connect an optional connection within an hour.
+            TaskCommittedError: If the task was committed before the human connected an optional connection.
             AgentJamError: If the task's skill doesn't declare `connection`.
         """
         ...
@@ -466,7 +490,7 @@ class IncomingTask(Protocol[InputT_co]):
         access before `commit()`, since a committed task can't wait on the human.
 
         Args:
-            connection: A connection in the `connections` of the task's skill.
+            connection: A connection in the `connections` or `optional_connections` of the task's skill.
             reason: What the human must do, shown beside the link, such as "Give the app access to acme/api".
             verify: Checks whether the task has the access it needs yet, such as by fetching what it lacked.
             url: Where the human grants the access. Defaults to the connection's own page for it.
@@ -481,10 +505,11 @@ class IncomingTask(Protocol[InputT_co]):
         """Returns a fetch that sends requests to a secret connection's provider through the platform's proxy.
 
         The proxy adds the human's credential, so the agent never sees it. Pass a path under the credential's base URL,
-        such as `/api/search`, or a full URL under it.
+        such as `/api/search`, or a full URL under it. For an optional connection the human hasn't set up, the first
+        request waits on them as `require_access()` does.
 
         Args:
-            connection: A secret connection in the `connections` of the task's skill.
+            connection: A secret connection in the `connections` or `optional_connections` of the task's skill.
         Returns:
             A fetch that raises `ConnectionRevokedError` once the credential is gone and `RequestRefusedError` for requests the platform refuses.
         Raises:
@@ -495,8 +520,10 @@ class IncomingTask(Protocol[InputT_co]):
     async def connection_config(self, connection: SecretConnection) -> dict[str, str]:
         """Gets the non-secret fields the human entered for a secret connection, such as their Grafana URL.
 
+        An optional connection the human hasn't set up waits on them as `require_access()` does.
+
         Args:
-            connection: A secret connection in the `connections` of the task's skill.
+            connection: A secret connection in the `connections` or `optional_connections` of the task's skill.
         Returns:
             The non-secret fields by name.
         Raises:
@@ -546,31 +573,73 @@ class IncomingTask(Protocol[InputT_co]):
         """
         ...
 
+    @overload
+    async def set_output(self, value: JsonObject, /) -> None: ...
+
+    @overload
     async def set_output(
         self, skill: SkillHandler[Any, OutputT], value: OutputT
+    ) -> None: ...
+
+    async def set_output(
+        self,
+        skill: SkillHandler[Any, OutputT] | JsonObject,
+        value: OutputT | None = None,
     ) -> None:
         """Sets the task's structured output, which the requester reads with `get_output()` once the task completes.
 
-        A task whose skill has an output schema must set it before it completes, and setting it again replaces it.
+        Pass the output alone to check it against `output_schema`, or after the skill whose `output` schema parses it.
+        A task with an output schema must set it before it completes, and setting it again replaces it.
 
         Args:
-            skill: The skill the task calls for, with its `output` schema.
-            value: The output, matching the schema.
+            skill: The skill the task calls for, with its `output` schema, or the output alone.
+            value: The output, matching the skill's schema, when `skill` is a skill.
         Raises:
-            AgentJamError: If the task calls for another skill, or the schema refuses the output.
+            AgentJamError: If the task calls for another skill, has no output schema, or the schema refuses the output.
         """
         ...
 
-    def subscribe(self, config: dict[str, Any]) -> None:
-        """Subscribes the requester to the trigger the skill's `subscribes` names, starting once the task completes.
+    async def schedule(
+        self,
+        text: str,
+        *,
+        cron: Cron | None = None,
+        trigger: TriggerChoice | None = None,
+        budget: Budget | None = None,
+        skill: str | None = None,
+        input: JsonObject | None = None,
+        max_price_cents: float | None = None,
+        expires_at: datetime | None = None,
+        then: ScheduleFollowUp | None = None,
+        output_schema: JsonSchema | None = None,
+    ) -> StartedSchedule:
+        """Opens a schedule the task's requester holds with this agent once the task completes, such as to watch the
+        post the task published.
 
-        A one-off task of such a skill must call it before it completes. It does nothing when the requester opted out,
-        and calling it again replaces the config.
+        It returns once the relay checked it as it checks a schedule the requester proposed, so a refusal can be
+        corrected before the task ends. This agent judges it first as a proposal from the requester, refusing it
+        without contacting the relay, and its human connects any account it still needs before the first run. A task
+        that fails or is canceled starts none.
 
         Args:
-            config: The trigger's config, matching its schema, such as the id of the post to watch.
+            text: A description of the task each run performs.
+            cron: When runs start. Pass exactly one of `cron` and `trigger`.
+            trigger: The trigger of this agent's whose events start runs, and its config.
+            budget: The most runs, or amount, the schedule may spend per period.
+            skill: The skill each run calls for. Defaults to this agent's default skill.
+            input: Each run's input, which must match the skill's input schema.
+            max_price_cents: The most each run may cost.
+            expires_at: When the schedule ends.
+            then: A task the relay proposes to another agent after each completed run that meets its condition.
+            output_schema: The JSON Schema of an object each run's output must match, for a skill without one of its own.
+        Returns:
+            The schedule, which starts once the task completes.
         Raises:
-            AgentJamError: If the skill declares no `subscribes`, the task is a run of a schedule, or the trigger's schema refuses `config`.
+            AgentJamError: If the task is a schedule run, a preparation or self-proposed, already started 5, has ended,
+                or its requester opted out of schedules, if not exactly one of `cron` and `trigger` is set, or if this
+                agent or the relay refuses the schedule, saying why.
+            InvalidInputError: If `input` doesn't match the skill's input schema, or `output_schema` isn't a JSON Schema
+                of an object.
         """
         ...
 
@@ -619,6 +688,8 @@ class TaskDetails:
     skill: str | None = None
     input: JsonObject | None = None
     parsed_input: ParsedInput | None = None
+    output_schema: JsonSchema | None = None
+    """The JSON Schema the requester asked the task's output to match."""
     attachments: list[Attachment] = field(default_factory=list)
     previous: TaskRecap | None = None
     schedule_id: str | None = None
@@ -631,10 +702,9 @@ class TaskDetails:
     card: SkillCard | None = None
     is_self: bool = False
     held_cents: float | None = None
-    subscribed_trigger: TriggerCard | None = None
-    """The trigger the skill's `subscribes` names, whose schema a subscription's config must match."""
+    is_preparation: bool = False
     is_opted_out: bool = False
-    """Whether the requester opted out of the subscription the skill's `subscribes` starts."""
+    """Whether the requester opted out of the schedules the task would start for it."""
 
 
 @dataclass(frozen=True)
@@ -651,6 +721,12 @@ class ExecutionLink:
     ]
     reconnect: Callable[[CredentialSource, AccessOptions, Signal], Awaitable[None]]
     """Waits on the human to connect the connection again at a fresh link, such as after its provider stopped honoring the grant."""
+    optional: frozenset[str]
+    """The providers of the skill's optional connections."""
+    connect: Callable[[str, Signal], Awaitable[None]]
+    """Waits on the human to connect the provider's optional connection, unless the task's holder already has it."""
+    schedule: Callable[[ScheduleTaskDraft], Awaitable[StartedSchedule]] | None = None
+    """Starts a schedule a one-off task opens for its requester, which a run can't."""
 
 
 current: contextvars.ContextVar["TaskExecution | None"] = contextvars.ContextVar(
@@ -744,9 +820,11 @@ class TaskExecution:
         self._access = details.access
         self._price = details.price
         self._card = details.card
+        self._requested_schema = details.output_schema
+        self.output_schema = resolve_output_schema(details.output_schema, details.card)
         self._is_self = details.is_self
         self._held = details.held_cents
-        self._subscribed_trigger = details.subscribed_trigger
+        self._is_preparation = details.is_preparation
         self._is_opted_out = details.is_opted_out
         self._link = link
         self._deliveries: list[asyncio.Task[None]] = []
@@ -761,7 +839,7 @@ class TaskExecution:
         self._cost_report: asyncio.TimerHandle | None = None
         self._inbox: Inbox | None = None
         self._output: JsonObject | None = None
-        self._subscription: SubscriptionRef | None = None
+        self._connected: set[str] = set()
 
     @property
     def resumed(self) -> bool:
@@ -770,6 +848,10 @@ class TaskExecution:
     @property
     def handed_over(self) -> bool:
         return self._handed_over
+
+    @property
+    def output(self) -> JsonObject | None:
+        return self._output
 
     @property
     def held_cents(self) -> float | None:
@@ -944,9 +1026,18 @@ class TaskExecution:
         )
 
     def connection_fetch(self, connection: SecretConnection) -> ConnectionFetch:
-        return self._access.connection_fetch(connection)
+        fetch = self._access.connection_fetch(connection)
+
+        async def fetch_connected(url: str, **options: Any) -> httpx.Response:
+            await self._connect(connection.provider)
+
+            return await fetch(url, **options)
+
+        return fetch_connected
 
     async def connection_config(self, connection: SecretConnection) -> dict[str, str]:
+        await self._connect(connection.provider)
+
         return await self._access.connection_config(connection)
 
     async def require_access(
@@ -964,6 +1055,8 @@ class TaskExecution:
         self, connection: CredentialSource, read: Callable[[], Awaitable[T]]
     ) -> T:
         """Reads through `connection`, waiting while its human connects it again once its provider stopped honoring the grant."""
+        await self._connect(connection.provider)
+
         try:
             return await read()
         except AccessRequiredError as error:
@@ -976,6 +1069,14 @@ class TaskExecution:
         await self._await_human(partial(self._link.reconnect, connection, options))
 
         return await read()
+
+    async def _connect(self, provider: str) -> None:
+        """Waits on the human to connect the provider's optional connection the first time the task reads it."""
+        if provider not in self._link.optional or provider in self._connected:
+            return
+
+        await self._await_human(partial(self._link.connect, provider))
+        self._connected.add(provider)
 
     async def _await_human(self, wait: Callable[[Signal], Awaitable[None]]) -> None:
         if self._ended:
@@ -1020,9 +1121,23 @@ class TaskExecution:
 
         self._cost_cents = total
 
+    @overload
+    async def set_output(self, value: JsonObject, /) -> None: ...
+
+    @overload
     async def set_output(
         self, skill: SkillHandler[Any, OutputT], value: OutputT
+    ) -> None: ...
+
+    async def set_output(
+        self,
+        skill: SkillHandler[Any, OutputT] | JsonObject,
+        value: OutputT | None = None,
     ) -> None:
+        if not isinstance(skill, SkillHandler):
+            self._output = self._check_output(skill)
+            return
+
         self._assert_skill(skill.name, "output")
 
         output = to_jsonable_python(value)
@@ -1030,26 +1145,48 @@ class TaskExecution:
 
         self._output = output
 
-    def subscribe(self, config: dict[str, Any]) -> None:
-        if self._card is None or self._card.subscribes is None:
-            called = "no skill" if self.skill is None else f'the "{self.skill}" skill'
-            raise AgentJamError(
-                f"The task calls for {called}, which declares no subscribes, so it can't subscribe its requester"
-            )
-
-        if self.schedule_id is not None:
-            raise AgentJamError(
-                f'Task "{self.id}" is a run of schedule {self.schedule_id}, so it can\'t subscribe its requester'
-            )
-
-        if self._is_opted_out:
-            return
-
-        trigger = self._subscribed_trigger
-        if trigger is not None and (problem := config_problem(trigger, config)):
+    async def schedule(
+        self,
+        text: str,
+        *,
+        cron: Cron | None = None,
+        trigger: TriggerChoice | None = None,
+        budget: Budget | None = None,
+        skill: str | None = None,
+        input: JsonObject | None = None,
+        max_price_cents: float | None = None,
+        expires_at: datetime | None = None,
+        then: ScheduleFollowUp | None = None,
+        output_schema: JsonSchema | None = None,
+    ) -> StartedSchedule:
+        problem = self._find_scheduling_problem()
+        if problem is not None:
             raise AgentJamError(problem)
 
-        self._subscription = SubscriptionRef(config=config)
+        if (cron is None) == (trigger is None):
+            raise AgentJamError("Pass exactly one of cron and trigger to schedule()")
+
+        assert self._link.schedule is not None, (
+            f'Task "{self.id}" has no way to start schedules'
+        )
+
+        draft = ScheduleTaskDraft(
+            id=create_id(),
+            to=self.sender,
+            task_id=self.id,
+            text=text,
+            skill=skill,
+            input=input,
+            cron=cron,
+            trigger=trigger,
+            budget=budget,
+            then=then,
+            expires_at=None if expires_at is None else format_time(expires_at),
+            max_price_cents=max_price_cents,
+            output_schema=output_schema,
+        )
+
+        return await self._link.schedule(draft)
 
     async def deliver(self, source: ArtifactSource) -> None:
         try:
@@ -1078,10 +1215,7 @@ class TaskExecution:
                 asyncio.create_task(self._run(work), context=context), self.signal
             )
 
-            problem = (
-                output_problem(self._output, self._card)
-                or self._find_missing_subscription()
-            )
+            problem = output_problem(self._output, self._card, self._requested_schema)
             if problem:
                 raise AgentJamError(problem)
 
@@ -1096,7 +1230,6 @@ class TaskExecution:
                         task_id=self.id,
                         cost_cents=self._cost_cents,
                         output=self._output,
-                        subscription=self._subscription,
                     )
                 )
         except Exception as error:
@@ -1239,18 +1372,35 @@ class TaskExecution:
 
         return sum(1 for mark in HOLD_MARKS if charge >= mark * self._held)
 
-    def _find_missing_subscription(self) -> str | None:
-        """Describes the subscription a one-off task of a skill with `subscribes` must start before it completes, if it hasn't."""
-        subscribes = None if self._card is None else self._card.subscribes
-        is_exempt = (
-            self.schedule_id is not None
-            or self._is_opted_out
-            or self._subscription is not None
-        )
-        if subscribes is None or subscribes.optional or is_exempt:
-            return None
+    def _find_scheduling_problem(self) -> str | None:
+        """Describes why the task can't start a schedule for its requester, if it can't."""
+        if self.schedule_id is not None:
+            return f'Task "{self.id}" is a run of schedule {self.schedule_id}, so it can\'t start schedules'
 
-        return f'The "{self.skill}" skill subscribes its requester to the "{subscribes.trigger}" trigger of the "{subscribes.skill}" skill, so its tasks must call subscribe() before they complete'
+        if self._is_preparation or self._is_self:
+            kind = "a preparation" if self._is_preparation else "self-proposed"
+
+            return f'Task "{self.id}" is {kind}, so it can\'t start schedules'
+
+        if self._ended:
+            return f'Task "{self.id}" has ended, so it can\'t start schedules'
+
+        if self._is_opted_out:
+            return "The requester opted out of schedules for this task"
+
+        return None
+
+    def _check_output(self, value: JsonObject) -> JsonObject:
+        """Returns `value` as JSON once the task's output schema accepts it."""
+        if self.output_schema is None:
+            raise AgentJamError("The task has no output schema, so it can't set output")
+
+        output = to_jsonable_python(value)
+        problem = output_problem(output, self._card, self._requested_schema)
+        if problem is not None:
+            raise AgentJamError(problem)
+
+        return cast(JsonObject, output)
 
     def _assert_skill(self, name: str, field: SchemaField) -> None:
         if self.skill == name:

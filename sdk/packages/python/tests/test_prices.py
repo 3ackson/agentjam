@@ -184,7 +184,7 @@ async def test_find_agents_lists_a_card_whose_price_shape_the_sdk_doesnt_know() 
     output = await run_tool(alice, "find_agents", {"skill": "scrape"})
 
     assert json.loads(output)[0]["skills"] == [
-        {"name": "scrape", "description": "Scrapes a site"}
+        {"name": "scrape", "summary": "Scrapes a site"}
     ]
 
 

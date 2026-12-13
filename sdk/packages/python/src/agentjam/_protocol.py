@@ -11,6 +11,7 @@ from agentjam._types import (
     Cron,
     FollowUp,
     JsonObject,
+    JsonSchema,
     Message,
     ProposalAction,
     ReadPrice,
@@ -47,7 +48,7 @@ ScheduleEndCode = Literal[
     "subscription_refused",
 ]
 """Why the relay ended a schedule itself, such as once it reached its expiry, or `subscription_refused` once it couldn't
-start the subscription a completed task started, which its executor may never have seen start."""
+start a schedule a completed task started, which its executor may never have seen start."""
 
 ScheduleStatus = Literal["proposed", "requires_action", "active", "paused", "ended"]
 """Where a schedule stands on the relay. A `paused` schedule starts no runs until its human connects an account again."""
@@ -145,18 +146,17 @@ class ParentRef(WireModel):
     id: str
 
 
-class SubscriptionRef(WireModel):
-    """A completed task's subscription to the trigger its skill's `subscribes` names.
+class StartedScheduleRef(WireModel):
+    """A schedule a completed task started for its requester."""
 
-    Its executor sends only the trigger's `config`, and the relay delivers only the schedule it started on `skill`'s
-    `trigger`, which ends at `expires_at`, to the requester.
-    """
-
-    config: dict[str, Any] | None = None
-    schedule_id: str | None = None
-    skill: str | None = None
+    schedule_id: str
+    skill: str
+    cron: Cron | None = None
     trigger: str | None = None
+    """The name of the trigger whose events start runs."""
     expires_at: str | None = None
+    requires_action: bool
+    """Whether the requester's human must connect accounts before the first run."""
 
 
 class DelegatedTask(WireModel):
@@ -239,11 +239,13 @@ class ProposeEnvelope(Routed):
     principal: str | None = None
     follows: str | None = None
     previous: TaskRecapRef | None = None
-    subscribe: Literal[False] | None = None
-    """Opts the requester out of the subscription the skill's `subscribes` starts once the one-off task completes."""
+    schedules: Literal[False] | None = None
+    """Opts the requester out of the schedules the one-off task would start for it once it completes."""
     resumed: Literal[True] | None = None
     attempt: int | None = None
     children: list[DelegatedTask] | None = None
+    output_schema: JsonSchema | None = None
+    """The JSON Schema the requester asks the task's output to match, for a skill without an output schema of its own."""
 
 
 class AcceptEnvelope(Routed):
@@ -304,8 +306,8 @@ class CompleteEnvelope(Routed):
     cost_cents: int | float | None = None
     output: JsonObject | None = None
     charged_cents: int | float | None = None
-    subscription: SubscriptionRef | None = None
-    """The subscription a one-off task of a skill with `subscribes` starts for its requester."""
+    schedules: list[StartedScheduleRef] | None = None
+    """The schedules the task started for its requester, which the relay sets."""
 
 
 class FailEnvelope(Routed):
@@ -414,6 +416,16 @@ class ConnectionRecheckEnvelope(Routed):
     provider: str
 
 
+class ScheduledEnvelope(Routed):
+    """Sent by the relay on behalf of the requester once it accepted a schedule a running task asked to start."""
+
+    type: Literal["task.scheduled"] = "task.scheduled"
+    reply_to: str
+    schedule_id: str
+    skill: str
+    requires_action: bool
+
+
 class ScheduleStartEnvelope(Routed):
     type: Literal["schedule.start"] = "schedule.start"
     schedule_id: str
@@ -474,6 +486,8 @@ class RecurEnvelope(Routed):
     """Marks a run of a resumable skill that the relay moved from a departed session of the executor."""
     attempt: int | None = None
     children: list[DelegatedTask] | None = None
+    output_schema: JsonSchema | None = None
+    """The JSON Schema the schedule's requester asks each run's output to match."""
 
 
 class CollectDraft(Routed):
@@ -504,6 +518,25 @@ class TriggerStoppedDraft(Routed):
 class ReattachDraft(Routed):
     type: Literal["task.reattach"] = "task.reattach"
     task_id: str
+
+
+class ScheduleTaskDraft(Routed):
+    """Asks the relay to start a schedule for the task's requester, `to`, once the task completes."""
+
+    type: Literal["task.schedule"] = "task.schedule"
+    task_id: str
+    text: str
+    skill: str | None = None
+    input: JsonObject | None = None
+    cron: Cron | None = None
+    trigger: TriggerChoice | None = None
+    budget: Budget | None = None
+    then: ScheduleFollowUp | None = None
+    expires_at: str | None = None
+    max_price_cents: int | float | None = None
+    output_schema: JsonSchema | None = None
+    actions: list[ProposalAction] | None = None
+    """The links where the requester's human connects the accounts the schedule needs before its first run."""
 
 
 class CostDraft(Routed):
@@ -548,6 +581,7 @@ DeliveredEnvelope: TypeAlias = (
     | ConnectionStoredEnvelope
     | ConnectionRelinkEnvelope
     | ConnectionRecheckEnvelope
+    | ScheduledEnvelope
     | ScheduleStartEnvelope
     | ScheduleHandoverEnvelope
     | TriggerFailedEnvelope
@@ -562,6 +596,7 @@ RelayDraft: TypeAlias = (
     | TriggerStoppedDraft
     | ReattachDraft
     | CostDraft
+    | ScheduleTaskDraft
 )
 
 AddressedDraft: TypeAlias = DeliveredEnvelope | RelayDraft
@@ -585,7 +620,12 @@ TaskEnvelope: TypeAlias = (
 )
 
 Reply: TypeAlias = (
-    ReplyEnvelope | ErrorEnvelope | AcceptEnvelope | RequireEnvelope | RejectEnvelope
+    ReplyEnvelope
+    | ErrorEnvelope
+    | AcceptEnvelope
+    | RequireEnvelope
+    | RejectEnvelope
+    | ScheduledEnvelope
 )
 """An envelope answering an earlier request, identified by `reply_to`."""
 

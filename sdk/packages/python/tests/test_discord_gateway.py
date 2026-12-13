@@ -29,7 +29,7 @@ from agentjam.discord import (
     connect_discord_gateway,
     discord_triggers,
 )
-from tests.helpers import drain, launch, wait_until
+from tests.helpers import drain, launch, wait_until, with_run
 from tests.sources import AccountSource
 
 API = "https://discord.com/api/v10"
@@ -678,7 +678,7 @@ async def test_runs_each_schedule_watching_mentions_with_what_it_needs_to_reply(
 
     relay = MemoryRelay()
     assistant = await launch(
-        "assistant", network=relay, skills=[assistant_skill], on_task=perform
+        "assistant", network=relay, skills=[with_run(assistant_skill, perform)]
     )
     alice = await launch("alice", network=relay)
     bot = await connect_discord_gateway(

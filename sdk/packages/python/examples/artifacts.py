@@ -4,7 +4,6 @@ from collections.abc import AsyncIterator
 from typing import assert_never
 
 from agentjam import (
-    Agent,
     ArtifactSource,
     IncomingTask,
     MemoryRelay,
@@ -61,13 +60,15 @@ async def print_events(task: OutgoingTask) -> None:
 
 
 def screen_proposal(proposal: Proposal, context: SkillContext) -> Verdict:
-    if proposal.skill == "launch-report":
+    if "launch" in proposal.text.lower():
         return accept()
 
     return reject("I only write launch reports")
 
 
-async def report_launch(task: IncomingTask, agent: Agent) -> list[ArtifactSource]:
+async def report_launch(
+    task: IncomingTask, context: SkillContext
+) -> list[ArtifactSource]:
     await task.update("Collecting telemetry")
     await task.deliver(
         artifact(
@@ -93,16 +94,22 @@ async def main() -> None:
     mission_control = await create(
         "mission-control",
         description="Reports on rocket launches",
-        skills=[Skill(name="launch-report", description="Report on a rocket launch")],
+        skills=[
+            Skill(
+                name="launch-report",
+                description="Report on a rocket launch",
+                perform=report_launch,
+            )
+        ],
         network=network,
     )
-    await mission_control.connect(on_proposal=screen_proposal, on_task=report_launch)
+    await mission_control.connect(on_proposal=screen_proposal)
 
     requester = await create("alice", network=network)
     alice = await requester.connect()
 
     try:
-        await alice.propose("mission-control", "Write me a poem")
+        await alice.propose("mission-control", "Write me a poem", skill="launch-report")
     except TaskRejectedError as error:
         print(f"Rejected: {error.reason}")
 

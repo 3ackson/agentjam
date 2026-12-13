@@ -65,6 +65,10 @@ AccessRequirer = Callable[[DeclaredConnection, AccessOptions, Signal], Awaitable
 
 AccessReconnector = Callable[[CredentialSource, AccessOptions, Signal], Awaitable[None]]
 
+AccessConnector = Callable[[str, Signal], Awaitable[None]]
+
+OPTIONAL_ACCESS = "Connect the account the task needs to go on"
+
 
 @dataclass(frozen=True)
 class AccessLink:
@@ -138,6 +142,12 @@ class AccessBroker:
         self._waits = AccessWaits()
         self._link = link
         self._sources = {skill.name: self._construct_sources(skill) for skill in skills}
+        self._optional = {
+            skill.name: frozenset(
+                each.provider for each in skill.optional_connections or []
+            )
+            for skill in skills
+        }
         assert_leaves_undeclared(self.list_sources())
         self._vaulted = {
             id(source) for source in self.list_sources() if self._bind_vaults(source)
@@ -169,7 +179,11 @@ class AccessBroker:
         return list(unique.values())
 
     def list_skill_sources(self, skill: str | None) -> list[CredentialSource]:
+        """Lists the sources of every connection the skill declares, its optional ones included."""
         return list(self._find_sources(skill).values())
+
+    def list_optional_providers(self, skill: str | None) -> frozenset[str]:
+        return frozenset() if skill is None else self._optional.get(skill, frozenset())
 
     @property
     def holds_vaulted(self) -> bool:
@@ -190,13 +204,34 @@ class AccessBroker:
                 receive_revocation(source, revocation)
 
     async def list_actions(
-        self, skill: str | None, grant: ConnectionGrant, input: Any
+        self,
+        skill: str | None,
+        grant: ConnectionGrant,
+        input: Any,
+        require: Sequence[DeclaredConnection] = (),
     ) -> list[ProposalAction]:
-        """Lists the links where the grant's human connects the accounts the skill still lacks for it.
+        """Lists the links where the grant's human connects the accounts the skill still lacks for it, among its
+        required connections and the optional ones in `require`.
 
-        Each connection reads the account the proposal's `input` names, if it selects one.
+        Each connection reads the account the proposal's `input` names, if it selects one. Raises an `AgentJamError`
+        when `require` names a connection that isn't one of the skill's optional ones.
         """
-        sources = self.list_skill_sources(skill)
+        optional = self.list_optional_providers(skill)
+        unknown = next(
+            (each for each in require if each.provider not in optional), None
+        )
+
+        if unknown is not None:
+            raise AgentJamError(
+                f'The "{skill}" skill has no optional {unknown.provider} connection, so accept() can\'t require it'
+            )
+
+        required = {each.provider for each in require}
+        sources = [
+            source
+            for source in self.list_skill_sources(skill)
+            if source.provider not in optional or source.provider in required
+        ]
         request = AuthorizeRequest(input=input)
         urls = await asyncio.gather(
             *(source.authorize(grant, request) for source in sources)
@@ -306,6 +341,32 @@ class AccessBroker:
             await self._await_access(wait, options, locate, signal, asked=asked)
 
         return reconnect
+
+    def construct_connector(
+        self, skill: str | None, grant: ConnectionGrant, proposal_id: str
+    ) -> AccessConnector:
+        """Builds how the running task `proposal_id` waits on its human to connect an optional connection its holder
+        lacks, as `require_access()` waits, returning at once when the holder has the account."""
+
+        async def connect(provider: str, signal: Signal) -> None:
+            source = self._find_source(skill, provider)
+            url = await source.authorize(grant)
+            if url is None:
+                return
+
+            await self._post_required(
+                grant.requester, proposal_id, provider, url, OPTIONAL_ACCESS
+            )
+
+            async def verify() -> bool:
+                return await source.authorize(grant) is None
+
+            wait = AccessWait(provider, grant, proposal_id)
+            options = AccessOptions(reason=OPTIONAL_ACCESS, verify=verify)
+            locate = partial(source.authorize, grant)
+            await self._await_access(wait, options, locate, signal, asked=True)
+
+        return connect
 
     async def require_lost_access(
         self, source: CredentialSource, loss: Revocation
@@ -606,7 +667,10 @@ class AccessBroker:
         self, skill: SkillHandler[Any, Any]
     ) -> dict[str, CredentialSource]:
         sources: dict[str, CredentialSource] = {}
-        for connection in skill.connections or []:
+        for connection in [
+            *(skill.connections or []),
+            *(skill.optional_connections or []),
+        ]:
             if is_secret_connection(connection):
                 sources[connection.provider] = construct_secret_source(
                     connection, partial(self._link.channel, connection.provider)

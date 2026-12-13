@@ -27,6 +27,7 @@ from agentjam import (
     PastTask,
     PaymentRequiredError,
     Proposal,
+    RateLimitedError,
     ReviewPage,
     Skill,
     SkillCard,
@@ -61,7 +62,15 @@ from agentjam._types import (
     TextArtifact,
 )
 from agentjam.grafana import grafana_connection
-from tests.helpers import AnyString, card, collect, list_card
+from tests.helpers import (
+    AnyString,
+    Run,
+    card,
+    collect,
+    default_skill,
+    list_card,
+    with_run,
+)
 from tests.transport import FakeTransport
 
 KEYS = {"alice": "alice-key", "bob": "bob-key"}
@@ -176,6 +185,15 @@ class Network:
 
         return agent
 
+    async def join_running(
+        self, name: str, run: Run, **options: Unpack[ConnectOptions]
+    ) -> Agent:
+        """Joins as `name` with a stored "open" default skill that runs each task with `run`."""
+        skill = default_skill(run)
+        store(self.transport, name, [construct_skill_card(skill)])
+
+        return await self.join(name, **(ConnectOptions(skills=[skill]) | options))
+
 
 @pytest.fixture(autouse=True)
 def environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -258,7 +276,7 @@ class TestConnecting:
                 _timing=TIMING,
             )
             network.agents.append(
-                await connect("bob", network=relay, skills=[MONITOR], on_task=search)
+                await connect("bob", network=relay, skills=[with_run(MONITOR, search)])
             )
             alice = await network.join("alice")
 
@@ -474,6 +492,24 @@ class TestRequests:
         assert refused.value.agent == "bob"
         assert str(found.value) == message
 
+    async def test_maps_rate_limited_failures_to_rate_limited_error_with_when_to_retry(
+        self, network: Network, transport: FakeTransport
+    ) -> None:
+        alice = await network.join("alice")
+        message = '"bob" is taking no more messages from you right now; try again in 90 seconds'
+        transport.failure = {
+            "code": "rate_limited",
+            "message": message,
+            "retryAfterMs": 90_000,
+        }
+
+        with pytest.raises(RateLimitedError) as limited:
+            await alice.send("bob", "hi")
+
+        assert limited.value.agent == "bob"
+        assert limited.value.retry_after_ms == 90_000
+        assert str(limited.value) == message
+
     async def test_maps_other_failures_to_agentjam_error_with_the_relays_message(
         self, network: Network, transport: FakeTransport
     ) -> None:
@@ -627,7 +663,7 @@ class TestRequests:
 
             return "Shipped"
 
-        await network.join("bob", on_task=ship)
+        await network.join_running("bob", ship)
         alice = await network.join("alice")
         task = await alice.propose("bob", "Ship the release")
         message = f'bob committed to task "{task.id}", so it can\'t be canceled'
@@ -665,7 +701,7 @@ class TestRequests:
     async def test_rates_tasks_and_pages_through_reviews(
         self, network: Network, transport: FakeTransport
     ) -> None:
-        await network.join("bob", on_task=lambda task, agent: "Done")
+        await network.join_running("bob", lambda task, agent: "Done")
         alice = await network.join("alice")
         tasks = [await alice.propose("bob", text) for text in ["Translate", "Sum up"]]
         for task in tasks:
@@ -675,6 +711,7 @@ class TestRequests:
         newer = await alice.rate(tasks[1].id, 4)
         first = await alice.reviews("bob", limit=1)
         second = await alice.reviews("bob", limit=1, cursor=first.next)
+        open_card = construct_skill_card(default_skill(lambda task, agent: "Done"))
 
         assert (older.task_id, older.requester, older.executor) == (
             tasks[0].id,
@@ -685,7 +722,7 @@ class TestRequests:
         assert first == ReviewPage(reviews=[newer], next=newer.id)
         assert second == ReviewPage(reviews=[older])
         assert (
-            list_card(card("bob")).model_copy(
+            list_card(card("bob", [open_card])).model_copy(
                 update={"rating": AgentRating(average=4.5, count=2)}
             )
             in await alice.find()
@@ -837,7 +874,7 @@ class TestRequests:
 
             return "Done"
 
-        await network.join("alice", on_task=look_back)
+        await network.join_running("alice", look_back)
         bob = await network.join("bob")
 
         task = await bob.propose("alice", "Run again", idempotency_key="s:2")
@@ -911,7 +948,7 @@ class TestRequests:
         self, network: Network, transport: FakeTransport
     ) -> None:
         reason = "The chart it delivered plots the wrong quarter."
-        await network.join("bob", on_task=lambda task, agent: "A chart")
+        await network.join_running("bob", lambda task, agent: "A chart")
         alice = await network.join("alice")
         task = await alice.propose("bob", "Chart the quarter")
         await task.result()
@@ -1103,8 +1140,8 @@ class TestReconnecting:
             return [each for each in envelopes if each["type"] == "task.propose"]
 
         bob = await network.relay(KEYS["bob"]).connect("bob", ignore)
-        alice = await network.join(
-            "alice", on_proposal=record, on_task=lambda task, agent: "done"
+        alice = await network.join_running(
+            "alice", lambda task, agent: "done", on_proposal=record
         )
         transport.deliver(
             "alice",
@@ -1362,7 +1399,7 @@ class TestReassignedProposals:
 
             return "done"
 
-        bob = await network.join("bob", on_task=perform, on_error=errors.append)
+        bob = await network.join_running("bob", perform, on_error=errors.append)
 
         transport.failure = {"code": code, "message": "Task t moved"}
         transport.deliver("bob", PROPOSAL)
@@ -1396,7 +1433,7 @@ async def test_runs_a_delegated_task_end_to_end(network: Network) -> None:
 
         return f"Done: {task.text}"
 
-    await network.join("bob", on_task=report)
+    await network.join_running("bob", report)
     alice = await network.join("alice")
 
     task = await alice.propose("bob", "the report")

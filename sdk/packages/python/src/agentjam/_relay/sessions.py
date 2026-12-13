@@ -27,6 +27,7 @@ from agentjam._protocol import (
     RejectEnvelope,
     ReplyEnvelope,
     RequireEnvelope,
+    ScheduledEnvelope,
     ScheduleEndEnvelope,
     ScheduleHandoverEnvelope,
     ScheduleStartEnvelope,
@@ -282,7 +283,9 @@ class SessionBook:
                     envelope.sender, envelope.proposal_id, "executor", name
                 )
 
-            case DisconnectEnvelope() | ConnectionRevokedEnvelope():
+            case (
+                DisconnectEnvelope() | ConnectionRevokedEnvelope() | ScheduledEnvelope()
+            ):
                 return next(iter(self._list_sessions(name)), None)
 
             case _:
@@ -370,6 +373,7 @@ class SessionBook:
                 | ConnectionRelinkEnvelope()
                 | ConnectionRecheckEnvelope()
                 | ConnectionRevokedEnvelope()
+                | ScheduledEnvelope()
             ):
                 return
 

@@ -15,7 +15,7 @@ from agentjam import (
     accept,
 )
 from agentjam._protocol import ProposeEnvelope
-from tests.helpers import ManualRelay, launch, wait_until
+from tests.helpers import ManualRelay, default_skill, launch, wait_until, with_run
 
 MAIL_CONFIG = {
     "type": "object",
@@ -59,7 +59,10 @@ async def record_principals(network: MemoryRelay) -> Principals:
         name="triage", description="Triages email", triggers={"new-email": trigger}
     )
     await launch(
-        "inbox", network=network, skills=[skill], on_proposal=approve, on_task=triage
+        "inbox",
+        network=network,
+        skills=[with_run(skill, triage)],
+        on_proposal=approve,
     )
     alice = await launch("alice", network=network)
 
@@ -123,8 +126,8 @@ async def test_is_the_email_of_the_human_behind_the_chains_first_proposer_on_the
 
         return "Translated"
 
-    await launch("translator", network=network, on_task=translate)
-    await launch("planner", network=network, on_task=plan)
+    await launch("translator", network=network, skills=[default_skill(translate)])
+    await launch("planner", network=network, skills=[default_skill(plan)])
     alice = await launch("alice", network=network)
 
     await (await alice.propose("planner", "Hello")).result()
@@ -149,7 +152,7 @@ async def test_falls_back_to_the_proposer_as_a_guest_when_the_relay_sends_none()
 
         return "Done"
 
-    await launch("bob", network=relay, on_proposal=approve, on_task=run)
+    await launch("bob", network=relay, on_proposal=approve, skills=[default_skill(run)])
 
     await relay.deliver(
         ProposeEnvelope(id="t1", sender="alice", to="bob", text="Do it")

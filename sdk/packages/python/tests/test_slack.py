@@ -32,7 +32,7 @@ from agentjam._types import (
 )
 from agentjam._utils import resolve_value, spawn
 from agentjam.slack import slack_events, slack_triggers
-from tests.helpers import drain, flush, launch, wait_until
+from tests.helpers import drain, flush, launch, wait_until, with_run
 from tests.sources import AccountSource
 from tests.webhooks import (
     FakeContext,
@@ -374,7 +374,7 @@ async def test_runs_each_watching_schedule_on_a_channel_message_with_what_it_nee
 
     relay = MemoryRelay()
     assistant = await launch(
-        "assistant", network=relay, skills=[assistant_skill], on_task=perform
+        "assistant", network=relay, skills=[with_run(assistant_skill, perform)]
     )
     alice = await launch("alice", network=relay)
 

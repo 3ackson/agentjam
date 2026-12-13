@@ -49,12 +49,14 @@ from tests.credentials import await_first_run, read_text
 from tests.gateway import FakeGateway
 from tests.helpers import (
     ManualRelay,
+    Run,
     construct_id_token,
     flush,
     launch,
     launched,
     start_first_runs_right_away,
     wait_until,
+    with_run,
 )
 from tests.oauth_vault import FakeOAuthVault, Grant, VaultRequest
 from tests.scripted_relay import RelinkRequest, ScriptedRelay, TaskParties
@@ -230,9 +232,11 @@ def world() -> Iterator[World]:
 async def setup(
     world: World,
     google: OAuthConnection | None = None,
+    *,
+    run: Run | None = None,
     **executor: Unpack[ConnectOptions],
 ) -> Setup:
-    """Connects an "inbox" executor whose skill needs `google`, and an "alice" that hears what her human must do."""
+    """Connects an "inbox" executor whose skill needs `google` and runs with `run`, and an "alice" that hears what her human must do."""
     connection = google or construct_google()
 
     async def reply(task: IncomingTask, agent: Agent) -> str:
@@ -241,7 +245,7 @@ async def setup(
     skill = Skill(
         name="inbox", description="Summarizes your inbox", connections=[connection]
     )
-    options = ConnectOptions(skills=[skill], on_task=reply)
+    options = ConnectOptions(skills=[with_run(skill, run or reply)])
     inbox = await launch("inbox", network=world.relay, **(options | executor))
 
     requests: list[ActionRequest] = []
@@ -796,7 +800,7 @@ class TestTokens:
 
             return account.id if account is not None else None
 
-        started = await setup(world, google, on_task=read_account)
+        started = await setup(world, google, run=read_account)
 
         task = await propose_inbox(started.requester)
 
@@ -1057,7 +1061,7 @@ class TestRevoking:
             "google", "alice", Grant(scopes={"default": [GMAIL]})
         )
         canceled, perform = construct_watcher()
-        started = await setup(world, on_task=perform)
+        started = await setup(world, run=perform)
         events = watch_events(started.google)
         task = await propose_inbox(started.requester)
         await wait_until(lambda: "/credentials/oauth/authorize" in world.vault.paths)
@@ -1093,7 +1097,7 @@ class TestRevoking:
         self, world: World
     ) -> None:
         canceled, perform = construct_watcher()
-        started = await setup(world, on_task=perform)
+        started = await setup(world, run=perform)
         events = watch_events(started.google)
         task = await propose_inbox(started.requester)
         await wait_until(lambda: "/credentials/oauth/authorize" in world.vault.paths)

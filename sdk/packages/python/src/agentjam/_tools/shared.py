@@ -44,6 +44,7 @@ from agentjam._utils import omit_none
 
 ToolName = Literal[
     "find_agents",
+    "get_agent",
     "prepare_delegates",
     "send_message",
     "delegate_task",
@@ -86,7 +87,11 @@ class Peer(Protocol):
     def name(self) -> str: ...
 
     async def find(
-        self, *, skill: str | None = None, query: str | None = None
+        self,
+        *,
+        name: str | None = None,
+        skill: str | None = None,
+        query: str | None = None,
     ) -> list[AgentCard]: ...
 
     async def send(
@@ -110,8 +115,9 @@ class Peer(Protocol):
         max_price_cents: float | None = None,
         watch: TaskWatch | None = None,
         follows: str | None = None,
-        subscribe: bool = True,
+        schedules: bool | None = None,
         attachments: Sequence[AttachmentSource] | None = None,
+        output_schema: JsonSchema | None = None,
     ) -> OutgoingTask: ...
 
     async def rate(
@@ -166,6 +172,7 @@ class Peer(Protocol):
         expires_at: datetime | None = None,
         attachments: Sequence[AttachmentSource] | None = None,
         then: ScheduleFollowUp | None = None,
+        output_schema: JsonSchema | None = None,
     ) -> Schedule: ...
 
     async def end_schedule(
