@@ -11,6 +11,7 @@ import { fixDatadogAlerts } from "./skills/fixDatadogAlerts.js";
 import { fixGrafanaAlerts } from "./skills/fixGrafanaAlerts.js";
 import { fixPagerDutyIncidents } from "./skills/fixPagerDutyIncidents.js";
 import { fixSentryErrors } from "./skills/fixSentryErrors.js";
+import { handleRequest } from "./skills/handleRequest.js";
 import { improveObservability } from "./skills/improveObservability.js";
 import { investigateBugReport } from "./skills/investigateBugReport.js";
 import { reliabilityDigest } from "./skills/reliabilityDigest.js";
@@ -47,6 +48,7 @@ class Services {
     watchSentryDeploys,
     watchDatadogDeploys,
     reliabilityDigest,
+    handleRequest,
     searchSplunkLogs,
     searchPostHogLogs,
     searchDatadogLogs,
@@ -66,7 +68,8 @@ class Services {
             "merged fix held and reopens the incident when the error returns, writes postmortems from the " +
             "evidence, adds the logging, metrics or alerts an undecided incident lacked, triages a repository's " +
             "open issues, watches GitHub, Sentry and Datadog deploys for error-rate regressions and proposes " +
-            "reverts, and sends a reliability digest of what changed.",
+            "reverts, and sends a reliability digest of what changed. Any other request about a repository, " +
+            `in your own words, goes to whichever of these or of ${CODER_AGENT_NAME}'s skills does it.`,
         );
       });
     });
@@ -80,7 +83,7 @@ class Services {
   public connection(modelFor: ModelFactory): ConnectHandlers<AgentContext> {
     return {
       skills: this.skills,
-      context: { modelFor },
+      context: { modelFor, skills: this.skills },
       onProposal: modelGate,
       ...TraceServices.handlers(TraceCommands, AGENT_NAME, {
         conversations: KEPT_CONVERSATIONS,

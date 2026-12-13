@@ -48,6 +48,8 @@ export const WATCH_DATADOG_DEPLOYS_SKILL_NAME = "Watch Datadog Deploys";
 
 export const RELIABILITY_DIGEST_SKILL_NAME = "Reliability Digest";
 
+export const HANDLE_REQUEST_SKILL_NAME = "Handle Request";
+
 export const HOLD_CENTS = 50;
 
 const SKILL_PRICE_TERMS = {
@@ -99,4 +101,9 @@ export const WRITE_POSTMORTEM_PRICE = constructMeteredPrice({
 export const RELIABILITY_DIGEST_PRICE = constructMeteredPrice({
   ...SKILL_PRICE_TERMS,
   typicalCents: { low: 0, high: 1 },
+});
+
+export const HANDLE_REQUEST_PRICE = constructMeteredPrice({
+  ...SKILL_PRICE_TERMS,
+  typicalCents: { low: 5, high: 1500 },
 });
