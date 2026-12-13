@@ -340,9 +340,9 @@ class Agent:
         """Builds the SDK-neutral tools a default skill's model gets beside `tools` while it runs a task, which an
         adapter's `open_skill()` adds itself and a hand-written loop adds the same way.
 
-        They run the agent's other skills as subtasks of the task (`run_skill`), start schedules for its requester
-        (`schedule_for_requester`), and record the structured output its requester asked for (`set_output`), each
-        offered only when the task can use it.
+        They run the agent's other skills as subtasks of the task (`run_skill`) and start schedules for its requester
+        (`schedule_for_requester`), each offered only when the task can use it. A task's structured output goes
+        through `set_structured_output()` once the loop ends instead.
 
         Args:
             task: The task the model runs.
@@ -351,7 +351,7 @@ class Agent:
         Returns:
             The task's tools, in the order of `open_skill_tool_names`.
         Raises:
-            AgentJamError: If `runnable_skills` names a skill the agent doesn't have.
+            AgentJamError: If `runnable_skills` names a skill the agent doesn't have, or its default skill.
         """
         return create_open_skill_tools(
             task, self, self._shelf, self.card.skills, runnable_skills

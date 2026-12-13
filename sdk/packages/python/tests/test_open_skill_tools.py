@@ -14,7 +14,7 @@ from agentjam import (
     TaskFailedError,
     open_skill_tool_names,
 )
-from tests.helpers import FakeClock, default_skill, launch, list_texts, with_run
+from tests.helpers import FakeClock, default_skill, launch, with_run
 from tests.test_task_schedules import OPTED_OUT, connect_forum, propose_post
 from tests.tools import parse
 
@@ -92,12 +92,11 @@ async def test_offers_only_the_tools_each_task_can_use() -> None:
 
     assert script.names == [
         ["run_skill", "schedule_for_requester"],
-        ["run_skill", "schedule_for_requester", "set_output"],
+        ["run_skill", "schedule_for_requester"],
     ]
     assert '{"name":"summarize","description":"Summarize a text"}' in script.describe(
         "run_skill"
     )
-    assert '"properties":{"title":{"type":"string"}}' in script.describe("set_output")
 
 
 async def test_offers_no_run_skill_to_an_agent_with_only_its_default_skill() -> None:
@@ -167,6 +166,19 @@ async def test_refuses_a_runnable_skill_the_agent_lacks() -> None:
     with pytest.raises(
         TaskFailedError,
         match='The agent has no skill named "paint" for run_skill to run',
+    ):
+        await task.result()
+
+
+async def test_refuses_to_make_the_default_skill_runnable() -> None:
+    script = ToolScript(runnable_skills=["summarize", "open"])
+    alice = await launch_helper(script, SUMMARIZE)
+
+    task = await alice.propose("helper", "Plan a trip")
+
+    with pytest.raises(
+        TaskFailedError,
+        match='The "open" skill is the agent\'s default, which run_skill never runs',
     ):
         await task.result()
 
@@ -241,31 +253,6 @@ async def test_offers_no_schedule_tool_to_a_schedule_run(clock: FakeClock) -> No
     await anext(runs)
 
     assert script.names == [[]]
-
-
-async def test_records_the_structured_output_the_requester_asked_for() -> None:
-    script = ToolScript(("set_output", {"output": '{"title": "Lisbon"}'}))
-    alice = await launch_helper(script)
-
-    task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
-
-    assert list_texts(await task.result()) == ["Done"]
-    assert await task.get_output() == {"title": "Lisbon"}
-    assert script.outputs == ["Recorded the task's structured output."]
-
-
-async def test_returns_an_output_off_the_schema_as_text_for_the_model_to_fix() -> None:
-    script = ToolScript(
-        ("set_output", {"output": '{"name": "Lisbon"}'}),
-        ("set_output", {"output": '{"title": "Lisbon"}'}),
-    )
-    alice = await launch_helper(script)
-
-    task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
-    await task.result()
-
-    assert script.outputs[0].startswith("Error: ")
-    assert await task.get_output() == {"title": "Lisbon"}
 
 
 async def test_refuses_to_connect_with_a_tool_named_like_a_task_tool() -> None:

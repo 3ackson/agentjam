@@ -190,11 +190,6 @@ class IncomingTask(Protocol[InputT_co]):
         ...
 
     @property
-    def output(self) -> JsonObject | None:
-        """The structured output `set_output()` set so far, if any."""
-        ...
-
-    @property
     def attachments(self) -> list[Attachment]:
         """The files the requester attached, already downloaded."""
         ...
@@ -848,10 +843,6 @@ class TaskExecution:
     @property
     def handed_over(self) -> bool:
         return self._handed_over
-
-    @property
-    def output(self) -> JsonObject | None:
-        return self._output
 
     @property
     def held_cents(self) -> float | None:

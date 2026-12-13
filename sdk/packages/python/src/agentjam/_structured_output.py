@@ -45,8 +45,7 @@ async def set_structured_output(
     task: IncomingTask, answer: str, model: StructuredModel
 ) -> JsonObject | None:
     """Turns the final answer of a model's loop into the output `task.output_schema` describes, with one more call to
-    `model`, and sets it as the task's output. Adapters end every task with an output schema its loop set none for
-    this way.
+    `model`, and sets it as the task's output. Adapters end every task with an output schema this way.
 
     Args:
         task: The task the answer is for.

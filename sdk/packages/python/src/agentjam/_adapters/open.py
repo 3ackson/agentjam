@@ -89,7 +89,7 @@ class ModelAdapter:
         """Builds the agent's default skill, which runs the tasks, schedules and follow-ups that name no skill.
 
         Its model gets the network tools and the open skill tools `agent.get_open_skill_tools()` returns, and a task
-        with an output schema its loop set none for ends with one more call to the model, for that output.
+        with an output schema ends with one more call to the model for that output.
 
         Args:
             runnable_skills: The skills `run_skill` may run, such as the ones the model can't do itself. Defaults to
@@ -118,8 +118,7 @@ class ModelAdapter:
 
         chunks: list[str] = []
         await task.deliver(artifact(collect_chunks(answer, chunks)))
-        if task.output is None:
-            await set_structured_output(task, "".join(chunks), self._structure)
+        await set_structured_output(task, "".join(chunks), self._structure)
 
         return None
 

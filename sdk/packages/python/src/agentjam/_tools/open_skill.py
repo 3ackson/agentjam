@@ -26,7 +26,7 @@ from agentjam._tools.shared import ArtifactShelf, NetworkTool, Peer, settle_task
 from agentjam._types import SkillCard
 from agentjam._utils import encode_json, omit_none, spawn
 
-OpenSkillToolName = Literal["run_skill", "schedule_for_requester", "set_output"]
+OpenSkillToolName = Literal["run_skill", "schedule_for_requester"]
 """The name of a tool a default skill's model gets beside the network tools while it runs a task."""
 
 open_skill_tool_names: tuple[OpenSkillToolName, ...] = get_args(OpenSkillToolName)
@@ -88,15 +88,6 @@ class OpenSkillToolkit:
             )
         )
 
-    async def set_output(self, arguments: ToolArguments) -> str:
-        output = read_optional_object(arguments, "output")
-        if output is None:
-            raise AgentJamError('"output" must be a JSON object')
-
-        await self._task.set_output(output)
-
-        return "Recorded the task's structured output."
-
 
 def describe_skill(skill: SkillCard) -> dict[str, object]:
     return omit_none(
@@ -117,7 +108,7 @@ def pick_runnable_skills(
     skill or the task's own.
 
     Raises:
-        AgentJamError: If `runnable_skills` names a skill the agent doesn't have.
+        AgentJamError: If `runnable_skills` names a skill the agent doesn't have, or its default skill.
     """
     names = {skill.name for skill in skills}
     unknown = next((name for name in runnable_skills or [] if name not in names), None)
@@ -126,11 +117,16 @@ def pick_runnable_skills(
             f'The agent has no skill named "{unknown}" for run_skill to run'
         )
 
+    default = next((skill.name for skill in skills if skill.default), None)
+    if default is not None and default in (runnable_skills or []):
+        raise AgentJamError(
+            f'The "{default}" skill is the agent\'s default, which run_skill never runs'
+        )
+
     return [
         skill
         for skill in skills
-        if not skill.default
-        and skill.name != task.skill
+        if skill.name not in (default, task.skill)
         and (runnable_skills is None or skill.name in runnable_skills)
     ]
 
@@ -153,7 +149,7 @@ def create_open_skill_tools(
     Returns:
         The tools the task can use, in the order of `open_skill_tool_names`.
     Raises:
-        AgentJamError: If `runnable_skills` names a skill the agent doesn't have.
+        AgentJamError: If `runnable_skills` names a skill the agent doesn't have, or its default skill.
     """
     runnable = pick_runnable_skills(skills, task, runnable_skills)
     names = [skill.name for skill in runnable]
@@ -196,20 +192,6 @@ def create_open_skill_tools(
                     },
                 ),
                 run=toolkit.schedule_for_requester,
-            )
-        )
-
-    if task.output_schema is not None:
-        tools.append(
-            NetworkTool(
-                name="set_output",
-                description=f"Record this task's structured output, which your requester reads beside your answer, as an object matching this JSON Schema: {encode_json(task.output_schema)}. Without it, the output is drawn from your final answer once you finish.",
-                input_schema=construct_object_schema(
-                    {
-                        "output": "The task's structured output, as JSON text of an object matching the schema"
-                    }
-                ),
-                run=toolkit.set_output,
             )
         )
 

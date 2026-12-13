@@ -153,9 +153,7 @@ async def test_limits_run_skill_to_the_runnable_skills_without_publishing_them()
     assert "runnable" not in card.model_dump_json(by_alias=True).lower()
 
 
-async def test_asks_the_model_for_the_output_a_requesters_schema_describes_once_the_loop_set_none() -> (
-    None
-):
+async def test_asks_the_model_for_the_output_a_requesters_schema_describes() -> None:
     model = ScriptedModel({"title": "Lisbon"})
     alice = await launch_helper(ModelAdapter(AdapterHandlers(), run_loop, model))
 
@@ -168,7 +166,7 @@ async def test_asks_the_model_for_the_output_a_requesters_schema_describes_once_
     assert "Ran open: Name the trip" in request.prompt
 
 
-async def test_keeps_the_output_the_loop_set_without_asking_again() -> None:
+async def test_ends_with_the_models_output_even_when_the_loop_set_one() -> None:
     async def set_title(task: IncomingTask) -> AsyncIterator[str]:
         await task.set_output({"title": "Porto"})
         yield "Named it"
@@ -184,8 +182,8 @@ async def test_keeps_the_output_the_loop_set_without_asking_again() -> None:
     task = await alice.propose("helper", "Name the trip", output_schema=TITLE_SCHEMA)
 
     assert list_texts(await task.result()) == ["Named it"]
-    assert await task.get_output() == {"title": "Porto"}
-    assert model.requests == []
+    assert await task.get_output() == {"title": "Lisbon"}
+    assert len(model.requests) == 1
 
 
 async def test_asks_for_no_output_without_an_output_schema() -> None:

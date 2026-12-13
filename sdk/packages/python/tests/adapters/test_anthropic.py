@@ -373,30 +373,6 @@ async def test_gives_claude_the_network_tools_alongside_its_own_and_runs_them() 
     ]
 
 
-async def test_records_the_output_claude_sets_for_a_requesters_output_schema() -> None:
-    schema = {
-        "type": "object",
-        "properties": {"title": {"type": "string"}},
-        "required": ["title"],
-    }
-    scripted = ScriptedAnthropic(
-        [
-            [tool_use("set_output", {"output": '{"title": "Lisbon"}'})],
-            [text("Named it")],
-        ]
-    )
-    alice = await serve(
-        "namer",
-        construct_options(from_anthropic(scripted.construct_client(), **PARAMS)),
-    )
-
-    task = await alice.propose("namer", "Name the trip", output_schema=schema)
-
-    assert list_texts(await task.result()) == ["Named it"]
-    assert await task.get_output() == {"title": "Lisbon"}
-    assert [tool["name"] for tool in scripted.requests[0]["tools"]][-1] == "set_output"
-
-
 async def test_asks_claude_for_the_output_with_a_forced_tool_when_it_set_none() -> None:
     schema = {
         "type": "object",
@@ -415,6 +391,7 @@ async def test_asks_claude_for_the_output_with_a_forced_tool_when_it_set_none() 
     artifacts = await task.result()
 
     request = scripted.requests[1]
+    assert "set_output" not in [tool["name"] for tool in scripted.requests[0]["tools"]]
     assert list_texts(artifacts) == ["Lisbon it is"]
     assert await task.get_output() == {"title": "Lisbon"}
     assert request["tool_choice"] == {"type": "tool", "name": "output"}
