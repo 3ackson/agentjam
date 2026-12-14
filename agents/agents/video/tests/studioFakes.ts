@@ -1,6 +1,10 @@
 import { WorkspaceCommands } from "@agentjam/lib-harness";
 import { constructFakeStep } from "@agentjam/lib-testing";
-import type { IncomingTask, LabeledContent } from "@agentjam/sdk";
+import type {
+  IncomingMessage,
+  IncomingTask,
+  LabeledContent,
+} from "@agentjam/sdk";
 import type {
   LanguageModelV4CallOptions,
   LanguageModelV4GenerateResult,
@@ -412,6 +416,7 @@ export const fakeTask = ({
   const updates: string[] = [];
   const delivered: LabeledContent[] = [];
   const questions: string[] = [];
+  const inbox: IncomingMessage[] = [];
 
   const task = {
     id: "task-1",
@@ -434,9 +439,13 @@ export const fakeTask = ({
         return reply === undefined ? fallback : { text: reply };
       },
     ),
+    openInbox: () => ({ take: () => inbox.splice(0) }),
   } as unknown as IncomingTask;
 
-  return { task, updates, delivered, questions };
+  const steer = (text: string) =>
+    inbox.push({ id: `change-${inbox.length + 1}`, text } as IncomingMessage);
+
+  return { task, updates, delivered, questions, steer };
 };
 
 export const promptText = ({ prompt }: LanguageModelV4CallOptions) =>

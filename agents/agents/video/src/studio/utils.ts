@@ -71,7 +71,7 @@ export const savedSession = (session: Session): SavedSession => ({
   read: session.read,
   outcomes: session.outcomes,
   stages: session.stages,
-  directorSteps: session.directorSteps,
+  directorSteps: session.steps.used,
   nudges: session.nudges,
   refusals: session.refusals,
   reviewed: session.reviewed ?? null,
@@ -81,6 +81,7 @@ export const savedSession = (session: Session): SavedSession => ({
   spentCents: session.clock.spentCents,
   sandboxSeconds: SandboxServices.runtimeSeconds(session.workspace),
   messages: withoutImages(session.messages),
+  ...(session.steering && { changes: session.steering.changes }),
 });
 
 export const EMPTY_ASSEMBLY: Assembly = {

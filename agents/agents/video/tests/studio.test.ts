@@ -1981,3 +1981,142 @@ describe("StudioServices", () => {
     );
   });
 });
+
+describe("Steering an edit", () => {
+  const CHANGE = "End on our logo";
+
+  it("reads a change sent during a step into the ledger, and the director goes on with it", async () => {
+    const studio = stubStudio();
+    const { task, steer, updates } = fakeTask();
+
+    stubVid(studio);
+
+    studio.on(/echo look/, () => {
+      steer(CHANGE);
+
+      return { output: "look" };
+    });
+
+    const director = directorModel([
+      briefStep(),
+      bash("echo look"),
+      amendStep({ directions: [OUTRO] }),
+      finish(),
+    ]);
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }),
+    );
+
+    const steered = promptText(director.doGenerateCalls[3]!);
+
+    expect(director.doGenerateCalls).toHaveLength(4);
+    expect(steered).toContain(CHANGE);
+    expect(steered).toContain("Their changes added these directions");
+    expect(edit.quality.ledger.map(({ id }) => id)).toEqual(["d1", "d2"]);
+    expect(edit.quality.changes).toEqual([{ text: CHANGE, applied: true }]);
+    expect(updates.some((update) => update.includes("too late"))).toBe(false);
+  });
+
+  it("reopens a finished edit for a change sent while it finished, and finishes it again", async () => {
+    const studio = stubStudio();
+    const { task, steer } = fakeTask();
+    let gated = 0;
+
+    stubVid(studio);
+
+    studio.on(/vid gate/, () => {
+      if (gated++ === 0) steer(CHANGE);
+
+      studio.files.set(
+        projectPath("out/gate.json"),
+        JSON.stringify(CLEAN_GATE),
+      );
+    });
+
+    const director = directorModel([
+      briefStep(),
+      finish(),
+      amendStep({ directions: [OUTRO] }),
+      finish(),
+    ]);
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }),
+    );
+
+    expect(gated).toBe(2);
+    expect(director.doGenerateCalls).toHaveLength(4);
+    expect(promptText(director.doGenerateCalls[3]!)).toContain(CHANGE);
+    expect(edit.quality.changes).toEqual([{ text: CHANGE, applied: true }]);
+  });
+
+  it("saves a change as it arrives, and a resumed attempt makes the one the earlier attempt never applied", async () => {
+    const studio = stubStudio();
+    const interrupted = fakeTask({ handedOver: true });
+    const resumed = fakeTask({ resumed: true });
+    const sessionFile = `${WORKSPACE_DIR}/edit/studio.json`;
+    let savedOnArrival = "";
+
+    stubVid(studio);
+    vi.spyOn(SandboxServices, "carryOver").mockResolvedValue(undefined);
+
+    vi.mocked(SandboxServices.forTask).mockImplementation(async (opened) => ({
+      workspace: studio.workspace,
+      origin: opened.resumed ? "reopened" : "opened",
+    }));
+
+    studio.on(/echo look/, () => {
+      interrupted.steer(CHANGE);
+
+      return { output: "look" };
+    });
+
+    const steps = [briefStep(), bash("echo look")];
+
+    const dying = new MockLanguageModelV4({
+      modelId: DEFAULT_MODEL,
+      doGenerate: async () => {
+        const step = steps.shift();
+
+        if (step) return step;
+
+        savedOnArrival ||= studio.files.get(sessionFile) as string;
+
+        throw new Error("The session ended");
+      },
+    });
+
+    await expect(
+      StudioServices.editVideo(
+        source(),
+        INPUT,
+        studioContext(interrupted.task, { script: dying }),
+      ),
+    ).rejects.toThrow("The session ended");
+
+    expect(JSON.parse(savedOnArrival).changes).toEqual([
+      { id: "change-1", text: CHANGE, receivedAt: expect.any(String) },
+    ]);
+
+    studio.files.set(sessionFile, savedOnArrival);
+
+    const director = directorModel([
+      amendStep({ directions: [OUTRO] }),
+      finish(),
+    ]);
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(resumed.task, { script: director }),
+    );
+
+    expect(promptText(director.doGenerateCalls[1]!)).toContain(CHANGE);
+    expect(edit.quality.changes).toEqual([{ text: CHANGE, applied: true }]);
+  });
+});

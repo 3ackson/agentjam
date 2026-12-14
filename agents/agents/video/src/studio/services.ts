@@ -1,21 +1,21 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { computeUsageCostCents } from "@agentjam/lib-costs";
 import { errorMessage } from "@agentjam/lib-errors";
 import {
-  cachedInstructions,
+  changesNote,
   clockNote,
+  CrewServices,
   elapsedMs,
   FinishServices,
-  pruneImages,
+  isApplied,
   resolvedPath,
   skillLines,
   startClock,
+  SteeringServices,
   timeIsUp,
-  withCacheBreakpoint,
-  type StepCount,
+  type Change,
 } from "@agentjam/lib-harness";
 import type { IncomingTask } from "@agentjam/sdk";
-import { generateText, stepCountIs, tool } from "ai";
+import { tool } from "ai";
 import { posix } from "node:path";
 import { BriefServices } from "../brief/services.js";
 import type { LedgerChanges, LedgerRow } from "../brief/types.js";
@@ -53,6 +53,7 @@ import { SandboxServices } from "../sandbox/services.js";
 import type { Workspace } from "../sandbox/types.js";
 import { ShotServices } from "../shot/services.js";
 import type { ShotOrder } from "../shot/types.js";
+import type { PromptSection } from "../style/types.js";
 import { PROJECT_DIR } from "../toolbox/constants.js";
 import { ToolboxServices } from "../toolbox/services.js";
 import { StudioCommands } from "./commands.js";
@@ -164,9 +165,17 @@ class Services {
             startedAt,
           );
 
-      await this.direct(session);
+      const steering = {
+        replayed: saved?.changes ?? [],
+        save: () => this.save(session),
+      };
 
-      return await this.deliver(session);
+      return await SteeringServices.during(task, steering, async (opened) => {
+        session.steering = opened;
+        await this.direct(session);
+
+        return this.deliver(session);
+      });
     } finally {
       await SandboxServices.release(workspace, task, (kept) =>
         StudioCommands.forgetSession(kept),
@@ -244,13 +253,15 @@ class Services {
       outcomes: [],
       stages,
       messages: [],
-      directorSteps: 0,
+      steps: { used: 0, max: MAX_DIRECTOR_STEPS },
       nudges: 0,
       refusals: 0,
       reviewed,
       reviews: [],
       asks: [],
       finish: undefined,
+      steering: undefined,
+      saving: Promise.resolve(),
     };
 
     session.messages = [
@@ -442,30 +453,31 @@ class Services {
         ...saved.messages,
         { role: "user", content: this.resumeNote() },
       ],
-      directorSteps: saved.directorSteps,
+      steps: { used: saved.directorSteps, max: MAX_DIRECTOR_STEPS },
       nudges: saved.nudges,
       refusals: saved.refusals,
       reviewed: saved.reviewed ?? undefined,
       reviews: saved.reviews,
       asks: saved.asks,
       finish: undefined,
+      steering: undefined,
+      saving: Promise.resolve(),
     };
   }
 
   private save(session: Session) {
-    return StudioCommands.saveSession(session.workspace, savedSession(session));
+    const saved = session.saving.then(() =>
+      StudioCommands.saveSession(session.workspace, savedSession(session)),
+    );
+
+    session.saving = saved.catch(() => undefined);
+
+    return saved;
   }
 
   private async direct(session: Session) {
     const { context, clock, stages } = session;
     const { models, task } = context;
-
-    const steps: StepCount = {
-      used: session.directorSteps,
-      max: MAX_DIRECTOR_STEPS,
-    };
-
-    const tools = this.tools(session, steps);
     const startedAt = Date.now();
 
     const before = {
@@ -476,8 +488,6 @@ class Services {
     const record = () => {
       const elsewhere = elsewhereSeconds(stages) - before.elsewhere;
 
-      session.directorSteps = steps.used;
-
       stages.direct = Math.max(
         0,
         Math.round(
@@ -486,52 +496,31 @@ class Services {
       );
     };
 
-    while (
-      session.finish === undefined &&
-      session.nudges <= MAX_DIRECTOR_NUDGES &&
-      steps.used < steps.max
-    ) {
-      const taken = steps.used;
-
-      await generateText({
-        model: models.script,
-        instructions: cachedInstructions(this.instructions(session)),
-        messages: session.messages,
-        tools,
-        abortSignal: task.signal,
-        stopWhen: [
-          () => session.finish !== undefined,
-          stepCountIs(steps.max - taken),
-        ],
-        prepareStep: ({ stepNumber, messages: sent }) => {
-          steps.used = taken + stepNumber + 1;
-          session.messages = withCacheBreakpoint(pruneImages(sent));
-
-          return { messages: session.messages };
+    await CrewServices.direct({
+      model: models.script,
+      instructions: this.instructions(session),
+      session,
+      tools: this.tools(session),
+      nudge: this.nudge(),
+      maxNudges: MAX_DIRECTOR_NUDGES,
+      done: () => session.finish !== undefined,
+      save: async () => {
+        record();
+        await this.save(session);
+      },
+      signal: task.signal,
+      clock,
+      task,
+      ...(session.steering && {
+        steering: {
+          steering: session.steering,
+          apply: (changes: Change[]) => this.steered(session, changes),
+          reopen: () => {
+            session.finish = undefined;
+          },
         },
-        onStepEnd: async (step) => {
-          const costCents = computeUsageCostCents(models.script, step.usage);
-
-          task.incrementCost(costCents);
-          clock.spentCents += costCents;
-          // INVARIANT: a step's response holds only that step's messages, so the conversation is
-          // what the step was sent followed by what it answered.
-          session.messages = [...session.messages, ...step.response.messages];
-
-          record();
-          await this.save(session);
-        },
-      });
-
-      if (session.finish === undefined) {
-        session.nudges += 1;
-
-        session.messages = [
-          ...session.messages,
-          { role: "user", content: this.nudge() },
-        ];
-      }
-    }
+      }),
+    });
 
     if (session.finish === undefined) {
       await this.finish(
@@ -547,8 +536,8 @@ class Services {
     record();
   }
 
-  private tools(session: Session, steps: StepCount) {
-    const { context, workspace, clock, skills, read, input } = session;
+  private tools(session: Session) {
+    const { context, workspace, clock, skills, read, input, steps } = session;
 
     const noted = (message: string) => `${message}\n${clockNote(clock, steps)}`;
 
@@ -1054,6 +1043,10 @@ class Services {
         unmet: finish.unmet,
         reviews: session.reviews,
         asks: session.asks,
+        changes: (session.steering?.changes ?? []).map((change) => ({
+          text: change.text,
+          applied: isApplied(change),
+        })),
         shots: session.outcomes,
         clips,
         gate: finish.gate,
@@ -1062,7 +1055,7 @@ class Services {
           ceilingSeconds: clock.ceilingMs / 1000,
           usedSeconds: Math.round(elapsedMs(clock) / 1000),
           reachedCeiling: timeIsUp(clock),
-          directorSteps: session.directorSteps,
+          directorSteps: session.steps.used,
           modelCostCents: Math.round(clock.spentCents),
         },
         stages,
@@ -1146,7 +1139,7 @@ class Services {
     const changes =
       reply === null
         ? { added: [], retired: [] }
-        : await this.amended(session, question, reply);
+        : await this.amended(session, reply, question);
 
     session.retired.push(
       ...changes.retired.map(({ id, words }) => ({ id, words })),
@@ -1175,8 +1168,8 @@ class Services {
 
   private async amended(
     session: Session,
-    question: string,
-    reply: string,
+    said: string,
+    question?: string,
   ): Promise<LedgerChanges> {
     const { context, workspace } = session;
     const base = await StudioCommands.base(workspace);
@@ -1188,7 +1181,7 @@ class Services {
         before,
         await BriefServices.amend(
           before,
-          reply,
+          said,
           question,
           [],
           getFootageKind(base),
@@ -1226,7 +1219,7 @@ class Services {
     return renderer.render();
   }
 
-  private replyNote(reply: string | null, { added, retired }: LedgerChanges) {
+  private replyNote(reply: string | null, changes: LedgerChanges) {
     const renderer = new MarkdownPromptRenderer();
 
     renderer.section("reply", (replySection) => {
@@ -1242,44 +1235,69 @@ class Services {
         subsection.text(`The requester replied: ${reply}`);
       });
 
-      if (reply === null) return;
-
-      replySection.subsection("Ledger", (subsection) => {
-        if (added.length === 0 && retired.length === 0) {
-          subsection.text(
-            "Their reply added no direction to the ledger and withdrew none.",
-          );
-
-          return;
-        }
-
-        if (added.length > 0) {
-          subsection.unorderedList(
-            "Their reply added these directions, which the edit is now held to",
-            (list) => {
-              ledgerLines({ rows: added }).forEach((line) => list.bullet(line));
-            },
-          );
-        }
-
-        if (retired.length > 0) {
-          subsection.unorderedList(
-            "Their reply withdrew these directions, so leave out what would meet them",
-            (list) => {
-              retired.forEach(({ id, words }) =>
-                list.bullet(`${id} "${words}"`),
-              );
-            },
-          );
-        }
-
-        subsection.text(
-          "brief.json holds the ledger as it now stands. Bring storyboard.md, and tokens.css if the look changed, in line with it.",
-        );
-      });
+      if (reply !== null) {
+        this.describeLedgerChanges(replySection, changes, "reply");
+      }
     });
 
     return renderer.render();
+  }
+
+  private async steered(session: Session, changes: Change[]) {
+    const amended = await this.amended(
+      session,
+      changes.map(({ text }) => text).join("\n\n"),
+    );
+
+    session.retired.push(
+      ...amended.retired.map(({ id, words }) => ({ id, words })),
+    );
+
+    const renderer = new MarkdownPromptRenderer();
+
+    renderer.section("ledger", (ledgerSection) => {
+      this.describeLedgerChanges(ledgerSection, amended, "changes");
+    });
+
+    return `${changesNote(changes)}\n\n${renderer.render()}`;
+  }
+
+  private describeLedgerChanges(
+    section: PromptSection,
+    { added, retired }: LedgerChanges,
+    said: "reply" | "changes",
+  ) {
+    section.subsection("Ledger", (subsection) => {
+      if (added.length === 0 && retired.length === 0) {
+        subsection.text(
+          `Their ${said} added no direction to the ledger and withdrew none.`,
+        );
+
+        return;
+      }
+
+      if (added.length > 0) {
+        subsection.unorderedList(
+          `Their ${said} added these directions, which the edit is now held to`,
+          (list) => {
+            ledgerLines({ rows: added }).forEach((line) => list.bullet(line));
+          },
+        );
+      }
+
+      if (retired.length > 0) {
+        subsection.unorderedList(
+          `Their ${said} withdrew these directions, so leave out what would meet them`,
+          (list) => {
+            retired.forEach(({ id, words }) => list.bullet(`${id} "${words}"`));
+          },
+        );
+      }
+
+      subsection.text(
+        "brief.json holds the ledger as it now stands. Bring storyboard.md, and tokens.css if the look changed, in line with it.",
+      );
+    });
   }
 
   private resumeNote() {

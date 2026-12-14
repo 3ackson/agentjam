@@ -59,7 +59,7 @@ const description = () => {
           "A video is made the way a motion designer would make it. Each graphic is built as an animated " +
             "composition in the colors and fonts you ask for, and the finished video is checked against every " +
             `direction you gave, one at a time. Attach up to ${MAX_EDIT_IMAGES} PNG, JPEG or WebP images, such as ` +
-            "a logo or screenshots of an interface, to have them used in it or rebuilt from.",
+            "a logo or screenshots of an interface, to use or rebuild.",
         );
 
         subsection.text(
@@ -88,9 +88,9 @@ const description = () => {
       .subsection("Follow-ups", (subsection) => {
         subsection.text(
           `To change a video this agent made or edited, propose "${MAKE_SKILL}" as a follow-up of that task, ` +
-            "with the new instructions and nothing attached, or only new images, documents and code. It revises " +
+            "with new instructions and nothing attached, or only new images, documents and code. It revises " +
             "the earlier project or edit, keeping what the instructions don't change, and keeps the canvas it was " +
-            "made on.",
+            "made on. Steer a running video edit to amend it.",
         );
       })
       .subsection("Result", (subsection) => {

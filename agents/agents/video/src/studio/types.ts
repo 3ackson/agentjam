@@ -2,6 +2,8 @@ import {
   type Clock,
   type Skill,
   type SkippedUpload,
+  type Steering,
+  type StepCount,
 } from "@agentjam/lib-harness";
 import type { ModelMessage } from "ai";
 import { z } from "zod";
@@ -236,6 +238,13 @@ const isMessage = (value: unknown): value is ModelMessage =>
   "role" in value &&
   MESSAGE_ROLES.includes(String(value.role));
 
+const savedChangeSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  receivedAt: z.coerce.date(),
+  appliedAt: z.coerce.date().exactOptional(),
+});
+
 /**
  * How far an edit got, saved in its sandbox after every step of its director, so an attempt that
  * resumes the task after the agent restarts picks the edit up where it stopped.
@@ -258,6 +267,7 @@ export const savedSessionSchema = z.object({
   spentCents: z.number().nonnegative(),
   sandboxSeconds: z.number().nonnegative(),
   messages: z.array(z.custom<ModelMessage>(isMessage)),
+  changes: z.array(savedChangeSchema).exactOptional(),
 });
 
 export type SavedSession = z.infer<typeof savedSessionSchema>;
@@ -280,7 +290,7 @@ export interface Session {
   stages: StageSeconds;
   /** The director's conversation so far, which is saved after every step. */
   messages: ModelMessage[];
-  directorSteps: number;
+  steps: StepCount;
   nudges: number;
   refusals: number;
   /** The assembly the ledger's verdicts were last judged from, which shows what has changed since. */
@@ -288,6 +298,10 @@ export interface Session {
   reviews: ReviewRound[];
   asks: AskRecord[];
   finish: Finish | undefined;
+  /** The changes the requester steers the edit with, open only while the director works and delivers. */
+  steering: Steering | undefined;
+  /** The save in flight, which the next one waits for, since two at once would race to replace the session file. */
+  saving: Promise<void>;
 }
 
 /** What an edit starts from: the footage, the ledger, and what an earlier edit left when it is a follow-up. */
@@ -335,6 +349,8 @@ export interface StudioReport {
   unmet: FinishInput["unmet"];
   reviews: ReviewRound[];
   asks: AskRecord[];
+  /** Every change the requester steered the edit with, oldest first, and whether the edit made it. */
+  changes: { text: string; applied: boolean }[];
   shots: ShotOutcome[];
   /** The clips delivered in place of the edited video, empty when the edit is one video. */
   clips: Clip[];

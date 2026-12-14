@@ -30,6 +30,8 @@ export interface FakeTask {
   updates: string[];
   delivered: LabeledContent[];
   questions: string[];
+  /** Queues a change the requester steers the task with, as the relay does once the task opened its inbox. */
+  steer: (text: string) => void;
 }
 
 export interface FakeTaskOptions {

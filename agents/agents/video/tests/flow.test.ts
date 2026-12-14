@@ -7,6 +7,7 @@ import {
   attachment,
   create,
   MemoryRelay,
+  MessagesNotAcceptedError,
   TaskRejectedError,
   TimeoutError,
   type Agent,
@@ -362,6 +363,14 @@ describe("proposals", () => {
     await expect(
       proposeExplainer({ topic: "Gravity", model: "gpt-6-luna" }),
     ).rejects.toThrow(/gpt-6-luna isn't available/);
+  });
+});
+
+describe("messages", () => {
+  it("refuses a message that isn't a change to a running edit", async () => {
+    await expect(requester.send(AGENT_NAME, "Hi there")).rejects.toThrow(
+      MessagesNotAcceptedError,
+    );
   });
 });
 

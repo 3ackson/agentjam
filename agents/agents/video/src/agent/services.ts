@@ -1,4 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { SteeringServices } from "@agentjam/lib-harness";
 import { modelGate } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
@@ -19,6 +20,7 @@ class Services {
     return {
       skills: this.skills,
       context: { modelsFor },
+      onMessage: SteeringServices.onMessage(),
       onProposal: (proposal) => modelGate(proposal) ?? unavailableRejection(),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
     };
