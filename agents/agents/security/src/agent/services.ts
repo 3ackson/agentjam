@@ -1,4 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { SteeringServices } from "@agentjam/lib-harness";
 import { modelGate, type ModelFactory } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
@@ -31,7 +32,7 @@ class Services {
             "vulnerabilities from a sandbox that reaches only the website it was authorized to test, on " +
             "request or each time a pull request is merged. It also retests a finished test's findings, " +
             "watches a website's attack surface for changes, and reviews the code of a repository its " +
-            "requester owns in a sandbox with no network.",
+            "requester owns in a sandbox with no network. Steer a running test or review to change what it covers.",
         );
       });
     });
@@ -47,6 +48,7 @@ class Services {
       skills: this.skills,
       context: { modelFor, loginCheckModel: modelFor(LOGIN_CHECK_MODEL) },
       onProposal: modelGate,
+      onMessage: SteeringServices.onMessage(),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME, {
         privateInputKeys: PRIVATE_INPUT_KEYS,
       }),

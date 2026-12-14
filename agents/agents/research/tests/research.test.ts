@@ -6,10 +6,12 @@ import {
   accept,
   create,
   MemoryRelay,
+  MessagesNotAcceptedError,
   networkToolNames,
   type Agent,
   type Artifact,
   type IncomingTask,
+  type MessageReply,
   type RemoteFile,
   type TaskRecap,
 } from "@agentjam/sdk";
@@ -607,6 +609,51 @@ describe("the director's one question to the requester", () => {
 
     expect(ClarifyServices.offered(scheduled)).toBe(false);
     expect(ClarifyServices.offered(requested)).toBe(true);
+  });
+});
+
+describe("the requester's changes to a running report", () => {
+  const CHANGE = "Also cover Acme's headcount.";
+
+  it("reads a change into the brief and the ledger, and the director goes on with it", async () => {
+    let steered: Promise<MessageReply> | undefined;
+
+    fake.sandbox.on(/echo steer/, async () => {
+      steered = task.send(CHANGE, { steer: true });
+      await steered;
+    });
+
+    director.steps.push(
+      planStep(REVENUE),
+      bashStep("echo steer"),
+      jsonStep({ added: [HEADCOUNT], retired: [] }),
+      researchStep({ id: "revenue", rows: ["r1", "r2"] }),
+      writeStep("report.md", REPORT),
+      finishStep(),
+    );
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      skill: DEEP_RESEARCH_SKILL_NAME,
+      input: {},
+    });
+
+    await task.result();
+
+    expect((await steered!).text).toContain("Passed your message");
+
+    expect(fake.file("brief.md")).toMatch(
+      /## Changes, \d{4}-\d{2}-\d{2}\n\n- Also cover Acme's headcount\.\n$/,
+    );
+
+    expect(promptOf(director.model, 3)).toContain(CHANGE);
+    expect(promptOf(director.model, 3)).toContain(`r2 [open] ${HEADCOUNT}`);
+    expect(ledger().map(({ id }) => id)).toEqual(["r1", "r2"]);
+  });
+
+  it("refuses a message that isn't a change to a running report", async () => {
+    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
+      MessagesNotAcceptedError,
+    );
   });
 });
 

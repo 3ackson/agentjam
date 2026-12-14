@@ -1,4 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { SteeringServices } from "@agentjam/lib-harness";
 import { modelGate, type ModelFactory } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
@@ -69,7 +70,8 @@ class Services {
             "evidence, adds the logging, metrics or alerts an undecided incident lacked, triages a repository's " +
             "open issues, watches GitHub, Sentry and Datadog deploys for error-rate regressions and proposes " +
             "reverts, and sends a reliability digest of what changed. Any other request about a repository, " +
-            `in your own words, goes to whichever of these or of ${CODER_AGENT_NAME}'s skills does it.`,
+            `in your own words, goes to whichever of these or of ${CODER_AGENT_NAME}'s skills does it. ` +
+            "Steer a running investigation or postmortem to change what it looks into.",
         );
       });
     });
@@ -85,6 +87,7 @@ class Services {
       skills: this.skills,
       context: { modelFor, skills: this.skills },
       onProposal: modelGate,
+      onMessage: SteeringServices.onMessage(),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME, {
         conversations: KEPT_CONVERSATIONS,
       }),

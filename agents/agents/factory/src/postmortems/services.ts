@@ -7,9 +7,11 @@ import {
   LARGE_UPLOAD_LIMITS,
   skillLines,
   startClock,
+  SteeringServices,
   UploadServices,
   uploadsNote,
   WorkspaceCommands,
+  type Change,
   type Clock,
   type DirectorSession,
   type Skill,
@@ -302,45 +304,59 @@ class Services {
       maxRefusals: MAX_POSTMORTEM_REFUSALS,
     };
 
-    await CrewServices.direct({
-      name: POSTMORTEM_LOOP,
-      model,
-      instructions: this.writerPrompt(skills, evidence),
-      session,
-      tools: {
-        ...ToolboxServices.tools({
-          workspace,
+    const recordChange = (change: Change) =>
+      TraceServices.record(task, { change });
+
+    await SteeringServices.during(
+      task,
+      { onApplied: recordChange },
+      (steering) =>
+        CrewServices.direct({
+          name: POSTMORTEM_LOOP,
+          model,
+          instructions: this.writerPrompt(skills, evidence),
+          session,
+          tools: {
+            ...ToolboxServices.tools({
+              workspace,
+              signal: task.signal,
+              clock,
+              steps: session.steps,
+              skills,
+              read: [],
+              scope: undefined,
+              closingTool: FINISH_TOOL_NAME,
+            }),
+            [FINISH_TOOL_NAME]: tool({
+              description:
+                `Hands ${POSTMORTEM_FILE} in. It checks that every section of the starter is there and filled in, ` +
+                "that the timeline has times and that an action item says how to tell it is done",
+              inputSchema: z.object({}),
+              execute: async () =>
+                (await this.finish(
+                  workspace,
+                  starter,
+                  clock,
+                  session.steps,
+                  state,
+                )) ?? "The postmortem is handed in.",
+            }),
+          },
+          nudge: `You stopped without calling ${FINISH_TOOL_NAME}. Fill in ${POSTMORTEM_FILE} and call it.`,
+          maxNudges: MAX_WRITER_NUDGES,
+          done: () => state.finished !== undefined,
+          save: async () => {},
           signal: task.signal,
           clock,
-          steps: session.steps,
-          skills,
-          read: [],
-          scope: undefined,
-          closingTool: FINISH_TOOL_NAME,
+          task,
+          steering: {
+            steering,
+            reopen: () => {
+              state.finished = undefined;
+            },
+          },
         }),
-        [FINISH_TOOL_NAME]: tool({
-          description:
-            `Hands ${POSTMORTEM_FILE} in. It checks that every section of the starter is there and filled in, ` +
-            "that the timeline has times and that an action item says how to tell it is done",
-          inputSchema: z.object({}),
-          execute: async () =>
-            (await this.finish(
-              workspace,
-              starter,
-              clock,
-              session.steps,
-              state,
-            )) ?? "The postmortem is handed in.",
-        }),
-      },
-      nudge: `You stopped without calling ${FINISH_TOOL_NAME}. Fill in ${POSTMORTEM_FILE} and call it.`,
-      maxNudges: MAX_WRITER_NUDGES,
-      done: () => state.finished !== undefined,
-      save: async () => {},
-      signal: task.signal,
-      clock,
-      task,
-    });
+    );
 
     return state.finished ?? this.handInUnfinished(workspace, starter);
   }

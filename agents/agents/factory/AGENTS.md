@@ -379,6 +379,10 @@ The rest of the factory builds against these, so a change to any of them must be
 - **Text.** `InvestigationServices.evidenceSection` puts only the findings in the coder task's text: the summary, cut at 4,000 characters, the supported hypothesis with its query and the query's output, cut at 1,500, each hypothesis's status in a line, and where the files are. This replaces the 12,000 characters of observations the text used to carry.
 - **Trust.** The findings and the files are production's data, handed to the coder agent as untrusted evidence. The error skills' Investigate prompt adds that a supported hypothesis says what production did, not what the code does, so the coder agent confirms the cause in the code.
 
+### Steering
+
+A requester changes a running evidence investigation or a postmortem's writer with `task.send(text, { steer: true })`. `InvestigationServices.gatherEvidence` and `PostmortemServices` steer the task through the harness's `SteeringServices.during` while their director runs, recording each change in the task's trace once it's applied, and the director reads the changes, as the harness's `changesNote`, after the step in which they arrived. A change sent while `finish` runs takes the finish back, up to `MAX_STEERING_ROUNDS` times. A change sent before the director starts or once it stops, such as while the coder writes the fix, is declined, and one the director received but never read is named in a progress update. The agent's `onMessage` is the harness's `SteeringServices.onMessage`, so any message that isn't a change to a directing task is refused.
+
 ### Skills
 
 `agents/factory/skills/` holds the guides a model reads while it works, one directory each with a `SKILL.md`, loaded by `PlaybookServices` through the library's `SkillCommands`. `SOURCES.md` lists the repositories they were distilled from.

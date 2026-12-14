@@ -9,14 +9,17 @@ import {
   ReviewServices,
   shellQuote,
   startClock,
+  SteeringServices,
   uploadsNote,
   WorkspaceCommands,
+  type Change,
   type DirectorSession,
   type LedgerFinding,
   type Skill,
   type Workspace,
 } from "@agentjam/lib-harness";
 import { ModelServices, type ObjectOutput } from "@agentjam/lib-models";
+import { TraceServices } from "@agentjam/lib-traces";
 import { artifact, type IncomingTask } from "@agentjam/sdk";
 import { tool, type LanguageModel } from "ai";
 import { FollowUpServices } from "../followUps/services.js";
@@ -243,19 +246,33 @@ class Services {
       nudges: 0,
     };
 
-    await CrewServices.direct({
-      model,
-      instructions: this.systemPrompt(run.secrets),
-      session,
-      tools: this.tools(run, session, skills),
-      nudge: this.nudge(),
-      maxNudges: MAX_REVIEW_NUDGES,
-      done: () => run.finished,
-      save: async () => {},
-      signal: task.signal,
-      clock,
+    const recordChange = (change: Change) =>
+      TraceServices.record(task, { change });
+
+    await SteeringServices.during(
       task,
-    });
+      { onApplied: recordChange },
+      (steering) =>
+        CrewServices.direct({
+          model,
+          instructions: this.systemPrompt(run.secrets),
+          session,
+          tools: this.tools(run, session, skills),
+          nudge: this.nudge(),
+          maxNudges: MAX_REVIEW_NUDGES,
+          done: () => run.finished,
+          save: async () => {},
+          signal: task.signal,
+          clock,
+          task,
+          steering: {
+            steering,
+            reopen: () => {
+              run.finished = false;
+            },
+          },
+        }),
+    );
   }
 
   private tools(run: WhiteBoxRun, session: DirectorSession, skills: Skill[]) {

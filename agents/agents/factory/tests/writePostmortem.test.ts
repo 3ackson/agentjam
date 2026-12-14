@@ -1,6 +1,11 @@
 import { Workbench } from "@agentjam/lib-harness";
 import { stubSandbox, useMemoryMongo } from "@agentjam/lib-testing";
-import { attachment, TaskRejectedError } from "@agentjam/sdk";
+import {
+  attachment,
+  MessagesNotAcceptedError,
+  TaskRejectedError,
+  type MessageReply,
+} from "@agentjam/sdk";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -341,6 +346,43 @@ describe("Write Postmortem", () => {
     expect(refusals[1]).toContain("<A specific change>");
     expect(refusals[2]).toContain('has no \\"## Not known\\" section');
     expect(artifactText(artifacts, "postmortem.md")).toBe(POSTMORTEM);
+  });
+
+  it("passes a requester's change to the writer's next step", async () => {
+    vi.stubEnv("E2B_API_KEY", "e2b-test-key");
+    stubSandbox();
+
+    const change = "Name the coupon service in the summary.";
+    const model = scriptedModel(WRITE_POSTMORTEM);
+    const generate = model.doGenerate.bind(model);
+    let steered: Promise<MessageReply> | undefined;
+
+    vi.spyOn(model, "doGenerate").mockImplementation(async (options) => {
+      if (model.doGenerateCalls.length === 1) {
+        steered = task.send(change, { steer: true });
+        await steered;
+      }
+
+      return generate(options);
+    });
+
+    await seedCasefile();
+    network = await connectFactoryNetwork(model);
+
+    const task = await proposePostmortem();
+    const artifacts = await task.result();
+
+    expect((await steered!).text).toContain("Passed your message");
+    expect(promptText(model.doGenerateCalls[2]!)).toContain(change);
+    expect(artifactText(artifacts, "postmortem.md")).toBe(POSTMORTEM);
+  });
+
+  it("refuses a message that isn't a change to a running task", async () => {
+    network = await connectFactoryNetwork(scriptedModel([]));
+
+    await expect(
+      network.requester.send(AGENT_ADDRESS, "Hello"),
+    ).rejects.toThrow(MessagesNotAcceptedError);
   });
 
   it("hands a postmortem in with what its checks still find once the finish was refused as often as it may be", async () => {

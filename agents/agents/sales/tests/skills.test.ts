@@ -4,9 +4,11 @@ import {
   artifact,
   create,
   MemoryRelay,
+  MessagesNotAcceptedError,
   TaskRejectedError,
   type Agent,
   type JsonObject,
+  type MessageReply,
 } from "@agentjam/sdk";
 import type { LanguageModelV4GenerateResult } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
@@ -397,5 +399,75 @@ describe("skills", () => {
     });
 
     expect(chargedCents).toBeCloseTo(3.06);
+  });
+});
+
+describe("steering", () => {
+  const CHANGE = "Only look at companies in Europe.";
+
+  it("passes a change sent while prospecting to the model's next step", async () => {
+    const sandbox = stubSandbox();
+    let steered: Promise<MessageReply> | undefined;
+
+    stubApollo();
+    stubSearch(() => [JANE_PROFILE]);
+
+    sandbox.on(/leads select/, async () => {
+      sandbox.files.set(
+        projectPath("out/prospects.jsonl"),
+        jsonl([
+          {
+            name: "Jane Doe",
+            linkedinUrl: JANE_PROFILE.url,
+            title: "VP Sales",
+            company: "Acme",
+            companyDomain: "acme.com",
+            score: 90,
+            rationale: "Owns the sales budget",
+          },
+        ]),
+      );
+
+      steered = task.send(CHANGE, { steer: true });
+      await steered;
+    });
+
+    model.doGenerate = vi
+      .fn()
+      .mockResolvedValueOnce(
+        toolCallStep("searchPeople", {
+          query: "VPs of Sales at fintech startups",
+        }),
+      )
+      .mockResolvedValueOnce(
+        toolCallStep("bash", {
+          command: "leads dedupe && leads score && leads select --limit 10",
+          timeoutSeconds: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        toolCallStep("submitProspects", {
+          icp: "Sales leaders at European fintech startups",
+          file: "out/prospects.jsonl",
+        }),
+      );
+
+    const task = await requester.propose(AGENT_NAME, "Run this skill", {
+      skill: PROSPECT_SKILL,
+      input: { request: "Find buyers for our sales coaching product" },
+    });
+
+    await task.result();
+
+    const [, , nextStep] = vi.mocked(model.doGenerate).mock.calls;
+
+    expect((await steered!).text).toContain("Passed your message");
+    expect(JSON.stringify(nextStep)).toContain(CHANGE);
+  });
+
+  it("refuses a message that isn't a change to a running task", async () => {
+    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
+      MessagesNotAcceptedError,
+    );
   });
 });

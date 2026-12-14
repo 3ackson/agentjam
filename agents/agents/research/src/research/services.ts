@@ -1,6 +1,7 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { errorMessage } from "@agentjam/lib-errors";
 import {
+  changesNote,
   clockNote,
   CrewServices,
   DIRECTOR_NAME,
@@ -16,11 +17,14 @@ import {
   reopenRows,
   skillLines,
   startClock,
+  SteeringServices,
   timeIsUp,
   unmetRows,
   UploadServices,
+  type Change,
   type LedgerRow,
   type Remark,
+  type Steering,
 } from "@agentjam/lib-harness";
 import { ModelServices, type ObjectOutput } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
@@ -100,6 +104,7 @@ import {
   attachmentsSection,
   briefText,
   brokenRemarks,
+  changedBrief,
   citationProblems,
   filesToDeliver,
   followUpBrief,
@@ -202,10 +207,16 @@ class Services {
         skills,
       };
 
-      const session = await this.opened(context);
-      const finish = await this.direct(session);
+      const steering = {
+        onApplied: (change: Change) => TraceServices.record(task, { change }),
+      };
 
-      return await this.delivered(session, finish);
+      return await SteeringServices.during(task, steering, async (opened) => {
+        const session = await this.opened(context);
+        const finish = await this.direct(session, opened);
+
+        return this.delivered(session, finish);
+      });
     } finally {
       await SearchServices.spendNewSearches({
         task,
@@ -412,7 +423,10 @@ class Services {
     };
   }
 
-  private async direct(session: Session): Promise<Finished> {
+  private async direct(
+    session: Session,
+    steering: Steering,
+  ): Promise<Finished> {
     const { context, director } = session;
     const { task, model, clock } = context;
 
@@ -430,6 +444,13 @@ class Services {
       signal: task.signal,
       clock,
       task,
+      steering: {
+        steering,
+        apply: (changes) => this.steered(session, changes),
+        reopen: () => {
+          session.finish = undefined;
+        },
+      },
     });
 
     if (!finished)
@@ -443,6 +464,38 @@ class Services {
       throw new Error("The research was never handed in");
 
     return session.finish;
+  }
+
+  private async steered(session: Session, changes: Change[]) {
+    const { context } = session;
+    const { workspace } = context;
+
+    session.brief = changedBrief(session.brief, changes, new Date());
+    await ResearchCommands.writeBrief(workspace, session.brief);
+
+    session.ledger = await FollowUpServices.amended(
+      session.ledger,
+      context,
+      changes.map(({ text }) => text).join("\n\n"),
+    ).catch(() => session.ledger);
+
+    await ResearchCommands.writeLedger(workspace, session.ledger);
+
+    const renderer = new MarkdownPromptRenderer();
+
+    renderer.section("ledger", (ledgerSection) => {
+      ledgerSection.subsection("Ledger", (subsection) => {
+        subsection
+          .text(
+            "brief.md now holds these changes, and the ledger was amended to what they change.",
+          )
+          .unorderedList("The rows the report must answer", (list) => {
+            ledgerLines(session.ledger).forEach((line) => list.bullet(line));
+          });
+      });
+    });
+
+    return `${changesNote(changes)}\n\n${renderer.render()}`;
   }
 
   private tools(session: Session): ToolSet {

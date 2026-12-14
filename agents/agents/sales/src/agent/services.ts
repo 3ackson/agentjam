@@ -1,4 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { SteeringServices } from "@agentjam/lib-harness";
 import { modelGate, type ModelFactory } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
@@ -31,6 +32,7 @@ class Services {
       skills: this.skills,
       context: { modelFor },
       onProposal: modelGate,
+      onMessage: SteeringServices.onMessage(),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
     };
   }
@@ -47,7 +49,8 @@ class Services {
             "It scores the people it finds against an ideal customer profile, finds lookalikes of an " +
             `attached customer list, briefs a seller on a company through ${RESEARCH_AGENT_NAME}, exports ` +
             `a list for a CRM, and re-runs a saved search on a schedule. It has ${MAIL_AGENT_NAME} write ` +
-            "outreach in the user's own mailbox, saved as drafts unless the request turns sending on.",
+            "outreach in the user's own mailbox, saved as drafts unless the request turns sending on. " +
+            "Steer a running Prospect task to change who it looks for.",
         );
       });
     });

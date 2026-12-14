@@ -8,6 +8,7 @@ import {
   create,
   type Artifact,
   type Attachment,
+  type IncomingMessage,
   type IncomingTask,
   type LabeledContent,
 } from "@agentjam/sdk";
@@ -403,6 +404,7 @@ export const fakeTask = <Input = unknown>(
   input?: Input,
 ) => {
   const delivered: { name: string; text: string }[] = [];
+  const inbox: IncomingMessage[] = [];
 
   const task = {
     id: "task-1",
@@ -417,6 +419,7 @@ export const fakeTask = <Input = unknown>(
     update: vi.fn(),
     step: constructFakeStep([]),
     incrementCost: vi.fn(),
+    openInbox: () => ({ take: () => inbox.splice(0) }),
     deliver: vi.fn(async ({ content, options }: LabeledContent) => {
       if (content instanceof File) {
         delivered.push({ name: content.name, text: await content.text() });
@@ -432,7 +435,13 @@ export const fakeTask = <Input = unknown>(
     }),
   } as unknown as IncomingTask<Input>;
 
-  return { task, delivered };
+  const steer = (change: string) =>
+    inbox.push({
+      id: `change-${inbox.length + 1}`,
+      text: change,
+    } as IncomingMessage);
+
+  return { task, delivered, steer };
 };
 
 export const connectSecurity = async (modelFor: ModelFactory) => {

@@ -11,13 +11,16 @@ import {
   ReviewServices,
   skillLines,
   startClock,
+  SteeringServices,
   uploadsNote,
   WorkspaceCommands,
+  type Change,
   type DirectorSession,
   type Skill,
   type TaskWorkspace,
   type Workspace,
 } from "@agentjam/lib-harness";
+import { TraceServices } from "@agentjam/lib-traces";
 import {
   attachment,
   type IncomingTask,
@@ -167,38 +170,55 @@ class Services {
         deploys: new Map(),
       });
 
+      const recordChange = (change: Change) =>
+        TraceServices.record(task, { change });
+
       await task.step(
         "Reading the connected logs and telemetry",
         () =>
-          CrewServices.direct({
-            name: INVESTIGATION_LOOP,
-            model,
-            instructions: this.directorPrompt(skills, Object.keys(pullTools)),
-            session,
-            tools: {
-              ...ToolboxServices.tools({
-                workspace,
+          SteeringServices.during(
+            task,
+            { onApplied: recordChange },
+            (steering) =>
+              CrewServices.direct({
+                name: INVESTIGATION_LOOP,
+                model,
+                instructions: this.directorPrompt(
+                  skills,
+                  Object.keys(pullTools),
+                ),
+                session,
+                tools: {
+                  ...ToolboxServices.tools({
+                    workspace,
+                    signal: task.signal,
+                    clock,
+                    steps: session.steps,
+                    skills,
+                    read: [],
+                    scope: undefined,
+                    closingTool: FINISH_TOOL_NAME,
+                  }),
+                  ...pullTools,
+                  [FINISH_TOOL_NAME]: this.finishTool(gate),
+                },
+                nudge:
+                  `You stopped without calling ${FINISH_TOOL_NAME}. Call it with what production showed, naming a ` +
+                  `root cause only when a supported hypothesis in ${HYPOTHESES_FILE} shows it.`,
+                maxNudges: MAX_DIRECTOR_NUDGES,
+                done: () => state.finished !== undefined,
+                save: async () => {},
                 signal: task.signal,
                 clock,
-                steps: session.steps,
-                skills,
-                read: [],
-                scope: undefined,
-                closingTool: FINISH_TOOL_NAME,
+                task,
+                steering: {
+                  steering,
+                  reopen: () => {
+                    state.finished = undefined;
+                  },
+                },
               }),
-              ...pullTools,
-              [FINISH_TOOL_NAME]: this.finishTool(gate),
-            },
-            nudge:
-              `You stopped without calling ${FINISH_TOOL_NAME}. Call it with what production showed, naming a ` +
-              `root cause only when a supported hypothesis in ${HYPOTHESES_FILE} shows it.`,
-            maxNudges: MAX_DIRECTOR_NUDGES,
-            done: () => state.finished !== undefined,
-            save: async () => {},
-            signal: task.signal,
-            clock,
-            task,
-          }),
+          ),
         { done: "Read the connected logs and telemetry" },
       );
 

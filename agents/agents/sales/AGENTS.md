@@ -88,6 +88,10 @@ A `prospect` task that follows up on an earlier one goes on from it. `SelectionS
 
 Either way the earlier people count as found by a search, so `submitProspects` accepts them, and the follow-up numbers its search and research files after the earlier task's, so none overwrites one in a kept sandbox. A scheduled run closes its sandbox. A follow-up of a task that never recorded a trace, such as one from before traces, starts over.
 
+### Steering
+
+A requester changes a running `prospect` task with `task.send(text, { steer: true })`. `SelectionServices.select` steers the task through the harness's `SteeringServices.during` while its director runs, recording each change in the task's trace once it's applied, and the director reads the changes, as the harness's `changesNote`, after the step in which they arrived. A change sent once the director has handed in its prospects takes the selection back, up to `MAX_STEERING_ROUNDS` times, but never one it abandoned. A change sent before the director starts or once it stops, such as during enrichment, is declined, and one the director received but never read is named in a progress update. The agent's `onMessage` is the harness's `SteeringServices.onMessage`, so any message that isn't a change to a directing task is refused.
+
 ## The `leads` command
 
 `template/leads/` is a Python command line the sandbox runs as `leads`, baked into the template at `/opt/leads`, where only root can write. The template's tag hashes its files' contents, so a change to the command needs a template build before it is deployed.

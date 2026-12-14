@@ -9,8 +9,10 @@ import {
   shellQuote,
   skillLines,
   startClock,
+  SteeringServices,
   timeIsUp,
   uploadsNote,
+  type Change,
   type Skill,
   type Uploads,
   type Workspace,
@@ -163,27 +165,39 @@ class Services {
         filesKept,
       );
 
-      await CrewServices.direct({
-        model,
-        instructions: this.instructions(session),
-        session: {
-          messages: this.opening(
-            restored,
-            this.prompt(brief, customerProfile, earlierFile, uploads),
-            filesKept,
-          ),
-          steps: session.steps,
-          nudges: 0,
-        },
-        tools: this.tools(session),
-        nudge: this.nudge(),
-        maxNudges: MAX_NUDGES,
-        done: () => this.isDone(session),
-        save: async () => {},
-        signal: task.signal,
-        clock: session.clock,
+      const messages = this.opening(
+        restored,
+        this.prompt(brief, customerProfile, earlierFile, uploads),
+        filesKept,
+      );
+
+      const recordChange = (change: Change) =>
+        TraceServices.record(task, { change });
+
+      await SteeringServices.during(
         task,
-      });
+        { onApplied: recordChange },
+        (steering) =>
+          CrewServices.direct({
+            model,
+            instructions: this.instructions(session),
+            session: { messages, steps: session.steps, nudges: 0 },
+            tools: this.tools(session),
+            nudge: this.nudge(),
+            maxNudges: MAX_NUDGES,
+            done: () => this.isDone(session),
+            save: async () => {},
+            signal: task.signal,
+            clock: session.clock,
+            task,
+            steering: {
+              steering,
+              reopen: () => {
+                session.selection = undefined;
+              },
+            },
+          }),
+      );
 
       const selection = session.selection ?? (await this.salvage(session));
 

@@ -7,6 +7,7 @@ import {
 import {
   create,
   MemoryRelay,
+  MessagesNotAcceptedError,
   TaskRejectedError,
   type Agent,
 } from "@agentjam/sdk";
@@ -17,6 +18,7 @@ import { BlackBoxServices } from "../src/blackbox/services.js";
 import type { LoginRequirement } from "../src/blackbox/types.js";
 import { database } from "../src/database/models.js";
 import { FollowUpServices } from "../src/followUps/services.js";
+import { GATE_FILE } from "../src/gate/constants.js";
 import {
   ACCOUNT_FILE,
   AUDIT_RESET_SCRIPT,
@@ -46,6 +48,8 @@ import {
 import { EVIDENCE, gateReading, readingWithFinding } from "./readings.js";
 
 const SITE_URL = "https://shop.example.com";
+
+const CHANGE = "Leave the checkout pages alone.";
 
 const INSTRUCTIONS = "Check that customers can't see each other's orders";
 
@@ -332,6 +336,12 @@ describe("Black Box Test", () => {
 
     expect(models.screener.doGenerateCalls).toHaveLength(0);
     expect(Workbench.prototype.open).not.toHaveBeenCalled();
+  });
+
+  it("refuses a message that isn't a change to a running test", async () => {
+    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
+      MessagesNotAcceptedError,
+    );
   });
 
   it("refuses to be scheduled", async () => {
@@ -679,6 +689,46 @@ describe("the assessment in its sandbox", () => {
     expect(promptOf(models.director, 1)).toContain("ceiling 75:00");
     expect(enclosure.commands).toContain("sec report");
     expect(enclosure.commands).not.toContain("sec report --force");
+    expect(delivered).toHaveLength(ARTIFACT_NAMES.length);
+  });
+
+  it("passes a requester's change to the director's next step", async () => {
+    const enclosure = stubAssessment();
+    const { task, steer } = fakeTask();
+
+    enclosure.on(/echo probing/, () => {
+      steer(CHANGE);
+    });
+
+    models = createMockModels(() => NO_LOGIN, {
+      steps: [bashStep("echo probing"), toolCallStep("finish")],
+    });
+
+    await BlackBoxServices.runBlackBoxTest(models.model, task, plan);
+
+    expect(models.director.doGenerateCalls).toHaveLength(2);
+    expect(promptOf(models.director, 1)).toContain(CHANGE);
+  });
+
+  it("takes a finish back for a change sent while it's checked", async () => {
+    const enclosure = stubAssessment();
+    const { task, steer, delivered } = fakeTask();
+    let gated = 0;
+
+    enclosure.on(/^sec gate/, () => {
+      if (gated++ === 0) steer(CHANGE);
+
+      enclosure.files.set(GATE_FILE, JSON.stringify(gateReading()));
+    });
+
+    models = createMockModels(() => NO_LOGIN, {
+      steps: [toolCallStep("finish"), toolCallStep("finish")],
+    });
+
+    await BlackBoxServices.runBlackBoxTest(models.model, task, plan);
+
+    expect(models.director.doGenerateCalls).toHaveLength(2);
+    expect(promptOf(models.director, 1)).toContain(CHANGE);
     expect(delivered).toHaveLength(ARTIFACT_NAMES.length);
   });
 

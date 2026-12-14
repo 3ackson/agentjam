@@ -1,6 +1,6 @@
 import { Workbench, type Skill } from "@agentjam/lib-harness";
 import { constructFakeStep, stubSandbox } from "@agentjam/lib-testing";
-import type { IncomingTask, RemoteFile } from "@agentjam/sdk";
+import type { IncomingMessage, IncomingTask, RemoteFile } from "@agentjam/sdk";
 import { MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CODER_EVIDENCE_DIR } from "../src/coder/constants.js";
@@ -22,6 +22,8 @@ import {
 } from "./fakes.js";
 
 const INCIDENT_ID = "incident-1";
+
+const CHANGE = "Look at the payments service too.";
 
 const PROBLEM = "## Alert\n\nCheckout p99 latency high since 05:24.";
 
@@ -70,15 +72,25 @@ const finish = (rootCause: string | null) =>
     rootCause,
   });
 
-const fakeTask = () => ({
-  id: "task-1",
-  chain: { root: "task-1" },
-  signal: new AbortController().signal,
-  update: vi.fn(async () => {}),
-  deliver: vi.fn(async () => {}),
-  step: constructFakeStep([]),
-  incrementCost: vi.fn(),
-});
+const fakeTask = () => {
+  const inbox: IncomingMessage[] = [];
+
+  return {
+    id: "task-1",
+    chain: { root: "task-1" },
+    signal: new AbortController().signal,
+    update: vi.fn(async () => {}),
+    deliver: vi.fn(async () => {}),
+    step: constructFakeStep([]),
+    incrementCost: vi.fn(),
+    openInbox: () => ({ take: () => inbox.splice(0) }),
+    steer: (change: string) =>
+      inbox.push({
+        id: `change-${inbox.length + 1}`,
+        text: change,
+      } as IncomingMessage),
+  };
+};
 
 const fakeLogs = () =>
   ({
@@ -590,6 +602,58 @@ describe("InvestigationServices.gatherEvidence", () => {
     expect(evidence?.summary).toContain(
       "stopped before it wrote its findings up",
     );
+  });
+
+  it("passes a requester's change to the model's next step", async () => {
+    openSandbox();
+
+    const task = fakeTask();
+    const logs = fakeLogs();
+
+    logs.search.mockImplementationOnce(async () => {
+      task.steer(CHANGE);
+
+      return [];
+    });
+
+    const model = scripted(
+      toolCallStep("searchLogs", {
+        provider: "splunk",
+        name: "errors",
+        query: "error",
+      }),
+      ledger(RELEASE),
+      finish("h1"),
+    );
+
+    await InvestigationServices.gatherEvidence(
+      model,
+      task as unknown as IncomingTask,
+      { logs: { splunk: logs } },
+      PROBLEM,
+      { incident: INCIDENT_ID, reviewer: scripted(PASSES) },
+    );
+
+    expect(promptText(model.doGenerateCalls[1]!)).toContain(CHANGE);
+  });
+
+  it("takes a finish back for a change sent while it's checked", async () => {
+    const sandbox = openSandbox();
+    const task = fakeTask();
+    let checked = 0;
+
+    sandbox.on(/^obs correlate/, () => {
+      if (checked++ === 0) task.steer(CHANGE);
+
+      return { output: QUERY_OUTPUT };
+    });
+
+    const model = scripted(ledger(RELEASE), finish("h1"), finish("h1"));
+    const evidence = await investigateTask(task, model);
+
+    expect(model.doGenerateCalls).toHaveLength(3);
+    expect(promptText(model.doGenerateCalls[2]!)).toContain(CHANGE);
+    expect(evidence?.forced).toBe(false);
   });
 
   it("returns nothing without a connected provider or a configured sandbox", async () => {

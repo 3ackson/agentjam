@@ -485,6 +485,34 @@ describe("White-Box Review", () => {
     expect(delivered).toHaveLength(3);
   });
 
+  it("takes the review back for a change sent while it's handed in", async () => {
+    const change = "Look at the payment code first.";
+    const sandbox = stubReview();
+    const { task, steer, delivered } = fakeTask();
+    let checked = 0;
+
+    stubGitHub({
+      "/repos/acme/shop": owned(true),
+      "/repos/acme/shop/tarball/main": ARCHIVE,
+    });
+
+    sandbox.on(/^sec code report --check/, () => {
+      if (checked++ === 0) steer(change);
+    });
+
+    models = createMockModels(() => NO_LOGIN, {
+      steps: [toolCallStep("finish"), toolCallStep("finish")],
+    });
+
+    await WhiteBoxServices.review(models.model, task, TOKEN, {
+      repository: REPOSITORY,
+    });
+
+    expect(models.director.doGenerateCalls).toHaveLength(2);
+    expect(promptOf(models.director, 1)).toContain(change);
+    expect(delivered).toHaveLength(3);
+  });
+
   it("shows the model no secret the scan found in the repository, whichever tool it reads it with", async () => {
     const sandbox = stubReview({
       secrets: [FAKE_KEY],

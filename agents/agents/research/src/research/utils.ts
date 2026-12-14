@@ -1,6 +1,7 @@
 import {
   unmetRows,
   uploadsNote,
+  type Change,
   type LedgerRow,
   type Remark,
   type Uploads,
@@ -22,6 +23,9 @@ export const briefText = (request: string) =>
 
 export const followUpBrief = (earlier: string, request: string, date: Date) =>
   `${earlier.trimEnd()}\n\n## Follow-up, ${date.toISOString().slice(0, 10)}\n\n${request.trim()}\n`;
+
+export const changedBrief = (brief: string, changes: Change[], date: Date) =>
+  `${brief.trimEnd()}\n\n## Changes, ${date.toISOString().slice(0, 10)}\n\n${changes.map(({ text }) => `- ${text.trim()}`).join("\n")}\n`;
 
 export const attachmentsSection = (uploads: Uploads) => {
   const note = uploadsNote(uploads, PROJECT_DIR);

@@ -6,12 +6,15 @@ import {
   ledgerJson,
   skillLines,
   startClock,
+  SteeringServices,
   uploadsNote,
+  type Change,
   type Clock,
   type DirectorSession,
   type Skill,
   type Workspace,
 } from "@agentjam/lib-harness";
+import { TraceServices } from "@agentjam/lib-traces";
 import { artifact, type IncomingTask } from "@agentjam/sdk";
 import { generateText, Output, tool, type LanguageModel } from "ai";
 import { ApiSchemaServices } from "../apischemas/services.js";
@@ -259,25 +262,37 @@ class Services {
       },
     };
 
+    const recordChange = (change: Change) =>
+      TraceServices.record(task, { change });
+
     await task.step(
       `Testing ${policy.origin}`,
       () =>
-        CrewServices.direct({
-          model,
-          instructions: this.systemPrompt(plan, policy, skills, {
+        SteeringServices.during(task, { onApplied: recordChange }, (steering) =>
+          CrewServices.direct({
+            model,
+            instructions: this.systemPrompt(plan, policy, skills, {
+              clock,
+              secrets,
+            }),
+            session,
+            tools: this.tools(run, session, skills),
+            nudge: this.nudge(),
+            maxNudges: MAX_DIRECTOR_NUDGES,
+            done: () => run.finished,
+            save: async () => {},
+            signal: task.signal,
             clock,
-            secrets,
+            task,
+            steering: {
+              steering,
+              reopen: () => {
+                run.finished = false;
+                run.forced = false;
+              },
+            },
           }),
-          session,
-          tools: this.tools(run, session, skills),
-          nudge: this.nudge(),
-          maxNudges: MAX_DIRECTOR_NUDGES,
-          done: () => run.finished,
-          save: async () => {},
-          signal: task.signal,
-          clock,
-          task,
-        }),
+        ),
       { done: `Tested ${policy.origin}` },
     );
 
