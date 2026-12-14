@@ -404,7 +404,10 @@ async def test_inbox_queues_the_requesters_steering_messages_with_their_files() 
     steering.take.set()
     queued, drained = await steering.taken
 
-    assert [first.text, second.text] == [ACKNOWLEDGEMENT, ACKNOWLEDGEMENT]
+    assert [(first.text, first.steered), (second.text, second.steered)] == [
+        (ACKNOWLEDGEMENT, True),
+        (ACKNOWLEDGEMENT, True),
+    ]
     assert [
         (message.sender, message.task_id, message.text, message.steer)
         for message in queued
@@ -426,7 +429,7 @@ async def test_inbox_leaves_questions_about_a_running_task_to_on_message() -> No
     steering.take.set()
     queued, _ = await steering.taken
 
-    assert reply.text == "Answered"
+    assert (reply.text, reply.steered) == ("Answered", False)
     assert queued == []
     assert [
         (message.task_id, message.text, message.steer) for message in steering.received
@@ -446,7 +449,10 @@ async def test_inbox_passes_steering_to_on_message_until_the_task_opens_its_inbo
     steering.take.set()
     queued, _ = await steering.taken
 
-    assert [before.text, after.text] == ["Answered", ACKNOWLEDGEMENT]
+    assert [(before.text, before.steered), (after.text, after.steered)] == [
+        ("Answered", False),
+        (ACKNOWLEDGEMENT, True),
+    ]
     assert [message.text for message in queued] == ["Make it blue"]
     assert [(message.text, message.steer) for message in steering.received] == [
         ("Make it red", True)

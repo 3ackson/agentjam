@@ -201,6 +201,8 @@ class ReplyEnvelope(Routed):
     reply_to: str
     text: str
     attachments: list[AttachmentRef] | None = None
+    steered: Literal[True] | None = None
+    """Marks the reply of a running task whose open inbox queued the steering message it answers."""
 
 
 class ReplyFailure(WireModel):

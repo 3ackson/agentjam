@@ -34,6 +34,11 @@ class AttachedReply:
     """The files to attach, forwarding those received from a task this agent is part of without downloading or uploading them again."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class SteeredReply(AttachedReply):
+    """The reply of a running task whose open inbox queued the steering message it answers."""
+
+
 ReplyOutput: TypeAlias = str | AttachedReply
 """What `on_message` replies with: its text, or its text along with files."""
 

@@ -184,6 +184,8 @@ import { accept, reject } from "./verdicts.js";
 
 type MessageEnvelope = Extract<Envelope, { type: "message" }>;
 
+type ComputedReply = Exclude<ReplyOutput, string> & { steered?: true };
+
 type AccessRequest = Pick<AccessOptions, "reason" | "verify"> & {
   grant: ConnectionGrant;
   proposalId: string;
@@ -247,7 +249,7 @@ const noTasks = "This relay doesn't keep tasks";
 
 const noSchedules = "This relay doesn't keep schedules";
 
-const steered =
+const steeredReply =
   "Passed your message to the running task, which reads it before its next step.";
 
 const noUploads = "This relay doesn't take attachments";
@@ -1182,6 +1184,7 @@ export class Agent {
           conversationId,
           text: response.text,
           files: response.attachments,
+          ...(response.steered && { steered: response.steered }),
         };
       },
     );
@@ -1935,7 +1938,7 @@ export class Agent {
 
     try {
       const output = await this.computeReply(envelope);
-      const { text, attachments } =
+      const { text, attachments, steered } =
         typeof output === "string" ? { text: output } : output;
 
       if (envelope.taskId === undefined && attachments?.length) {
@@ -1949,6 +1952,7 @@ export class Agent {
         type: "reply",
         text,
         ...(refs === undefined ? {} : { attachments: refs }),
+        ...(steered && { steered }),
       };
     } catch (error) {
       const failure = describeFailure(error);
@@ -1962,7 +1966,9 @@ export class Agent {
     }
   }
 
-  private async computeReply(envelope: MessageEnvelope): Promise<ReplyOutput> {
+  private async computeReply(
+    envelope: MessageEnvelope,
+  ): Promise<string | ComputedReply> {
     const origin = constructOrigin(
       envelope.task ? envelope.from : this.name,
       envelope.taskId,
@@ -1997,7 +2003,7 @@ export class Agent {
     };
 
     if (steer && this.findSteered(envelope)?.queueMessage(message)) {
-      return steered;
+      return { text: steeredReply, steered: true };
     }
 
     try {

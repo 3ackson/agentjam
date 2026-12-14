@@ -470,6 +470,7 @@ class Agent:
             attachments=receive_attachments(
                 reply.attachments, self._session.files, origin
             ),
+            steered=reply.steered is True,
         )
 
     async def propose(

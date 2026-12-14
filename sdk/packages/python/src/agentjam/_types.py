@@ -1005,6 +1005,9 @@ class MessageReply:
     text: str
     attachments: list[Attachment] = field(default_factory=list)
     """The files the recipient attached, which download only once read."""
+    steered: bool = False
+    """Whether the message was sent with `steer=True` and the running task's open inbox queued it, rather than the
+    recipient answering that it couldn't take it."""
 
 
 @dataclass(frozen=True, kw_only=True)

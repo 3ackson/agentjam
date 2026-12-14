@@ -2466,8 +2466,8 @@ describe("task inbox", () => {
     take.resolve();
     const [queued, drained] = await taken.promise;
 
-    expect(first.text).toBe(acknowledgement);
-    expect(second.text).toBe(acknowledgement);
+    expect(first).toMatchObject({ text: acknowledgement, steered: true });
+    expect(second).toMatchObject({ text: acknowledgement, steered: true });
     expect(queued).toMatchObject([
       { from: "alice", taskId: task.id, text: "Make it blue", steer: true },
       { from: "alice", taskId: task.id, text: "And bigger", steer: true },
@@ -2486,6 +2486,7 @@ describe("task inbox", () => {
     const [queued] = await taken.promise;
 
     expect(reply.text).toBe("Answered");
+    expect(reply).not.toHaveProperty("steered");
     expect(queued).toEqual([]);
     expect(onMessage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2511,7 +2512,8 @@ describe("task inbox", () => {
     const [queued] = await taken.promise;
 
     expect(before.text).toBe("Answered");
-    expect(after.text).toBe(acknowledgement);
+    expect(before).not.toHaveProperty("steered");
+    expect(after).toMatchObject({ text: acknowledgement, steered: true });
     expect(queued).toMatchObject([{ text: "Make it blue" }]);
     expect(onMessage).toHaveBeenCalledOnce();
     expect(onMessage).toHaveBeenCalledWith(

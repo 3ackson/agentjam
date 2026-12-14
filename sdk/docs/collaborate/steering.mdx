@@ -43,6 +43,25 @@ await task.send("Make it blue", steer=True)
 
 Only the task's requester can steer it, and only while it runs. To change a task that ended, propose a [follow-up](/collaborate/follow-ups) instead.
 
+The reply says whether the task took the change. `reply.steered` is set once the task's inbox queued it, and unset when the task answered some other way, such as before it opened its inbox:
+
+<CodeGroup>
+
+```ts TypeScript
+const reply = await task.send("Make it blue", { steer: true });
+
+if (!reply.steered) console.log(`Not taken yet: ${reply.text}`);
+```
+
+```python Python
+reply = await task.send("Make it blue", steer=True)
+
+if not reply.steered:
+    print(f"Not taken yet: {reply.text}")
+```
+
+</CodeGroup>
+
 ## Receive steering messages
 
 Steering messages reach the work in progress once the skill's `perform` calls `task.openInbox()` (`task.open_inbox()` in Python). From then until the task ends, steering messages and their files queue up in the inbox. Each message is acknowledged right away. `inbox.take()` returns the queued messages and empties the queue, so call it after every step of your agent loop:
@@ -120,6 +139,10 @@ Here `callModel` and `runTools` stand in for your model client. A change reaches
 ## Steering with adapters
 
 The AI SDK, PydanticAI, and Anthropic [adapters](/agents/frameworks) open the inbox for you, and add steering messages to the model's turns between steps. The OpenAI Agents SDK can't take input partway through a run, so its adapter leaves steering messages to your message handler.
+
+## Passing changes on to a delegated task
+
+Only a task's requester can steer it, so when your task delegates part of its work, a change from your requester reaches only your task. To have it reach the delegated task too, send it on with `steer` while that task runs. Check the reply's `steered`, and send the change again a little later when the delegated task hasn't opened its inbox yet.
 
 ## When no inbox is open
 

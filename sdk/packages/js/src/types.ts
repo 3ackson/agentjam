@@ -996,6 +996,8 @@ export type Message = {
 export type MessageReply = Message & {
   /** The files the recipient attached, already downloaded. */
   attachments: Attachment[];
+  /** Set when the message was sent with `steer` and the running task's open inbox queued it, rather than the recipient answering that it couldn't take it. */
+  steered?: true;
 };
 
 /** A message received by `onMessage`, along with the earlier turns of its conversation. */

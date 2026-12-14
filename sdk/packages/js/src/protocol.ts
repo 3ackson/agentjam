@@ -214,6 +214,8 @@ export type Envelope = Routing &
         text: string;
         /** The files the replier attaches, which only a reply to a message about a task may carry. */
         attachments?: AttachmentRef[];
+        /** Marks the reply of a running task whose open inbox queued the steering message it answers. */
+        steered?: true;
       }
     | { type: "error"; replyTo: string; error: string; failure?: ReplyFailure }
     | {

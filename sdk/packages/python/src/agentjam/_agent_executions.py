@@ -15,6 +15,7 @@ from agentjam._agent_options import (
     OnTaskEnded,
     OnTaskStarted,
     ReplyOutput,
+    SteeredReply,
 )
 from agentjam._agent_scheduling import TaskScheduler
 from agentjam._agent_support import (
@@ -442,6 +443,7 @@ class Executions:
                 reply_to=envelope.id,
                 text=reply.text,
                 attachments=await self._link.upload_attachments(reply.attachments),
+                steered=True if isinstance(reply, SteeredReply) else None,
             )
         except Exception as error:
             return ErrorEnvelope(
@@ -494,7 +496,7 @@ class Executions:
 
         steered = self.find(envelope.sender, envelope.task_id)
         if envelope.steer and steered is not None and steered.queue_message(message):
-            return STEERED
+            return SteeredReply(text=STEERED)
 
         try:
             return await resolve_value(self._on_message(message, self._agent))
