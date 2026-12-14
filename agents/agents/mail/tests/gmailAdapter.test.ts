@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GmailAdapter } from "../src/mail/adapters/gmail.js";
-import { gmailServer } from "./fakes.js";
+import { gmailServer, OWN_ADDRESS } from "./fakes.js";
 
 const BUG_REPORT = {
   from: "Alice <alice@example.com>",
@@ -87,6 +87,67 @@ describe("GmailAdapter labels", () => {
     expect(labelsOfThread()).toEqual([
       ["INBOX", "UNREAD", "STARRED"],
       ["INBOX", "UNREAD", "STARRED"],
+    ]);
+  });
+});
+
+describe("GmailAdapter search", () => {
+  it("finds the emails sent to a participant or copying them, skipping the rest", async () => {
+    await gmailServer.deliver(
+      {
+        from: OWN_ADDRESS,
+        to: "alice@example.com",
+        subject: "Re: Checkout is broken",
+        text: "Looking into it now.",
+      },
+      { labelIds: ["SENT"], threadId: THREAD_ID },
+    );
+
+    await gmailServer.deliver({
+      from: "bob@example.com",
+      cc: "alice@example.com",
+      subject: "Checkout postmortem",
+      text: "Notes from today's incident.",
+    });
+
+    await gmailServer.deliver({
+      from: "carol@example.com",
+      subject: "Lunch?",
+      text: "Free on Friday?",
+    });
+
+    const found = await adapter.searchMessages({
+      participant: "alice@example.com",
+      limit: 10,
+    });
+
+    expect(found.map(({ subject }) => subject)).toEqual([
+      "Checkout postmortem",
+      "Re: Checkout is broken",
+    ]);
+  });
+
+  it("matches a subject of several words, whatever their order in the subject", async () => {
+    await gmailServer.deliver({
+      from: "bob@example.com",
+      subject: "Broken checkout button",
+      text: "Same problem here.",
+    });
+
+    await gmailServer.deliver({
+      from: "carol@example.com",
+      subject: "Checkout redesign",
+      text: "Mockups attached.",
+    });
+
+    const found = await adapter.searchMessages({
+      subject: "checkout broken",
+      limit: 10,
+    });
+
+    expect(found.map(({ subject }) => subject)).toEqual([
+      "Broken checkout button",
+      "Checkout is broken",
     ]);
   });
 });

@@ -23,6 +23,15 @@ import {
   composeReplyDraft,
   CursorExpiredError,
 } from "../src/autoDraft/utils.js";
+import {
+  computeAgeCutoff,
+  GMAIL_CATEGORY_LABEL_IDS,
+  GmailSearchError,
+  isSearchingHidden,
+  parseGmailSearch,
+  type GmailOperatorTerm,
+  type GmailSearch,
+} from "./gmailSearch.js";
 
 export const OWN_ADDRESS = "me@example.com";
 
@@ -35,6 +44,7 @@ export interface FakeEmail {
   messageId?: string;
   /** Any other headers the email carries, such as `List-Unsubscribe`. */
   headers?: Record<string, string>;
+  attachments?: { filename: string; content: string }[];
 }
 
 interface FakeMailboxEmail extends MailboxEmail {
@@ -68,8 +78,18 @@ export const composeEmail = ({
   text,
   messageId,
   headers,
+  attachments,
 }: FakeEmail) =>
-  new MailComposer({ from, to, cc, subject, text, messageId, headers })
+  new MailComposer({
+    from,
+    to,
+    cc,
+    subject,
+    text,
+    messageId,
+    headers,
+    attachments,
+  })
     .compile()
     .build();
 
@@ -257,8 +277,15 @@ const SYSTEM_LABELS: FakeGmailLabel[] = [
   "TRASH",
 ].map((id) => ({ id, name: id, type: "system" }));
 
+const ATTACHMENT_HEADER = /^Content-Disposition: *attachment/im;
+
 const gmailError = (status: number, message: string) =>
   Response.json({ error: { code: status, message } }, { status });
+
+const constructFailure = (error: unknown) =>
+  error instanceof GmailSearchError
+    ? gmailError(400, error.message)
+    : gmailError(500, error instanceof Error ? error.message : String(error));
 
 const page = <Item>(items: Item[], pageToken: string | null) => {
   const start = Number(pageToken ?? 0);
@@ -272,9 +299,10 @@ const page = <Item>(items: Item[], pageToken: string | null) => {
 
 /**
  * Serves the subset of the Gmail API the mail agent calls, over HTTP, for one mailbox. It keeps a history of
- * added messages that can be expired, and pages every list two items at a time. A search is words and the
- * operators `in:`, `is:`, `from:`, `to:`, `subject:`, `label:`, `after:`, `before:` and `rfc822msgid:`, each
- * negated by a leading `-`, and like Gmail it leaves out the trash and spam unless the search names them.
+ * added messages that can be expired, and pages every list two items at a time. A search is words, quoted
+ * phrases and the operators `GMAIL_OPERATORS` lists, each negated by a leading `-`, grouped with `( )` for all
+ * of them or `{ }` and `OR` for any, and like Gmail it leaves out the trash and spam unless the search names
+ * them. A search it can't run is answered with a 400, and a request that fails while served with a 500.
  */
 export class FakeGmailServer {
   public messages: FakeGmailMessage[] = [];
@@ -370,6 +398,13 @@ export class FakeGmailServer {
   }
 
   private async respond(request: IncomingMessage, response: ServerResponse) {
+    const answer = await this.answer(request).catch(constructFailure);
+
+    response.writeHead(answer.status, { "content-type": "application/json" });
+    response.end(await answer.text());
+  }
+
+  private async answer(request: IncomingMessage) {
     const url = new URL(request.url ?? "/", this.rootUrl);
     const path = url.pathname.replace(/^\/gmail\/v1\/users\/me/, "");
     const chunks: Buffer[] = [];
@@ -387,10 +422,7 @@ export class FakeGmailServer {
       query: url.searchParams,
     });
 
-    const answer = this.route(request.method!, path, url.searchParams, body);
-
-    response.writeHead(answer.status, { "content-type": "application/json" });
-    response.end(await answer.text());
+    return this.route(request.method!, path, url.searchParams, body);
   }
 
   private route(
@@ -483,12 +515,9 @@ export class FakeGmailServer {
     });
   }
 
-  private search(q: string) {
-    const terms = q.split(" ").filter((term) => term !== "");
-
-    const searchesHidden = terms.some((term) =>
-      ["in:anywhere", "in:trash", "in:spam"].includes(term),
-    );
+  private search(query: string) {
+    const search = parseGmailSearch(query);
+    const searchesHidden = isSearchingHidden(search);
 
     return this.messages.filter(
       (message) =>
@@ -496,26 +525,50 @@ export class FakeGmailServer {
           !message.labelIds.some((id) =>
             GMAIL_HIDDEN_LABEL_IDS.includes(id),
           )) &&
-        terms.every((term) =>
-          term.startsWith("-")
-            ? !this.matches(message, term.slice(1))
-            : this.matches(message, term),
-        ),
+        this.matches(message, search),
     );
   }
 
-  private matches(
-    { labelIds, internalDate, raw }: FakeGmailMessage,
-    term: string,
-  ) {
-    const [operator = "", value = ""] = term.split(/:(.*)/);
+  private matches(message: FakeGmailMessage, search: GmailSearch): boolean {
+    switch (search.kind) {
+      case "all":
+        return search.terms.every((term) => this.matches(message, term));
 
+      case "any":
+        return search.terms.some((term) => this.matches(message, term));
+
+      case "not":
+        return !this.matches(message, search.term);
+
+      case "text":
+        return message.raw
+          .toString()
+          .toLowerCase()
+          .includes(search.text.toLowerCase());
+
+      case "operator":
+        return this.matchesOperator(message, search);
+
+      default: {
+        const unknown: never = search;
+
+        throw new Error(`Unknown search term: ${JSON.stringify(unknown)}`);
+      }
+    }
+  }
+
+  private matchesOperator(
+    { labelIds, internalDate, raw }: FakeGmailMessage,
+    { operator, value }: GmailOperatorTerm,
+  ) {
     const headerHas = (name: string) =>
       (headerOf(raw, name) ?? "").toLowerCase().includes(value.toLowerCase());
 
-    if (!term.includes(":")) {
-      return raw.toString().toLowerCase().includes(term.toLowerCase());
-    }
+    const userLabelIds = this.labels
+      .filter(({ type }) => type === "user")
+      .map(({ id }) => id);
+
+    const hasUserLabel = labelIds.some((id) => userLabelIds.includes(id));
 
     switch (operator) {
       case "in":
@@ -535,6 +588,12 @@ export class FakeGmailServer {
       case "to":
         return headerHas("To");
 
+      case "cc":
+        return headerHas("Cc");
+
+      case "bcc":
+        return headerHas("Bcc");
+
       case "subject":
         return headerHas("Subject");
 
@@ -550,11 +609,31 @@ export class FakeGmailServer {
       case "before":
         return internalDate < gmailTimestamp(value);
 
+      case "newer_than":
+        return internalDate > computeAgeCutoff(value);
+
+      case "older_than":
+        return internalDate < computeAgeCutoff(value);
+
+      case "has":
+        if (value === "attachment")
+          return ATTACHMENT_HEADER.test(raw.toString());
+
+        return value === "userlabels" ? hasUserLabel : !hasUserLabel;
+
+      case "category":
+        return labelIds.includes(
+          GMAIL_CATEGORY_LABEL_IDS[value.toLowerCase()]!,
+        );
+
       case "rfc822msgid":
         return headerOf(raw, "Message-ID") === `<${value}>`;
 
-      default:
-        throw new Error(`The fake Gmail server can't search for ${term}`);
+      default: {
+        const unknown: never = operator;
+
+        throw new Error(`Unknown search operator: ${String(unknown)}`);
+      }
     }
   }
 
