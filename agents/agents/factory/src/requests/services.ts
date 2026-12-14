@@ -78,7 +78,7 @@ class Services {
 
     return task.step(
       `Handing the request to ${delegate.agent}'s ${delegate.skill}`,
-      () => this.delegate(task, agent, routed, files),
+      () => this.delegate(model, task, agent, routed, files),
       { done: `${delegate.agent}'s ${delegate.skill} finished the request` },
     );
   }
@@ -157,6 +157,7 @@ class Services {
   }
 
   private async delegate(
+    model: LanguageModel,
     task: IncomingTask<RequestInput>,
     agent: Agent,
     { route, input }: RoutedRequest,
@@ -185,6 +186,7 @@ class Services {
           .map((file) => attachment(file, { name: file.name }));
 
         return this.delegateToCoder(
+          model,
           task,
           agent,
           route.skill,
@@ -202,6 +204,7 @@ class Services {
   }
 
   private async delegateToCoder(
+    model: LanguageModel,
     task: IncomingTask<RequestInput>,
     agent: Agent,
     skill: CoderRouteSkill,
@@ -215,7 +218,7 @@ class Services {
           task,
           { ...implementChangeInputSchema.parse(input), monitorCi: true },
           task.text,
-          { attachments },
+          { model, attachments },
         );
 
         return [pullRequestReport(report)];
@@ -227,7 +230,7 @@ class Services {
           task,
           exploreRepositoryInputSchema.parse(input),
           task.text,
-          { attachments },
+          { model, attachments },
         );
 
         return [
@@ -244,7 +247,7 @@ class Services {
           task,
           reviewPullRequestInputSchema.parse(input),
           task.text,
-          { attachments },
+          { model, attachments },
         );
 
         return [

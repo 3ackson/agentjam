@@ -66,11 +66,12 @@ describe("account-brief", () => {
     ).toEqual([["Researched Acme", "completed"]]);
   });
 
-  it("passes the model it is given on to the research agent, and builds no model of its own", async () => {
+  it("passes the model it is given on to the research agent, and runs nothing on it while unsteered", async () => {
     await brief({ company: "Acme", model: "gpt-6.2-astra" });
 
     expect(network.researchInputs).toEqual([{ model: "gpt-6.2-astra" }]);
-    expect(network.chosenModels).toEqual([]);
+    expect(network.chosenModels).toEqual(["gpt-6.2-astra"]);
+    expect(network.model.doGenerateCalls).toHaveLength(0);
   });
 
   it("is refused on a model whose provider has no API key", async () => {

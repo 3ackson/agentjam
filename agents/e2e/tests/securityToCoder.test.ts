@@ -7,6 +7,7 @@ import {
   type SkillContext,
   type TaskOutput,
 } from "@agentjam/sdk";
+import type { LanguageModel } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_NAME as CODER_NAME,
@@ -124,7 +125,11 @@ let sandboxes: CoderSandboxes;
  * @param reviewInstead What the security agent's White-Box Review does with a task, which is what the skill does unless given.
  */
 const connectAgents = async (
-  reviewInstead?: (task: IncomingTask, agent: Agent) => Promise<TaskOutput>,
+  reviewInstead?: (
+    task: IncomingTask,
+    agent: Agent,
+    model: LanguageModel,
+  ) => Promise<TaskOutput>,
 ) => {
   network = new RecordingRelay();
 
@@ -153,7 +158,7 @@ const connectAgents = async (
         ? {
             ...skill,
             perform: (task: IncomingTask, { agent }: SkillContext) =>
-              reviewInstead(task, agent),
+              reviewInstead(task, agent, models.model),
           }
         : skill,
     ),
@@ -260,8 +265,8 @@ describe("The security agent's fixes", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-anthropic-key");
     fakeGitHub();
 
-    await connectAgents((task, agent) =>
-      FixServices.openReviewFixPullRequest(task, agent, {
+    await connectAgents((task, agent, model) =>
+      FixServices.openReviewFixPullRequest(model, task, agent, {
         findings: [SHELL_CALL],
         repository: REPOSITORY,
         baseBranch: "main",

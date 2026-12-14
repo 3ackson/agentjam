@@ -51,6 +51,11 @@ export const buildFeature = defineSkill({
     ...PULL_REQUEST_DELEGATES,
     REVIEW_PULL_REQUEST_DELEGATE,
   ],
-  perform: (task, { agent }) =>
-    FeatureServices.buildFeature(task, agent, task.input),
+  perform: (task, { modelFor, agent }) =>
+    FeatureServices.buildFeature(
+      modelFor(task.input.model),
+      task,
+      agent,
+      task.input,
+    ),
 });

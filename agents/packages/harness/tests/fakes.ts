@@ -91,19 +91,22 @@ export const fakeTask = () => {
 export const steeredTask = () => {
   const queued: IncomingMessage[] = [];
   const update: Mock<(text: string) => Promise<void>> = vi.fn(async () => {});
+  const incrementCost: Mock<(costCents: number) => void> = vi.fn();
 
   const task = {
     id: "task-1",
     from: "alice",
+    text: "Total last month's invoices and email the summary to finance",
     signal: new AbortController().signal,
     openInbox: () => ({ take: () => queued.splice(0) }),
     update,
+    incrementCost,
   } as unknown as IncomingTask;
 
   const steer = (id: string, text: string) =>
     queued.push({ id, text } as IncomingMessage);
 
-  return { task, steer, update };
+  return { task, steer, update, incrementCost };
 };
 
 /**

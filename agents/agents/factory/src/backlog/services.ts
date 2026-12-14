@@ -62,7 +62,7 @@ class Services {
    * Postcondition: at most `maxInvestigations` Investigate tasks and `maxFixes` fixes were started,
    * the model's classification stayed within `CLASSIFICATION_BUDGET`, and no issue was closed.
    *
-   * @param model The model that classifies the issues.
+   * @param model The model that classifies the issues, and decides which of the run's changes reach the coder tasks.
    * @param task The Triage Backlog task, or a run of its schedule.
    * @param agent The connected factory agent, which proposes the coder tasks.
    * @param input The repository, how many issues, reproductions and fixes one run takes on, and the
@@ -444,10 +444,10 @@ class Services {
   }
 
   private async reproduce(
-    { agent, task, token, input }: BacklogRun,
+    { model, agent, task, token, input }: BacklogRun,
     issue: GitHubIssue,
   ) {
-    const { repository, baseBranch, model } = input;
+    const { repository, baseBranch } = input;
 
     try {
       const { investigation, report } = await task.step(
@@ -458,10 +458,11 @@ class Services {
             task,
             {
               repository,
-              model,
+              model: input.model,
               ...(baseBranch === undefined ? {} : { baseBranch }),
             },
             this.reproducePrompt(issue),
+            { model },
           ),
         { done: `Heard back from ${CODER_AGENT_NAME}` },
       );

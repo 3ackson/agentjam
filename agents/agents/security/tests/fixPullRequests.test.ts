@@ -1,3 +1,4 @@
+import { STEER_SUBTASK_TOOL, SteeringServices } from "@agentjam/lib-harness";
 import { useMemoryMongo } from "@agentjam/lib-testing";
 import {
   artifact,
@@ -8,6 +9,7 @@ import {
   type CredentialSource,
   type IncomingTask,
 } from "@agentjam/sdk";
+import { setTimeout } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AGENT_NAME, MERGED_PR_SKILL_NAME } from "../src/agent/constants.js";
@@ -27,6 +29,7 @@ import {
   REPORT_WITH_FINDINGS,
   stubAssessment,
   stubGitHub,
+  toolCallStep,
   type MockModels,
 } from "./fakes.js";
 
@@ -49,6 +52,10 @@ const CODER_INSTALL_URL =
   "https://github.com/apps/agentjam-coder/installations/new";
 
 const CODER_REPORT = "Opened https://github.com/acme/shop/pull/8";
+
+const CHANGE = "Only fix the coupon field";
+
+const CODER_CHANGE = "Limit the fix to the coupon field's injection";
 
 const CHANGED_FILE = {
   filename: "src/checkout/coupon.ts",
@@ -140,7 +147,10 @@ const connectAgents = async (
   agents = [
     requester,
     await securityHandle.connect(AgentServices.connection(models.modelFor)),
-    await coderHandle.connect({ skills: [coderSkill] }),
+    await coderHandle.connect({
+      skills: [coderSkill],
+      onMessage: SteeringServices.onMessage(),
+    }),
   ];
 };
 
@@ -263,6 +273,59 @@ describe("Opening pull requests for findings", () => {
 
     await schedule.end();
   });
+
+  it("passes a change sent to the run on to the coder task fixing its findings, worded for its work", async () => {
+    const { promise: listening, resolve: listen } =
+      Promise.withResolvers<void>();
+
+    coderTasks.mockImplementationOnce(async (task) => {
+      const inbox = task.openInbox();
+      const heard: string[] = [];
+
+      listen();
+
+      while (heard.length === 0) {
+        heard.push(...inbox.take().map(({ text }) => text));
+        await setTimeout(10);
+      }
+
+      return artifact(`Opened a pull request that ${heard.join(", ")}`, {
+        name: "pull-request.md",
+        key: "pull-request",
+      });
+    });
+
+    stubAssessment({ report: REPORT_WITH_FINDINGS });
+
+    await connectAgents(
+      createMockModels(() => NO_LOGIN, {
+        assessFix: () => FIXABLE,
+        steps: [
+          toolCallStep("finish"),
+          toolCallStep(STEER_SUBTASK_TOOL, { message: CODER_CHANGE }),
+        ],
+      }),
+      createCoderGitHub(true),
+    );
+
+    stubMergedPullRequest();
+
+    const schedule = await scheduleMergeTests({
+      url: SITE_URL,
+      openPullRequest: true,
+    });
+
+    const { value: run } = await schedule.runs()[Symbol.asyncIterator]().next();
+
+    await listening;
+    await run.send(CHANGE, { steer: true });
+
+    expect(artifactText(await run.result(), "pull-request.md")).toBe(
+      `Opened a pull request that ${CODER_CHANGE}`,
+    );
+
+    await schedule.end();
+  }, 15_000);
 
   it("opens no pull request when the findings can't be fixed in code", async () => {
     stubAssessment({ report: REPORT_WITH_FINDINGS });

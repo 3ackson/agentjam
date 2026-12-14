@@ -118,7 +118,7 @@ describe("draft-outreach", () => {
       "Had the mail agent write 2 emails",
     ]);
 
-    expect(network.chosenModels).toEqual([]);
+    expect(network.model.doGenerateCalls).toHaveLength(0);
   });
 
   it("puts what is known about each prospect only in prospects.json, beside the cold email guide", async () => {

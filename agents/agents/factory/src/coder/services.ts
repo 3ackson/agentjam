@@ -1,4 +1,9 @@
-import { ACCEPTANCE_FILE, acceptanceSchema } from "@agentjam/lib-harness";
+import {
+  ACCEPTANCE_FILE,
+  acceptanceSchema,
+  SteeringServices,
+} from "@agentjam/lib-harness";
+import { TraceServices } from "@agentjam/lib-traces";
 import type {
   Agent,
   Artifact,
@@ -49,8 +54,9 @@ class Services {
    * @param task The task the investigation is part of.
    * @param input The repository, and the branch or pull request to investigate.
    * @param text The question to answer and the evidence to answer it from.
-   * @param handoff The files to attach, such as `evidence.zip`, and the coder task's id and the tasks an
-   * earlier attempt delegated, so a resumed attempt follows the coder task it already started.
+   * @param handoff The model that decides which of `task`'s changes reach the coder task, the files to attach,
+   * such as `evidence.zip`, and the coder task's id and the tasks an earlier attempt delegated, so a resumed
+   * attempt follows the coder task it already started.
    * @return The coder agent's structured `investigation.json`, its `investigation.md` report, and the
    * coder task's id, which Implement Change continues from.
    * @throws If the coder agent declines or fails the task, or delivers no valid `investigation.json`.
@@ -60,7 +66,7 @@ class Services {
     task: IncomingTask,
     input: InvestigateInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<CoderInvestigation> {
     const coderTask = await this.delegate(
       agent,
@@ -69,7 +75,7 @@ class Services {
       handoff,
     );
 
-    const artifacts = await coderTask.result();
+    const artifacts = await this.waitForResult(task, coderTask, text, handoff);
 
     const investigationArtifact = this.find(
       artifacts,
@@ -108,7 +114,7 @@ class Services {
     task: IncomingTask,
     input: ImplementChangeInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<CoderPullRequest> {
     const coderTask = await this.delegate(
       agent,
@@ -117,7 +123,7 @@ class Services {
       handoff,
     );
 
-    const artifacts = await coderTask.result();
+    const artifacts = await this.waitForResult(task, coderTask, text, handoff);
 
     const reportArtifact =
       artifacts.find(({ key }) => key === PULL_REQUEST_ARTIFACT_KEY) ??
@@ -136,7 +142,7 @@ class Services {
     task: IncomingTask,
     input: PlanChangeInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<CoderPlan> {
     const coderTask = await this.delegate(
       agent,
@@ -145,7 +151,7 @@ class Services {
       handoff,
     );
 
-    const artifacts = await coderTask.result();
+    const artifacts = await this.waitForResult(task, coderTask, text, handoff);
     const planArtifact = this.find(artifacts, PLAN_FILE_NAME);
 
     if (planArtifact === undefined) {
@@ -174,7 +180,7 @@ class Services {
     task: IncomingTask,
     input: ExploreRepositoryInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<string> {
     const coderTask = await this.delegate(
       agent,
@@ -184,7 +190,7 @@ class Services {
     );
 
     const answerArtifact = this.find(
-      await coderTask.result(),
+      await this.waitForResult(task, coderTask, text, handoff),
       ANSWER_FILE_NAME,
     );
 
@@ -205,7 +211,8 @@ class Services {
    * @param task The task the review is part of.
    * @param input The repository and the pull request's number.
    * @param text What to review the pull request for.
-   * @param handoff The files to attach, such as `ledger.json`, and how a resumed attempt finds the coder task again.
+   * @param handoff The model that decides which of `task`'s changes reach the coder task, the files to attach,
+   * such as `ledger.json`, and how a resumed attempt finds the coder task again.
    * @return The coder agent's review, and how the pull request stood against each row when it judged them.
    * @throws If the coder agent declines or fails the task.
    */
@@ -214,7 +221,7 @@ class Services {
     task: IncomingTask,
     input: ReviewPullRequestInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<CoderReview> {
     const coderTask = await this.delegate(
       agent,
@@ -223,7 +230,7 @@ class Services {
       handoff,
     );
 
-    const artifacts = await coderTask.result();
+    const artifacts = await this.waitForResult(task, coderTask, text, handoff);
     const acceptanceArtifact = this.find(artifacts, ACCEPTANCE_FILE);
 
     const reportArtifact =
@@ -247,6 +254,20 @@ class Services {
           ? `${CODER_AGENT_NAME} finished its review without a report.`
           : await readArtifact(reportArtifact),
     };
+  }
+
+  private waitForResult(
+    task: IncomingTask,
+    coderTask: OutgoingTask,
+    brief: string,
+    { model }: CoderHandoff,
+  ) {
+    return SteeringServices.forward(
+      task,
+      coderTask,
+      { model, brief },
+      { onApplied: (change) => TraceServices.record(task, { change }) },
+    );
   }
 
   private find(artifacts: Artifact[], name: string, key?: string) {

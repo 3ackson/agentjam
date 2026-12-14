@@ -8,7 +8,10 @@ export interface BriefRequest {
   model: SupportedModel;
 }
 
-export type BriefContext = Pick<ProspectingContext, "agent" | "task">;
+export type BriefContext = Pick<
+  ProspectingContext,
+  "agent" | "task" | "modelFor"
+>;
 
 export interface AccountBrief {
   company: string;

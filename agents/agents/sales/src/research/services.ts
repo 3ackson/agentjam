@@ -1,4 +1,6 @@
 import { priceRatio } from "@agentjam/lib-costs";
+import { SteeringServices } from "@agentjam/lib-harness";
+import { TraceServices } from "@agentjam/lib-traces";
 import type { Agent } from "@agentjam/sdk";
 import {
   RESEARCH_AGENT_NAME,
@@ -12,7 +14,7 @@ class Services {
   public async research(
     agent: Agent,
     request: string,
-    { model, signal, attachments = [] }: ResearchOptions,
+    { model, signal, attachments = [], forwardFrom }: ResearchOptions,
   ): Promise<string> {
     const task = await agent.propose(RESEARCH_AGENT_NAME, request, {
       skill: RESEARCH_SKILL,
@@ -27,7 +29,17 @@ class Services {
 
     // INVARIANT: the relay adds what the research was charged to the cost of the task that needs it, so the
     // caller never bills it itself.
-    const artifacts = await task.result();
+    const artifacts = forwardFrom
+      ? await SteeringServices.forward(
+          forwardFrom.task,
+          task,
+          { model: forwardFrom.model, brief: request },
+          {
+            onApplied: (change) =>
+              TraceServices.record(forwardFrom.task, { change }),
+          },
+        )
+      : await task.result();
 
     return artifacts
       .map((artifact) =>

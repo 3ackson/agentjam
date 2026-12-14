@@ -108,7 +108,7 @@ class Services {
     incident: IncidentRecord,
     input: InvestigateInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<CoderInvestigation & { incident: IncidentRecord }> {
     try {
       const result = await CoderServices.investigate(
@@ -142,7 +142,7 @@ class Services {
     incident: IncidentRecord,
     input: ImplementChangeInput,
     text: string,
-    handoff: CoderHandoff = {},
+    handoff: CoderHandoff,
   ): Promise<CoderPullRequest> {
     await IncidentCommands.update(incident._id, { status: "fixing" });
 

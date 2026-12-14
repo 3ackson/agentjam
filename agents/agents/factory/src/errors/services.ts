@@ -92,7 +92,8 @@ class Services {
    * Postcondition: `investigation.md` is delivered before the pull request is opened, and the error's stack
    * trace, when it has one, is fingerprinted and matched exactly against the open incidents.
    *
-   * @param model The model that deduplicates the error and investigates the evidence.
+   * @param model The model that deduplicates the error, investigates the evidence, and decides which of the task's
+   * changes reach the coder tasks.
    * @param task The run fixing the error.
    * @param agent The connected factory agent, which proposes the coder and log search tasks.
    * @param input The schedule's input, with the repository to fix, whether to open a pull request, and the logs to read.
@@ -151,6 +152,7 @@ class Services {
         await CasefileServices.keep(triage.incident, evidence);
 
         return this.resolve(
+          model,
           task,
           agent,
           input,
@@ -187,9 +189,16 @@ class Services {
   }
 
   private async resolve(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { repository, baseBranch, openPullRequest, draft, model }: ErrorFixInput,
+    {
+      repository,
+      baseBranch,
+      openPullRequest,
+      draft,
+      model: coderModel,
+    }: ErrorFixInput,
     error: ObservedError,
     incident: IncidentRecord,
   ): Promise<LabeledContent[]> {
@@ -203,9 +212,9 @@ class Services {
           agent,
           task,
           incident,
-          { repository, model, ...branch },
+          { repository, model: coderModel, ...branch },
           this.investigatePrompt(error),
-          { attachments },
+          { model, attachments },
         ),
       { done: `Heard back from ${CODER_AGENT_NAME}` },
     );
@@ -250,13 +259,13 @@ class Services {
             investigated.incident,
             {
               repository,
-              model,
+              model: coderModel,
               ...branch,
               draft,
               continueFrom: investigated.taskId,
             },
             this.fixPrompt(error, investigated),
-            { attachments },
+            { model, attachments },
           ),
         { done: `Heard back from ${CODER_AGENT_NAME}` },
       );

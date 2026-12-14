@@ -1,6 +1,7 @@
 import type { Acceptance } from "@agentjam/lib-harness";
 import type { SupportedModel } from "@agentjam/lib-models";
 import type { JsonObject, LabeledContent, OutgoingTask } from "@agentjam/sdk";
+import type { LanguageModel } from "ai";
 import { z } from "zod";
 
 export const confidenceSchema = z.enum(["low", "medium", "high"]);
@@ -100,8 +101,12 @@ export interface CoderDelegation {
   collected: OutgoingTask[];
 }
 
-/** What a coder task is handed besides its text: the files attached to it, and how a resumed attempt finds it again. */
+/**
+ * What a coder task is handed besides its text: the model that decides which of the delegating task's changes
+ * reach it, the files attached to it, and how a resumed attempt finds it again.
+ */
 export interface CoderHandoff {
+  model: LanguageModel;
   attachments?: LabeledContent[] | undefined;
   delegation?: CoderDelegation | undefined;
 }

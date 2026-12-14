@@ -97,9 +97,10 @@ export const whiteBoxReview = defineSkill({
       task.input;
 
     const token = await task.credentials(githubOAuth);
+    const languageModel = modelFor(model);
 
     const { confirmed, reviewed } = await WhiteBoxServices.review(
-      modelFor(model),
+      languageModel,
       task,
       token,
       {
@@ -114,7 +115,7 @@ export const whiteBoxReview = defineSkill({
       return;
     }
 
-    return FixServices.openReviewFixPullRequest(task, agent, {
+    return FixServices.openReviewFixPullRequest(languageModel, task, agent, {
       findings: confirmed,
       repository,
       baseBranch: reviewed.branch,

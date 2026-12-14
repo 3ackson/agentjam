@@ -1,5 +1,8 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { errorMessage } from "@agentjam/lib-errors";
+import { SteeringServices } from "@agentjam/lib-harness";
+import { DEFAULT_MODEL } from "@agentjam/lib-models";
+import { TraceServices } from "@agentjam/lib-traces";
 import { mapWithConcurrency, truncate } from "@agentjam/lib-utils";
 import { attachment, type Artifact } from "@agentjam/sdk";
 import { COLD_EMAIL_SKILL } from "../craft/constants.js";
@@ -99,35 +102,39 @@ class Services {
     batch: AddressedProspect[],
     request: OutreachRequest,
     guide: string,
-    { agent, task }: ProspectingContext,
+    { agent, task, modelFor }: ProspectingContext,
   ): Promise<(OutreachEmail | SkippedProspect)[]> {
     const input: ManageInboxInput = { allowSending: request.allowSending };
 
     try {
       // INVARIANT: a prospect's details come from the web, so they go only in prospects.json, which the mail
       // agent reads as data, and never in the task's text, which it reads as the request.
-      const mailTask = await agent.propose(
-        MAIL_AGENT_NAME,
-        this.mailRequest(request),
-        {
-          skill: MANAGE_INBOX_SKILL,
-          input,
-          attachments: [
-            attachment(JSON.stringify(batch.map(prospectEntry)), {
-              name: PROSPECTS_ATTACHMENT_NAME,
-              mimeType: "application/json",
-            }),
-            attachment(guide, {
-              name: STYLE_GUIDE_ATTACHMENT_NAME,
-              mimeType: "text/markdown",
-            }),
-          ],
-          maxPriceCents: MANAGE_INBOX_MAX_PRICE_CENTS,
-          signal: task.signal,
-        },
+      const brief = this.mailRequest(request);
+
+      const mailTask = await agent.propose(MAIL_AGENT_NAME, brief, {
+        skill: MANAGE_INBOX_SKILL,
+        input,
+        attachments: [
+          attachment(JSON.stringify(batch.map(prospectEntry)), {
+            name: PROSPECTS_ATTACHMENT_NAME,
+            mimeType: "application/json",
+          }),
+          attachment(guide, {
+            name: STYLE_GUIDE_ATTACHMENT_NAME,
+            mimeType: "text/markdown",
+          }),
+        ],
+        maxPriceCents: MANAGE_INBOX_MAX_PRICE_CENTS,
+        signal: task.signal,
+      });
+
+      const artifacts = await SteeringServices.forward(
+        task,
+        mailTask,
+        { model: modelFor(DEFAULT_MODEL), brief },
+        { onApplied: (change) => TraceServices.record(task, { change }) },
       );
 
-      const artifacts = await mailTask.result();
       const written = this.writtenEmails(artifacts);
 
       return batch.map(({ prospect, to }) => {

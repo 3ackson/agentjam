@@ -1,4 +1,5 @@
 import {
+  accept,
   AgentDeclinedError,
   create,
   MemoryRelay,
@@ -6,15 +7,23 @@ import {
   type Agent,
   type IncomingMessage,
 } from "@agentjam/sdk";
+import { setTimeout } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_STEERING_ROUNDS,
+  STEER_SUBTASK_TOOL,
   STEERING_POLL_INTERVAL_MS,
 } from "../src/steering/constants.js";
 import { SteeringServices } from "../src/steering/services.js";
 import type { Change } from "../src/steering/types.js";
 import { changesNote } from "../src/steering/utils.js";
-import { steeredTask } from "./fakes.js";
+import {
+  promptText,
+  scriptedModel,
+  steeredTask,
+  textStep,
+  toolCallStep,
+} from "./fakes.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -202,6 +211,26 @@ describe("SteeringServices.during", () => {
     expect(update).toHaveBeenCalledOnce();
   });
 
+  it("keeps the steering open until the last of the calls running side by side ends", async () => {
+    const { task, steer, update } = steeredTask();
+
+    const { promise: released, resolve: release } =
+      Promise.withResolvers<void>();
+
+    const longer = SteeringServices.during(task, {}, () => released);
+
+    await SteeringServices.during(task, {}, async () => undefined);
+
+    expect(SteeringServices.find(task)).toBeDefined();
+
+    steer("m1", "Use cents");
+    release();
+    await longer;
+
+    expect(SteeringServices.find(task)).toBeUndefined();
+    expect(update).toHaveBeenCalledOnce();
+  });
+
   it("sends no update when every change was applied", async () => {
     const { task, update } = steeredTask();
 
@@ -251,6 +280,243 @@ describe("SteeringServices.streamDuring", () => {
     }
 
     expect(SteeringServices.find(task)).toBeUndefined();
+  });
+
+  it("keeps the steering open for a call running beside a stream that ends first", async () => {
+    const { task, update } = steeredTask();
+
+    const { promise: released, resolve: release } =
+      Promise.withResolvers<void>();
+
+    const longer = SteeringServices.during(task, {}, () => released);
+
+    await Array.fromAsync(
+      SteeringServices.streamDuring(task, {}, async function* () {
+        yield "first";
+      }),
+    );
+
+    expect(SteeringServices.find(task)).toBeDefined();
+
+    release();
+    await longer;
+
+    expect(SteeringServices.find(task)).toBeUndefined();
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+const BRIEF = "Total the invoices";
+
+const forwardingModel = (message: string) =>
+  scriptedModel([toolCallStep(STEER_SUBTASK_TOOL, { message })]);
+
+describe("SteeringServices.forward", () => {
+  let agents: Agent[] = [];
+
+  const connectWorker = async ({ hears = 1 } = {}) => {
+    const network = new MemoryRelay();
+    const heard: string[] = [];
+
+    const { promise: opened, resolve: openInbox } =
+      Promise.withResolvers<void>();
+
+    const worker = await create({
+      name: "worker",
+      network,
+      skills: [{ name: "work", description: "Works on a request" }],
+    });
+
+    const requesterHandle = await create({ name: "requester", network });
+
+    const working = await worker.connect({
+      onProposal: () => accept(),
+      onMessage: SteeringServices.onMessage(),
+      skills: [
+        {
+          name: "work",
+          perform: async (task) => {
+            await opened;
+
+            const inbox = task.openInbox();
+
+            while (heard.length < hears) {
+              heard.push(...inbox.take().map(({ text }) => text));
+              await setTimeout(10);
+            }
+
+            return `Worked to ${heard.join(", ")}`;
+          },
+        },
+      ],
+    });
+
+    const requester = await requesterHandle.connect();
+
+    agents.push(working, requester);
+
+    const delegate = () =>
+      requester.propose("worker", BRIEF, { skill: "work" });
+
+    return { delegate, heard, openInbox };
+  };
+
+  afterEach(async () => {
+    await Promise.all(agents.map((agent) => agent.close()));
+    agents = [];
+  });
+
+  it("sends the change its delegator worded for the subtask until it opens its inbox, then applies it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+
+    const { task, steer, update, incrementCost } = steeredTask();
+    const { delegate, heard, openInbox } = await connectWorker();
+    const model = forwardingModel("Total the invoices in integer cents");
+    const onApplied = vi.fn();
+
+    steer("m1", "Use cents");
+
+    const forwarded = SteeringServices.forward(
+      task,
+      await delegate(),
+      { model, brief: BRIEF },
+      { onApplied },
+    );
+
+    await vi.advanceTimersByTimeAsync(STEERING_POLL_INTERVAL_MS);
+    openInbox();
+    await vi.advanceTimersByTimeAsync(STEERING_POLL_INTERVAL_MS);
+
+    const [result] = await forwarded;
+    const prompt = promptText(model.doGenerateCalls[0]!);
+
+    expect(result?.type === "text" && result.text).toBe(
+      "Worked to Total the invoices in integer cents",
+    );
+
+    expect(heard).toEqual(["Total the invoices in integer cents"]);
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(prompt).toContain(task.text);
+    expect(prompt).toContain(BRIEF);
+    expect(prompt).toContain("Use cents");
+    expect(incrementCost).toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+
+    expect(onApplied).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Use cents" }),
+    );
+  });
+
+  it("keeps a change its delegator decides the subtask's work doesn't need, for the task to apply", async () => {
+    const { task, steer, update } = steeredTask();
+    const subtask = await connectWorker({ hears: 0 });
+    const model = scriptedModel([textStep("The summary email is mine")]);
+
+    await SteeringServices.during(task, {}, async (steering) => {
+      steer("m1", "Send the summary to the CFO too");
+
+      const forwarded = SteeringServices.forward(
+        task,
+        await subtask.delegate(),
+        {
+          model,
+          brief: BRIEF,
+        },
+      );
+
+      subtask.openInbox();
+      await forwarded;
+
+      expect(await steering.hasPending()).toBe(true);
+    });
+
+    expect(subtask.heard).toEqual([]);
+    expect(model.doGenerateCalls).toHaveLength(1);
+
+    expect(update.mock.lastCall?.[0]).toContain(
+      '"Send the summary to the CFO too"',
+    );
+  });
+
+  it("has a task delegated later decided on for the changes passed on before it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval"] });
+
+    const { task, steer } = steeredTask();
+    const first = await connectWorker();
+    const second = await connectWorker();
+
+    first.openInbox();
+    second.openInbox();
+    steer("m1", "Use cents");
+
+    await SteeringServices.during(task, {}, async () => {
+      const firstForwarded = SteeringServices.forward(
+        task,
+        await first.delegate(),
+        { model: forwardingModel("Total in cents"), brief: BRIEF },
+      );
+
+      await vi.advanceTimersByTimeAsync(STEERING_POLL_INTERVAL_MS);
+      await firstForwarded;
+
+      const secondForwarded = SteeringServices.forward(
+        task,
+        await second.delegate(),
+        { model: forwardingModel("Report the total in cents"), brief: BRIEF },
+      );
+
+      await vi.advanceTimersByTimeAsync(STEERING_POLL_INTERVAL_MS);
+      await secondForwarded;
+    });
+
+    expect(first.heard).toEqual(["Total in cents"]);
+    expect(second.heard).toEqual(["Report the total in cents"]);
+  });
+
+  it("keeps a change whose delegator couldn't decide, for the task to apply", async () => {
+    const { task, steer, update } = steeredTask();
+    const subtask = await connectWorker({ hears: 0 });
+    const model = scriptedModel([]);
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    steer("m1", "Use cents");
+
+    const forwarded = SteeringServices.forward(task, await subtask.delegate(), {
+      model,
+      brief: BRIEF,
+    });
+
+    subtask.openInbox();
+    await forwarded;
+
+    expect(subtask.heard).toEqual([]);
+    expect(update.mock.lastCall?.[0]).toContain('"Use cents"');
+  });
+
+  it("leaves a change no delegated task took for the work, which names it as too late", async () => {
+    const { task, steer, update } = steeredTask();
+
+    await SteeringServices.during(task, {}, async (steering) => {
+      steer("m1", "Use cents");
+
+      const subtask = await connectWorker();
+      const outgoing = await subtask.delegate();
+
+      const delegator = {
+        model: forwardingModel("Total in cents"),
+        brief: BRIEF,
+      };
+
+      await outgoing.cancel();
+
+      await SteeringServices.forward(task, outgoing, delegator).catch(
+        () => undefined,
+      );
+
+      expect(await steering.hasPending()).toBe(true);
+    });
+
+    expect(update.mock.lastCall?.[0]).toContain('"Use cents"');
   });
 });
 

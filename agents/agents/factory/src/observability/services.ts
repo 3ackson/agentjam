@@ -25,7 +25,8 @@ class Services {
    * Postcondition: an incident gets at most one such pull request, whose link is kept with it, and
    * no coder task is started for an incident whose evidence decided.
    *
-   * @param model The model that investigates when no investigation is stored.
+   * @param model The model that investigates when no investigation is stored, and decides which of the task's
+   * changes reach the coder tasks.
    * @param task The Improve Observability task.
    * @param agent The connected factory agent, which proposes the coder and log search tasks.
    * @param input The repository, the incident, how to open the pull request, the logs to read, and
@@ -90,7 +91,7 @@ class Services {
           task,
           read,
           this.explorePrompt(undecided),
-          { attachments },
+          { model, attachments },
         ),
       { done: `Heard back from ${CODER_AGENT_NAME}` },
     );
@@ -112,7 +113,7 @@ class Services {
           task,
           change,
           this.instrumentPrompt(undecided, answer),
-          { attachments },
+          { model, attachments },
         ),
       { done: `Heard back from ${CODER_AGENT_NAME}` },
     );

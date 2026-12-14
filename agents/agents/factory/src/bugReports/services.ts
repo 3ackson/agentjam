@@ -40,7 +40,8 @@ class Services {
    * Postcondition: `investigation.md` is delivered before the pull request is opened, and the coder tasks'
    * charges reach this task through the relay.
    *
-   * @param model The model that checks whether the report duplicates an open incident.
+   * @param model The model that checks whether the report duplicates an open incident, and decides which of the
+   * task's changes reach the coder tasks.
    * @param task The Investigate Bug Report task, whose text and attachments hold the report.
    * @param agent The connected factory agent, which proposes the coder tasks.
    * @param input The repository the report is about, and whether to file an issue and open a pull request.
@@ -90,6 +91,7 @@ class Services {
         await CasefileServices.keep(triage.incident, evidence);
 
         return this.resolve(
+          model,
           task,
           agent,
           input,
@@ -115,6 +117,7 @@ class Services {
   }
 
   private async resolve(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
     {
@@ -123,7 +126,7 @@ class Services {
       fileIssue,
       openPullRequest,
       draft,
-      model,
+      model: coderModel,
     }: BugReportInput,
     report: BugReport,
     incident: IncidentRecord,
@@ -138,11 +141,11 @@ class Services {
           incident,
           {
             repository,
-            model,
+            model: coderModel,
             ...(baseBranch === undefined ? {} : { baseBranch }),
           },
           this.investigatePrompt(report),
-          { attachments },
+          { model, attachments },
         ),
       { done: `Heard back from ${CODER_AGENT_NAME}` },
     );
@@ -199,7 +202,7 @@ class Services {
             investigated.incident,
             {
               repository,
-              model,
+              model: coderModel,
               ...(baseBranch === undefined ? {} : { baseBranch }),
               draft,
               continueFrom: investigated.taskId,
@@ -208,7 +211,7 @@ class Services {
                 : { linkIssue: { url: issueUrl, closes: true } }),
             },
             this.fixPrompt(report, investigated),
-            { attachments },
+            { model, attachments },
           ),
         { done: `Heard back from ${CODER_AGENT_NAME}` },
       );

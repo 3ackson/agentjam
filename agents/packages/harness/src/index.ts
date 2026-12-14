@@ -152,13 +152,16 @@ export {
   skillText,
 } from "./skill/utils.js";
 export {
+  FORWARDING_NAME,
   MAX_STEERING_ROUNDS,
   STEERING_POLL_INTERVAL_MS,
+  STEER_SUBTASK_TOOL,
 } from "./steering/constants.js";
 export { Steering, SteeringServices } from "./steering/services.js";
 export type {
   Change,
   ChangeListener,
+  Delegator,
   SteeringOptions,
 } from "./steering/types.js";
 export {

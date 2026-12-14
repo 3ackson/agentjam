@@ -6,7 +6,7 @@ import type { AccountBrief, BriefContext, BriefRequest } from "./types.js";
 class Services {
   public async brief(
     request: BriefRequest,
-    { agent, task }: BriefContext,
+    { agent, task, modelFor }: BriefContext,
   ): Promise<AccountBrief> {
     const { company, companyUrl, model } = request;
 
@@ -17,6 +17,7 @@ class Services {
           model,
           signal: task.signal,
           attachments: await UploadServices.chainFiles(task, agent),
+          forwardFrom: { task, model: modelFor(model) },
         }),
       { done: `Researched ${company}` },
     );

@@ -24,6 +24,7 @@ import {
   createAccount,
   createFakeCoder,
   REVIEW_MARKDOWN,
+  scriptedModel,
   sentLedger,
 } from "./fakes.js";
 
@@ -32,6 +33,8 @@ const REPOSITORY = "acme/shop";
 const HOST_ADDRESS = "acme/host";
 
 const MODEL = "gpt-6.2-sol";
+
+const FORWARDING_MODEL = scriptedModel([]);
 
 const ROWS = [
   { id: "r1", text: "A wishlist belongs to one shopper" },
@@ -125,6 +128,7 @@ describe("CoderServices", () => {
         task,
         { repository: REPOSITORY, model: MODEL, baseBranch: "develop" },
         "Where are coupons applied?",
+        { model: FORWARDING_MODEL },
       ),
     );
 
@@ -146,7 +150,7 @@ describe("CoderServices", () => {
         task,
         { repository: REPOSITORY, model: MODEL, pullRequest: 8 },
         "Review the stack.",
-        { attachments: [ledgerAttachment(ROWS)] },
+        { model: FORWARDING_MODEL, attachments: [ledgerAttachment(ROWS)] },
       ),
     );
 
@@ -176,6 +180,7 @@ describe("CoderServices", () => {
         { repository: REPOSITORY, model: MODEL, pullRequest: 8 },
         "Review the stack.",
         {
+          model: FORWARDING_MODEL,
           attachments: [
             attachment("notes", {
               name: "notes.md",
@@ -202,7 +207,7 @@ describe("CoderServices", () => {
         task,
         { repository: REPOSITORY, model: MODEL, pullRequest: 8 },
         "Review the stack.",
-        { attachments: [ledgerAttachment(ROWS)] },
+        { model: FORWARDING_MODEL, attachments: [ledgerAttachment(ROWS)] },
       );
     });
 
@@ -218,6 +223,7 @@ describe("CoderServices", () => {
         task,
         { repository: REPOSITORY, model: MODEL, monitorCi: true },
         "Round the coupon total.",
+        { model: FORWARDING_MODEL },
       ),
     );
 

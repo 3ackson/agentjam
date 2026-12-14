@@ -1,6 +1,8 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { computeUsageCostCents } from "@agentjam/lib-costs";
 import { errorMessage } from "@agentjam/lib-errors";
+import { SteeringServices } from "@agentjam/lib-harness";
+import { TraceServices } from "@agentjam/lib-traces";
 import {
   artifact,
   type Agent,
@@ -53,17 +55,24 @@ class Services {
       return this.fixReport(`No pull request was opened: ${reason}`);
     }
 
-    return this.delegateFix(task, agent, this.coderPrompt(report, changes), {
-      repository: changes.repository,
-      baseBranch: changes.baseBranch,
-      model: coderModel,
-    });
+    return this.delegateFix(
+      model,
+      task,
+      agent,
+      this.coderPrompt(report, changes),
+      {
+        repository: changes.repository,
+        baseBranch: changes.baseBranch,
+        model: coderModel,
+      },
+    );
   }
 
   public async openReviewFixPullRequest(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { findings, repository, baseBranch, model }: ReviewFixRequest,
+    { findings, repository, baseBranch, model: coderModel }: ReviewFixRequest,
   ): Promise<LabeledContent> {
     if (findings.length === 0) {
       return this.fixReport(
@@ -72,18 +81,20 @@ class Services {
     }
 
     return this.delegateFix(
+      model,
       task,
       agent,
       this.reviewCoderPrompt(findings, repository, baseBranch),
-      { repository, baseBranch, model },
+      { repository, baseBranch, model: coderModel },
     );
   }
 
   private async delegateFix(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
     prompt: string,
-    { repository, baseBranch, model }: FixTarget,
+    { repository, baseBranch, model: coderModel }: FixTarget,
   ): Promise<LabeledContent> {
     return task.step(
       `Asking ${CODER_AGENT_NAME} to open a pull request that fixes the findings`,
@@ -91,11 +102,18 @@ class Services {
         try {
           const coderTask = await agent.propose(CODER_AGENT_NAME, prompt, {
             skill: IMPLEMENT_CHANGE_SKILL_NAME,
-            input: { repository, baseBranch, model },
+            input: { repository, baseBranch, model: coderModel },
             signal: task.signal,
           });
 
-          return this.fixReport(this.coderReportOf(await coderTask.result()));
+          const artifacts = await SteeringServices.forward(
+            task,
+            coderTask,
+            { model, brief: prompt },
+            { onApplied: (change) => TraceServices.record(task, { change }) },
+          );
+
+          return this.fixReport(this.coderReportOf(artifacts));
         } catch (error) {
           if (task.signal.aborted) {
             throw error;

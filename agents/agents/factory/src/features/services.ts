@@ -8,6 +8,7 @@ import type {
   LabeledContent,
   OutgoingTask,
 } from "@agentjam/sdk";
+import type { LanguageModel } from "ai";
 import { CODER_AGENT_NAME } from "../coder/constants.js";
 import { CoderServices } from "../coder/services.js";
 import type { CoderDelegation } from "../coder/types.js";
@@ -57,6 +58,7 @@ class Services {
    * request is recorded before the next is proposed, and no acceptance row the plan made is left unjudged
    * without the report saying so.
    *
+   * @param model The model that decides which of the task's changes reach the coder tasks.
    * @param task The Build Feature task, whose text and attachments describe the feature.
    * @param agent The connected factory agent, which proposes the coder tasks.
    * @param input The repository, the branch to build on, the most pull requests to open, and the
@@ -66,6 +68,7 @@ class Services {
    * @throws If the coder agent's plan fails or has no steps.
    */
   public async buildFeature(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
     input: BuildFeatureInput,
@@ -90,12 +93,13 @@ class Services {
 
     const planned =
       opened.steps.length === 0
-        ? await this.plan(task, agent, input, request, opened, collected)
+        ? await this.plan(model, task, agent, input, request, opened, collected)
         : opened;
 
     await task.deliver(planReport(planned));
 
     const stack = await this.openPullRequests(
+      model,
       task,
       agent,
       input,
@@ -106,7 +110,15 @@ class Services {
 
     return stack.kind === "stopped"
       ? stack.report
-      : this.acceptStack(task, agent, input, request, stack.build, collected);
+      : this.acceptStack(
+          model,
+          task,
+          agent,
+          input,
+          request,
+          stack.build,
+          collected,
+        );
   }
 
   private delegation(
@@ -118,9 +130,15 @@ class Services {
   }
 
   private async plan(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { repository, baseBranch, maxPullRequests, model }: BuildFeatureInput,
+    {
+      repository,
+      baseBranch,
+      maxPullRequests,
+      model: coderModel,
+    }: BuildFeatureInput,
     request: FeatureRequest,
     build: FeatureBuildRecord,
     collected: OutgoingTask[],
@@ -136,11 +154,12 @@ class Services {
             task,
             {
               repository,
-              model,
+              model: coderModel,
               ...(baseBranch === undefined ? {} : { baseBranch }),
             },
             this.planPrompt(request, maxPullRequests, guides),
             {
+              model,
               attachments: guides.map(guideAttachment),
               delegation: this.delegation(task, "plan", collected),
             },
@@ -175,6 +194,7 @@ class Services {
    * Opens each step's pull request that isn't open yet, in order, and after each but the last has
    * the coder agent plan the remaining steps again from the code as built.
    *
+   * @param model The model that decides which of the task's changes reach the coder tasks.
    * @param task The Build Feature task.
    * @param agent The connected factory agent.
    * @param input The repository, the branch to build on, and the most pull requests to open.
@@ -184,6 +204,7 @@ class Services {
    * @return The build with every step's pull request, or the report of why the stack stopped.
    */
   private async openPullRequests(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
     input: BuildFeatureInput,
@@ -196,6 +217,7 @@ class Services {
     for (let index = 0; index < build.steps.length; index++) {
       if (build.steps[index]?.pullRequestNumber === undefined) {
         const stack = await this.openStep(
+          model,
           task,
           agent,
           input,
@@ -214,6 +236,7 @@ class Services {
 
       if (index + 1 < build.steps.length && build.replanned <= index) {
         build = await this.replan(
+          model,
           task,
           agent,
           input,
@@ -229,9 +252,10 @@ class Services {
   }
 
   private async openStep(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { repository, baseBranch, draft, model }: BuildFeatureInput,
+    { repository, baseBranch, draft, model: coderModel }: BuildFeatureInput,
     request: FeatureRequest,
     build: FeatureBuildRecord,
     index: number,
@@ -256,9 +280,10 @@ class Services {
           CoderServices.implementChange(
             agent,
             task,
-            { repository, model, ...base, draft, monitorCi: true },
+            { repository, model: coderModel, ...base, draft, monitorCi: true },
             this.stepPrompt(request, build, index),
             {
+              model,
               attachments: rows.length === 0 ? [] : [ledgerAttachment(rows)],
               delegation: this.delegation(task, `step-${index}`, collected),
             },
@@ -315,6 +340,7 @@ class Services {
    * steps than `maxPullRequests`, and when the coder agent fails or plans no steps, the remaining
    * steps stay as they were planned before.
    *
+   * @param model The model that decides which of the task's changes reach the coder tasks.
    * @param task The Build Feature task.
    * @param agent The connected factory agent.
    * @param input The repository, the most pull requests to open, and the model the coder plans on.
@@ -325,9 +351,10 @@ class Services {
    * @return The build, with its remaining steps planned again.
    */
   private async replan(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { repository, maxPullRequests, model }: BuildFeatureInput,
+    { repository, maxPullRequests, model: coderModel }: BuildFeatureInput,
     request: FeatureRequest,
     build: FeatureBuildRecord,
     index: number,
@@ -349,9 +376,10 @@ class Services {
           CoderServices.planChange(
             agent,
             task,
-            { repository, model, pullRequest: top },
+            { repository, model: coderModel, pullRequest: top },
             this.replanPrompt(request, build, index, maxPullRequests, guides),
             {
+              model,
               attachments: guides.map(guideAttachment),
               delegation: this.delegation(task, `replan-${index}`, collected),
             },
@@ -387,6 +415,7 @@ class Services {
    * Judges the finished stack against every acceptance row of the feature: the coder agent reviews
    * the top of the stack, repairs the rows it finds unmet once, and reviews again.
    *
+   * @param model The model that decides which of the task's changes reach the coder tasks.
    * @param task The Build Feature task.
    * @param agent The connected factory agent.
    * @param input The repository, and the model the coder reviews and repairs on.
@@ -396,6 +425,7 @@ class Services {
    * @return `pull-requests.md`, with how the stack stood against each row.
    */
   private async acceptStack(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
     input: BuildFeatureInput,
@@ -421,6 +451,7 @@ class Services {
     await FeatureBuildCommands.mark(build._id, "reviewing");
 
     const acceptance = await this.settle(
+      model,
       task,
       agent,
       input,
@@ -478,6 +509,7 @@ class Services {
   }
 
   private async settle(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
     input: BuildFeatureInput,
@@ -491,6 +523,7 @@ class Services {
       `Asking ${CODER_AGENT_NAME} to review the stack against its ${rows.length} acceptance rows`,
       () =>
         this.review(
+          model,
           task,
           agent,
           input,
@@ -524,6 +557,7 @@ class Services {
             },
             this.repairPrompt(request, build, unmet),
             {
+              model,
               attachments: [ledgerAttachment(unmet)],
               delegation: this.delegation(task, "repair", collected),
             },
@@ -539,6 +573,7 @@ class Services {
     }
 
     const second = await this.review(
+      model,
       task,
       agent,
       input,
@@ -558,9 +593,10 @@ class Services {
   }
 
   private async review(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { repository, model }: BuildFeatureInput,
+    { repository, model: coderModel }: BuildFeatureInput,
     request: FeatureRequest,
     build: FeatureBuildRecord,
     top: number,
@@ -581,9 +617,9 @@ class Services {
       const { acceptance } = await CoderServices.reviewPullRequest(
         agent,
         task,
-        { repository, model, pullRequest: top },
+        { repository, model: coderModel, pullRequest: top },
         this.reviewPrompt(request, build),
-        { attachments: [ledgerAttachment(rows)], delegation },
+        { model, attachments: [ledgerAttachment(rows)], delegation },
       );
 
       return acceptance === undefined

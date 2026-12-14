@@ -94,7 +94,8 @@ class Services {
    * Postcondition: the issue is an incident keyed by its board and key, so it's never worked twice, and the
    * coder task's charges reach this task through the relay.
    *
-   * @param model The model that checks whether the issue duplicates an open incident.
+   * @param model The model that checks whether the issue duplicates an open incident, and decides which of the
+   * run's changes reach the coder task.
    * @param task The run working the issue.
    * @param agent The connected factory agent, which proposes the coder task.
    * @param work The issue's board and key, and the repository and branch the fix goes to.
@@ -134,7 +135,7 @@ class Services {
 
     switch (triage.kind) {
       case "new":
-        return this.resolve(task, agent, work, issue, triage.incident);
+        return this.resolve(model, task, agent, work, issue, triage.incident);
 
       case "repeat":
         return knownIncidentReports(triage);
@@ -151,9 +152,10 @@ class Services {
   }
 
   private async resolve(
+    model: LanguageModel,
     task: IncomingTask,
     agent: Agent,
-    { adapter, repository, baseBranch, draft, model }: IssueWork,
+    { adapter, repository, baseBranch, draft, model: coderModel }: IssueWork,
     issue: BoardIssue,
     incident: IncidentRecord,
   ): Promise<LabeledContent[]> {
@@ -171,12 +173,13 @@ class Services {
             incident,
             {
               repository,
-              model,
+              model: coderModel,
               ...(baseBranch === undefined ? {} : { baseBranch }),
               draft,
               linkIssue: adapter.linkFor(issue),
             },
             this.workPrompt(issue),
+            { model },
           ),
         { done: `Heard back from ${CODER_AGENT_NAME}` },
       );
