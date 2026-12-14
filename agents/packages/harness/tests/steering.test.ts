@@ -211,6 +211,49 @@ describe("SteeringServices.during", () => {
   });
 });
 
+describe("SteeringServices.streamDuring", () => {
+  it("steers the task while its stream is read, then tells the requester which changes came too late", async () => {
+    const { task, steer, update } = steeredTask();
+
+    const parts = SteeringServices.streamDuring(
+      task,
+      {},
+      async function* (steering) {
+        steer("m1", "Use cents");
+        await steering.markApplied(await steering.takePending());
+        yield "first";
+
+        steer("m2", "Round down");
+        yield "second";
+      },
+    );
+
+    expect(SteeringServices.find(task)).toBeUndefined();
+    expect(await Array.fromAsync(parts)).toEqual(["first", "second"]);
+    expect(SteeringServices.find(task)).toBeUndefined();
+    expect(update).toHaveBeenCalledOnce();
+    expect(update.mock.lastCall?.[0]).toContain('"Round down"');
+    expect(update.mock.lastCall?.[0]).not.toContain("Use cents");
+  });
+
+  it("ends the steering when the reader stops early", async () => {
+    const { task } = steeredTask();
+
+    const parts = SteeringServices.streamDuring(task, {}, async function* () {
+      yield "first";
+      yield "second";
+    });
+
+    for await (const part of parts) {
+      expect(part).toBe("first");
+
+      break;
+    }
+
+    expect(SteeringServices.find(task)).toBeUndefined();
+  });
+});
+
 describe("SteeringServices.onMessage", () => {
   let agents: Agent[] = [];
 

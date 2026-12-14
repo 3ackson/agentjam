@@ -214,6 +214,29 @@ class Services {
     }
   }
 
+  public async *streamDuring<Part>(
+    task: IncomingTask,
+    options: SteeringOptions,
+    work: (steering: Steering) => AsyncIterable<Part>,
+  ): AsyncGenerator<Part> {
+    const enclosing = this.find(task);
+
+    if (enclosing) {
+      yield* work(enclosing);
+
+      return;
+    }
+
+    const steering = this.start(task, options);
+
+    try {
+      yield* work(steering);
+    } finally {
+      await this.end(task);
+      await this.reportUnapplied(task, steering.changes);
+    }
+  }
+
   public onMessage(
     otherwise?: (message: IncomingMessage, agent: Agent) => ReplyOutput,
   ) {

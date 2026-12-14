@@ -29,6 +29,10 @@ The agent sends email only through Manage Inbox's `sendEmail` and `sendDraft` to
 6. "Categorize Emails" only runs as such a schedule. Each run classifies the email into the schedule's categories, labels it in the mailbox, delivers it as the file `email.json` and as the run's structured output, and results in a sentence naming the labels it added.
 7. Manage Inbox's `sendEmail` saves the email it writes as a draft, and `sendDraft` finds the draft it names. Each reads the draft back, commits the task once, before its first email goes out, sends it and gives the model the thread, subject and recipients it was sent with.
 
+## Steering
+
+A requester changes a running Manage Inbox, Auto Draft Replies, Daily Briefing or Follow-up Reminders task with `task.send(text, { steer: true })`. `AssistantServices.run` streams its answer through the harness's `SteeringServices.streamDuring`, recording each change in the task's trace once it's applied. A change stops the tool loop after the step it arrived in, and the loop restarts with the conversation so far and the harness's `changesNote` as its next message, streaming into the same answer. Every round counts toward the one `ASSISTANT_MAX_STEPS`, so a change never buys a task more steps. A change that arrives as the model finishes its answer restarts the loop too, up to `MAX_STEERING_ROUNDS` times, so the answer goes on from what it already said. A change sent before the answer starts streaming or once it ends is declined, and one the loop received but never read is named in a progress update. The agent's `onMessage` is the harness's `SteeringServices.onMessage`, so any message that isn't a change to a running task is refused. Categorize Emails runs no loop and takes no changes.
+
 ## Bulk harness
 
 A tool call reaches one page of a mailbox: `searchEmails` returns at most 50 emails, and the tool loop stops after 25 steps. So a request about every email from a sender, under a label or in a date range isn't worked thread by thread. The model writes a plan, and `BulkServices` runs it on the host over every match.

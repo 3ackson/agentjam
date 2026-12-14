@@ -1,4 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { SteeringServices } from "@agentjam/lib-harness";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
@@ -31,7 +32,7 @@ class Services {
             "It also briefs you on the day's email, finds the emails you sent that nobody answered, finds the " +
             "mailing lists to leave, and extracts invoices and events into a spreadsheet and a calendar file. " +
             `It sends email only in ${MANAGE_INBOX_SKILL}, when the request turns sending on and asks it to. ` +
-            "Every other skill saves email only as drafts.",
+            "Every other skill saves email only as drafts. Steer a running task to change what it does.",
         );
       });
     });
@@ -46,6 +47,7 @@ class Services {
     return {
       skills: this.skills,
       context: { model },
+      onMessage: SteeringServices.onMessage(),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
     };
   }

@@ -1,3 +1,6 @@
+import type { StepCount } from "@agentjam/lib-harness";
+import type { IncomingTask } from "@agentjam/sdk";
+import type { LanguageModel, ModelMessage, ToolSet } from "ai";
 import { z } from "zod";
 import { BULK_GROUPINGS } from "../bulk/constants.js";
 import { OUTLOOK_SEARCH_FOLDERS } from "../mail/constants.js";
@@ -73,6 +76,16 @@ export interface AssistantBrief {
    * that don't are the same from one task to the next.
    */
   dated?: boolean;
+}
+
+/** A skill's tool loop, whose steps every round of it counts, however often a change restarts it. */
+export interface AssistantLoop {
+  model: LanguageModel;
+  task: IncomingTask;
+  instructions: string;
+  tools: ToolSet;
+  messages: ModelMessage[];
+  steps: StepCount;
 }
 
 export const threadIdsSchema = z.array(z.string()).min(1);

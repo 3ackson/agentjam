@@ -1,6 +1,13 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { computeUsageCostCents } from "@agentjam/lib-costs";
-import { skillLines } from "@agentjam/lib-harness";
+import {
+  changesNote,
+  skillLines,
+  SteeringServices,
+  type Change,
+  type Steering,
+} from "@agentjam/lib-harness";
+import { TraceServices } from "@agentjam/lib-traces";
 import type {
   Attachment,
   IncomingTask,
@@ -22,7 +29,7 @@ import { autoDraftTools } from "./tools/autoDraft.js";
 import { mailTools } from "./tools/mail.js";
 import { reportTools } from "./tools/reports.js";
 import { requesterTools } from "./tools/requester.js";
-import type { AssistantBrief } from "./types.js";
+import type { AssistantBrief, AssistantLoop } from "./types.js";
 import { isTextFile, withoutToolCalls } from "./utils.js";
 
 class Services {
@@ -157,28 +164,83 @@ class Services {
       }
     });
 
-    const response = streamText({
+    const loop: AssistantLoop = {
       model,
+      task,
       instructions: systemPromptRenderer.render(),
       tools,
       messages: [{ role: "user", content: promptRenderer.render() }],
-      abortSignal: task.signal,
-      reasoning: "provider-default",
-      onStepEnd: (step) =>
-        task.incrementCost(computeUsageCostCents(model, step.usage)),
-      onToolExecutionStart: ({ toolCall }) =>
-        this.reportToolCall(task, toolCall, "working"),
-      onToolExecutionEnd: ({ toolCall, toolOutput }) =>
-        this.reportToolCall(
-          task,
-          toolCall,
-          toolOutput.type === "tool-error" ? "failed" : "completed",
-        ),
-      stopWhen: stepCountIs(ASSISTANT_MAX_STEPS),
-    });
+      steps: { used: 0, max: ASSISTANT_MAX_STEPS },
+    };
+
+    const recordChange = (change: Change) =>
+      TraceServices.record(task, { change });
+
+    const answer = SteeringServices.streamDuring(
+      task,
+      { onApplied: recordChange },
+      (steering) => this.answer(loop, steering),
+    );
 
     // WARNING: aiArtifact posts its own update for every tool call, which would sit beside reportToolCall's.
-    return aiArtifact(withoutToolCalls(response.stream));
+    return aiArtifact(withoutToolCalls(answer));
+  }
+
+  private async *answer(loop: AssistantLoop, steering: Steering) {
+    const { model, task, steps } = loop;
+
+    const steered = () => steering.isPending();
+
+    while (true) {
+      const response = streamText({
+        model,
+        instructions: loop.instructions,
+        tools: loop.tools,
+        messages: loop.messages,
+        abortSignal: task.signal,
+        reasoning: "provider-default",
+        onStepEnd: (step) => {
+          steps.used++;
+          task.incrementCost(computeUsageCostCents(model, step.usage));
+        },
+        onToolExecutionStart: ({ toolCall }) =>
+          this.reportToolCall(task, toolCall, "working"),
+        onToolExecutionEnd: ({ toolCall, toolOutput }) =>
+          this.reportToolCall(
+            task,
+            toolCall,
+            toolOutput.type === "tool-error" ? "failed" : "completed",
+          ),
+        stopWhen: [stepCountIs(steps.max - steps.used), steered],
+      });
+
+      yield* response.stream;
+
+      const answered = (await response.finishReason) !== "tool-calls";
+      const changes = await this.takeChanges(loop, steering, answered);
+
+      if (changes.length === 0) return;
+
+      loop.messages = [
+        ...loop.messages,
+        ...(await response.response).messages,
+        { role: "user", content: changesNote(changes) },
+      ];
+
+      await steering.markApplied(changes);
+    }
+  }
+
+  private async takeChanges(
+    { steps }: AssistantLoop,
+    steering: Steering,
+    answered: boolean,
+  ) {
+    if (steps.used >= steps.max || !(await steering.hasPending())) return [];
+
+    if (answered && !steering.claimRound()) return [];
+
+    return steering.takePending();
   }
 
   private async reportToolCall(
