@@ -1,3 +1,4 @@
+import { MAX_STEERING_ROUNDS, SteeringServices } from "@agentjam/lib-harness";
 import type { IncomingMessage, IncomingTask } from "@agentjam/sdk";
 import type * as E2b from "e2b";
 import { CommandExitError, Sandbox } from "e2b";
@@ -6,8 +7,6 @@ import { QUESTION_FILE_PATH } from "../src/pi/constants.js";
 import { CodingSandbox } from "../src/sandbox/services.js";
 import type { SandboxFile } from "../src/sandbox/types.js";
 import { shellQuote } from "../src/sandbox/utils.js";
-import { MAX_STEERING_ROUNDS } from "../src/steering/constants.js";
-import { SteeringServices } from "../src/steering/services.js";
 import {
   CHANGES_FILE_PATH,
   DELIVERED_CHANGES_DIRECTORY,

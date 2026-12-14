@@ -5,6 +5,7 @@ import {
   pruneImages,
   withCacheBreakpoint,
 } from "../conversation/utils.js";
+import { changesNote } from "../steering/utils.js";
 import { DIRECTOR_NAME, WORKER_NAME } from "./constants.js";
 import type { DirectorJob, WorkerJob } from "./types.js";
 
@@ -38,7 +39,10 @@ class Services {
    * Runs a task's director until its closing tool accepts the work. A director that stops without
    * calling the closing tool is reminded to, up to `maxNudges` times, and the session is saved
    * after every step. A director that is overdue, `OVERTIME_GRACE_MS` past the clock's ceiling or
-   * `OVERSPEND_GRACE_CENTS` over its cost, is stopped after the step it is taking.
+   * `OVERSPEND_GRACE_CENTS` over its cost, is stopped after the step it is taking. With `steering`,
+   * the director is stopped after the step during which a change arrived, and goes on with the change
+   * as its next message, and a change that arrives once the work was accepted reopens it, up to
+   * `MAX_STEERING_ROUNDS` times.
    *
    * Precondition: `job.session.messages` starts with the task's prompt.
    *
@@ -63,17 +67,22 @@ class Services {
       signal,
       clock,
       task,
+      steering,
     } = job;
 
     const { steps } = session;
 
     const stopped = () => done() || isOverdue(clock);
 
-    while (
-      !stopped() &&
-      session.nudges <= maxNudges &&
-      steps.used < steps.max
-    ) {
+    const steered = () => steering?.steering.isPending() ?? false;
+
+    while (true) {
+      await this.applyChanges(job);
+
+      if (stopped() || session.nudges > maxNudges || steps.used >= steps.max) {
+        break;
+      }
+
       const taken = steps.used;
 
       await generateText({
@@ -83,7 +92,7 @@ class Services {
         tools,
         abortSignal: signal,
         telemetry: { functionId: name },
-        stopWhen: [stopped, stepCountIs(steps.max - taken)],
+        stopWhen: [stopped, steered, stepCountIs(steps.max - taken)],
         prepareStep: ({ stepNumber, messages }) => {
           steps.used = taken + stepNumber + 1;
           session.messages = withCacheBreakpoint(pruneImages(messages));
@@ -100,7 +109,7 @@ class Services {
         },
       });
 
-      if (!stopped()) {
+      if (!stopped() && !steered()) {
         session.nudges += 1;
 
         session.messages = [
@@ -111,6 +120,51 @@ class Services {
     }
 
     return done();
+  }
+
+  private async applyChanges({
+    steering: director,
+    session,
+    done,
+    clock,
+    save,
+  }: DirectorJob) {
+    if (director === undefined || isOverdue(clock)) return;
+
+    if (session.steps.used >= session.steps.max) return;
+
+    const {
+      steering,
+      apply = async (changes) => changesNote(changes),
+      reopen,
+    } = director;
+
+    if (!steering.isPending()) return;
+
+    if (done()) {
+      if (!steering.claimRound()) return;
+
+      reopen();
+
+      if (done()) return;
+    }
+
+    const changes = await steering.takePending();
+
+    if (changes.length === 0) return;
+
+    try {
+      session.messages = [
+        ...session.messages,
+        { role: "user", content: await apply(changes) },
+      ];
+    } catch (error) {
+      steering.release(changes);
+      throw error;
+    }
+
+    await steering.markApplied(changes);
+    await save();
   }
 }
 

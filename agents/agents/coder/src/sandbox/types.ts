@@ -1,4 +1,4 @@
-import type { Acceptance } from "@agentjam/lib-harness";
+import type { Acceptance, Steering } from "@agentjam/lib-harness";
 import type { UploadData } from "e2b";
 import { z } from "zod";
 import type { SandboxSecret } from "../credentials/types.js";
@@ -14,7 +14,6 @@ import type {
   SupportedModel,
   ThinkingLevel,
 } from "../pi/types.js";
-import type { Steering } from "../steering/services.js";
 
 export interface ProviderCredential {
   host: string;

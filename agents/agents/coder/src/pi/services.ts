@@ -7,6 +7,7 @@ import {
   skillFiles,
   uploadsNote,
   type Budget,
+  type Change,
   type Skill,
   type SkippedUpload,
 } from "@agentjam/lib-harness";
@@ -22,7 +23,6 @@ import {
   TEMPLATE_CPU_COUNT,
 } from "../sandbox/constants.js";
 import { shellQuote } from "../sandbox/utils.js";
-import type { Change } from "../steering/types.js";
 import {
   ACCEPTANCE_FILE_PATH,
   ATTACHMENTS_DIRECTORY,

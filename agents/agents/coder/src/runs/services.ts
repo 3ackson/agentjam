@@ -1,5 +1,10 @@
 import { errorMessage } from "@agentjam/lib-errors";
-import { acceptanceOf, type LedgerRow } from "@agentjam/lib-harness";
+import {
+  acceptanceOf,
+  countChanges,
+  SteeringServices,
+  type LedgerRow,
+} from "@agentjam/lib-harness";
 import { TraceServices } from "@agentjam/lib-traces";
 import type {
   IncomingTask,
@@ -75,7 +80,7 @@ import {
   QUESTION_REPLY_TIMEOUT_MS,
 } from "../pi/constants.js";
 import { PiServices } from "../pi/services.js";
-import { type PiEvent, pullRequestFileSchema } from "../pi/types.js";
+import { pullRequestFileSchema, type PiEvent } from "../pi/types.js";
 import { sessionId } from "../pi/utils.js";
 import { ReviewWatchServices } from "../reviews/services.js";
 import {
@@ -104,8 +109,6 @@ import {
   planPullRequests,
   splitOutcome,
 } from "../splits/utils.js";
-import { SteeringServices } from "../steering/services.js";
-import { countChanges } from "../steering/utils.js";
 import { MAX_PATCH_BYTES, WEBM_FLAW } from "../task/constants.js";
 import { TaskServices } from "../task/services.js";
 import type { Media, Recording, Recordings, TaskBrief } from "../task/types.js";
@@ -1330,7 +1333,12 @@ class Services {
     let recorded = reconnected !== undefined;
     let failure: unknown;
 
-    const steering = SteeringServices.start(task, checkpoint?.changes);
+    const steering = SteeringServices.start(task, {
+      replayed: checkpoint?.changes ?? [],
+      save: (changes) =>
+        TaskCheckpointCommands.saveChanges(taskKey(task), changes),
+      onApplied: (change) => TraceServices.record(task, { change }),
+    });
 
     try {
       if (!recorded) {

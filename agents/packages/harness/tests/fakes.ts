@@ -1,3 +1,4 @@
+import type { IncomingMessage, IncomingTask } from "@agentjam/sdk";
 import type {
   LanguageModelV4CallOptions,
   LanguageModelV4GenerateResult,
@@ -85,6 +86,24 @@ export const fakeTask = () => {
   const incrementCost: Mock<(costCents: number) => void> = vi.fn();
 
   return { task: { incrementCost }, incrementCost };
+};
+
+export const steeredTask = () => {
+  const queued: IncomingMessage[] = [];
+  const update: Mock<(text: string) => Promise<void>> = vi.fn(async () => {});
+
+  const task = {
+    id: "task-1",
+    from: "alice",
+    signal: new AbortController().signal,
+    openInbox: () => ({ take: () => queued.splice(0) }),
+    update,
+  } as unknown as IncomingTask;
+
+  const steer = (id: string, text: string) =>
+    queued.push({ id, text } as IncomingMessage);
+
+  return { task, steer, update };
 };
 
 /**

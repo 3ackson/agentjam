@@ -2,6 +2,7 @@ import {
   ACCEPTANCE_FILE,
   judgeRows,
   type Acceptance,
+  type Change,
   type LedgerRow,
 } from "@agentjam/lib-harness";
 import { artifact, type IncomingTask } from "@agentjam/sdk";
@@ -34,7 +35,6 @@ import {
   REVIEW_SUBSCRIPTION_DAYS,
 } from "../reviews/constants.js";
 import type { PullRequestsInfoFile } from "../splits/types.js";
-import type { Change } from "../steering/types.js";
 import {
   MAX_PATCH_MEBIBYTES,
   SCREENSHOT_ROLE_PATTERN,

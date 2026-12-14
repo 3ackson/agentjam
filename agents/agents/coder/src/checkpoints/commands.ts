@@ -1,5 +1,5 @@
+import type { Change } from "@agentjam/lib-harness";
 import type { SplitPullRequest } from "../splits/types.js";
-import type { Change } from "../steering/types.js";
 import { TaskCheckpointModel } from "./models.js";
 import type {
   CodedChange,

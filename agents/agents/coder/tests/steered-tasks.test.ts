@@ -1,3 +1,4 @@
+import { Steering, SteeringServices } from "@agentjam/lib-harness";
 import {
   create,
   MemoryRelay,
@@ -23,7 +24,6 @@ import { RunServices } from "../src/runs/services.js";
 import type { CodingSandbox } from "../src/sandbox/services.js";
 import { CodingSandbox as MockedSandbox } from "../src/sandbox/services.js";
 import type { CodingRunResult } from "../src/sandbox/types.js";
-import { Steering, SteeringServices } from "../src/steering/services.js";
 import { CHANGES_FILE_PATH } from "../src/task/constants.js";
 import {
   fakeSandbox,
@@ -316,15 +316,17 @@ describe("A resumed task's steering", () => {
       incrementCost: vi.fn(),
     } as unknown as IncomingTask;
 
-    const steering = SteeringServices.start(task, [
-      {
-        id: "m1",
-        text: "Use dollars",
-        receivedAt: new Date(0),
-        appliedAt: new Date(1),
-      },
-      { id: "m2", text: CHANGE, receivedAt: new Date(2) },
-    ]);
+    const steering = SteeringServices.start(task, {
+      replayed: [
+        {
+          id: "m1",
+          text: "Use dollars",
+          receivedAt: new Date(0),
+          appliedAt: new Date(1),
+        },
+        { id: "m2", text: CHANGE, receivedAt: new Date(2) },
+      ],
+    });
 
     await RunServices.code(
       task,

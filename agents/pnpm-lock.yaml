@@ -1044,6 +1044,9 @@ importers:
       '@agentjam/lib-costs':
         specifier: workspace:*
         version: link:../costs
+      '@agentjam/lib-errors':
+        specifier: workspace:*
+        version: link:../errors
       '@agentjam/lib-models':
         specifier: workspace:*
         version: link:../models

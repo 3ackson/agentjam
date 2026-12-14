@@ -1,0 +1,3 @@
+export const STEERING_POLL_INTERVAL_MS = 2_000;
+
+export const MAX_STEERING_ROUNDS = 5;

@@ -1,11 +1,10 @@
-import type { Acceptance } from "@agentjam/lib-harness";
+import type { Acceptance, Change } from "@agentjam/lib-harness";
 import { index, modelOptions, prop, Severity } from "@typegoose/typegoose";
 import { Schema } from "mongoose";
 import { database } from "../database/models.js";
 import type { OpenedPullRequest } from "../github/types.js";
 import type { ReviewFile } from "../pi/types.js";
 import type { SplitPullRequest } from "../splits/types.js";
-import type { Change } from "../steering/types.js";
 import { CHECKPOINT_TTL_SECONDS } from "./constants.js";
 
 @modelOptions({

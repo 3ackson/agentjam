@@ -18,6 +18,7 @@ import {
   implementChange as implementChangeSkill,
 } from "../src/agent/skills/implementChange.js";
 import { mediaLine, pullRequestBody } from "../src/agent/utils.js";
+import { TaskCheckpointCommands } from "../src/checkpoints/commands.js";
 import { ConversationCommands } from "../src/conversations/commands.js";
 import { GitHubServices } from "../src/github/services.js";
 import {
@@ -207,6 +208,15 @@ describe("Implement Change", () => {
 
     expect(textArtifact(artifacts, "pull-request.md")).toContain(
       `Opened the draft ${PULL_REQUEST_URL}`,
+    );
+  });
+
+  it("saves the task's changes to its checkpoint once its sandbox is ready", async () => {
+    await implementChange({ repository: "acme/widgets" });
+
+    expect(TaskCheckpointCommands.saveChanges).toHaveBeenCalledWith(
+      { requester: "alice", taskId: expect.any(String) },
+      [],
     );
   });
 

@@ -1,9 +1,8 @@
 import type { MarkdownPromptRenderer } from "@4arch/strompt";
-import type { LedgerRow, ModelBudget } from "@agentjam/lib-harness";
+import type { Change, LedgerRow, ModelBudget } from "@agentjam/lib-harness";
 import type { TaskUpdateOptions } from "@agentjam/sdk";
 import { z } from "zod";
 import type { CiFailure, PullRequestTarget } from "../github/types.js";
-import type { Change } from "../steering/types.js";
 import type {
   MAINTENANCE_FOCUSES,
   SUPPORTED_MODELS,

@@ -1,5 +1,7 @@
 import type { LanguageModel, ModelMessage, ToolSet, UserContent } from "ai";
 import type { BilledTask, Clock, StepCount } from "../clock/types.js";
+import type { Steering } from "../steering/services.js";
+import type { Change } from "../steering/types.js";
 
 /** What every model loop of a task shares: its cancellation, its clock and the task it bills. */
 export interface CrewContext {
@@ -45,4 +47,15 @@ export interface DirectorJob extends CrewContext {
   done: () => boolean;
   /** Saves the session, so an attempt that is cut short can be picked up. */
   save: () => Promise<void>;
+  /** The changes the requester steers the task with, which the director takes between its steps. */
+  steering?: DirectorSteering;
+}
+
+/** How a director takes the changes its task is steered with. */
+export interface DirectorSteering {
+  steering: Steering;
+  /** Turns changes into the message the director reads, `changesNote` unless it says otherwise, such as after amending a ledger. */
+  apply?: (changes: Change[]) => Promise<UserContent>;
+  /** Takes back the closing tool's acceptance, so a change that arrives once the work was accepted is still made, unless the work stays done. */
+  reopen: () => void;
 }

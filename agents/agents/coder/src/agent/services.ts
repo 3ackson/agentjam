@@ -1,7 +1,11 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { SteeringServices } from "@agentjam/lib-harness";
 import { TraceServices } from "@agentjam/lib-traces";
-import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
-import { SteeringServices } from "../steering/services.js";
+import {
+  AgentDeclinedError,
+  type AgentProfile,
+  type ConnectHandlers,
+} from "@agentjam/sdk";
 import { TraceCommands } from "../traces/commands.js";
 import { AGENT_NAME } from "./constants.js";
 import { exploreRepository } from "./skills/exploreRepository.js";
@@ -49,7 +53,12 @@ class Services {
   public connection(): ConnectHandlers {
     return {
       skills: this.skills,
-      onMessage: (message) => SteeringServices.decline(message),
+      onMessage: SteeringServices.onMessage(() => {
+        throw new AgentDeclinedError(
+          "The coder only takes changes to a task it's running, sent about that task with steer. " +
+            "Propose a task to ask it for work.",
+        );
+      }),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
     };
   }

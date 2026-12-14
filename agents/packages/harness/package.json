@@ -24,6 +24,7 @@
   "dependencies": {
     "@4arch/strompt": "catalog:",
     "@agentjam/lib-costs": "workspace:*",
+    "@agentjam/lib-errors": "workspace:*",
     "@agentjam/lib-models": "workspace:*",
     "@agentjam/lib-utils": "workspace:*",
     "zod": "catalog:"

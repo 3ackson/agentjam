@@ -4,7 +4,7 @@ import { z } from "zod";
 import { OVERTIME_GRACE_MS } from "../src/clock/constants.js";
 import type { StepCount } from "../src/clock/types.js";
 import { CrewServices } from "../src/crew/services.js";
-import type { DirectorSession } from "../src/crew/types.js";
+import type { DirectorSession, DirectorSteering } from "../src/crew/types.js";
 import { DraftServices } from "../src/draft/services.js";
 import { outputNote } from "../src/draft/utils.js";
 import { FinishServices } from "../src/finish/services.js";
@@ -12,6 +12,8 @@ import type { FinishGate } from "../src/finish/types.js";
 import { judgeRows, openRows, unmetRows } from "../src/ledger/utils.js";
 import { ReviewServices } from "../src/review/services.js";
 import { reviewSchema } from "../src/review/types.js";
+import { SteeringServices } from "../src/steering/services.js";
+import type { Change } from "../src/steering/types.js";
 import {
   CEILING_MS,
   clockAt,
@@ -20,6 +22,7 @@ import {
   projectPath,
   promptText,
   scriptedModel,
+  steeredTask,
   textStep,
   toolCallStep,
 } from "./fakes.js";
@@ -75,6 +78,33 @@ const draftRequest = (steps: Parameters<typeof scriptedModel>[0]) => ({
 const passes = async () => undefined;
 
 const fails = (problem: string) => async () => problem;
+
+const steeredJob = (
+  model: ReturnType<typeof scriptedModel>,
+  tools: ToolSet,
+  done: () => boolean,
+  steering: DirectorSteering,
+) => ({
+  model,
+  instructions: "Direct the task.",
+  session: directorSession(),
+  tools,
+  nudge: "Call finish.",
+  maxNudges: 2,
+  done,
+  save: async () => undefined,
+  signal: signal(),
+  clock: clockAt(),
+  steering,
+  ...fakeTask(),
+});
+
+const amendedNote = async (changes: Change[]) =>
+  `Ledger amended with ${changes.map(({ text }) => text).join(", ")}`;
+
+const unreadableLedger = async (): Promise<string> => {
+  throw new Error("ledger unreadable");
+};
 
 describe("CrewServices.work", () => {
   it("runs a worker with its tools until its closing tool accepts the work, billing every step", async () => {
@@ -386,6 +416,172 @@ describe("CrewServices.direct", () => {
 
     expect(model.doGenerateCalls).toHaveLength(2);
     expect(resumed.steps.used).toBe(10);
+  });
+});
+
+describe("CrewServices.direct with steering", () => {
+  it("stops the director after the step a change arrives in, and goes on with the change", async () => {
+    const { task, steer } = steeredTask();
+    const steering = SteeringServices.start(task);
+    let finished = false;
+
+    const tools = {
+      look: tool({
+        description: "Looks around",
+        inputSchema: z.object({}),
+        execute: async () => {
+          steer("m1", "Use cents");
+
+          return "Looked.";
+        },
+      }),
+      finish: closingTool(() => {
+        finished = true;
+
+        return "Delivered.";
+      }),
+    };
+
+    const model = scriptedModel([
+      toolCallStep("look", {}),
+      toolCallStep("finish", { notes: "In cents" }),
+      textStep("never reached"),
+    ]);
+
+    const job = steeredJob(model, tools, () => finished, {
+      steering,
+      reopen: () => {},
+    });
+
+    const done = await CrewServices.direct(job);
+    await SteeringServices.end(task);
+
+    expect(done).toBe(true);
+    expect(job.session.nudges).toBe(0);
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(promptText(model.doGenerateCalls[1]!)).toContain("Use cents");
+    expect(steering.changes[0]?.appliedAt).toBeInstanceOf(Date);
+  });
+
+  it("reopens accepted work for a change that arrives as the director finishes", async () => {
+    const { task, steer } = steeredTask();
+    const steering = SteeringServices.start(task);
+    let finished = false;
+
+    const reopen = vi.fn(() => {
+      finished = false;
+    });
+
+    const tools = {
+      finish: closingTool(() => {
+        if (reopen.mock.calls.length === 0) steer("m1", "Round down");
+        finished = true;
+
+        return "Delivered.";
+      }),
+    };
+
+    const model = scriptedModel([
+      toolCallStep("finish", { notes: "First take" }),
+      toolCallStep("finish", { notes: "Rounded down" }),
+    ]);
+
+    const done = await CrewServices.direct(
+      steeredJob(model, tools, () => finished, {
+        steering,
+        apply: amendedNote,
+        reopen,
+      }),
+    );
+
+    await SteeringServices.end(task);
+
+    expect(done).toBe(true);
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(model.doGenerateCalls).toHaveLength(2);
+
+    expect(promptText(model.doGenerateCalls[1]!)).toContain(
+      "Ledger amended with Round down",
+    );
+  });
+
+  it("leaves a late change unapplied once the director has no rounds left", async () => {
+    const { task, steer } = steeredTask();
+    const steering = SteeringServices.start(task);
+    const reopen = vi.fn();
+    let finished = false;
+
+    while (steering.claimRound());
+
+    const tools = {
+      finish: closingTool(() => {
+        steer("m1", "Round down");
+        finished = true;
+
+        return "Delivered.";
+      }),
+    };
+
+    const model = scriptedModel([toolCallStep("finish", { notes: "Done" })]);
+
+    const done = await CrewServices.direct(
+      steeredJob(model, tools, () => finished, { steering, reopen }),
+    );
+
+    await SteeringServices.end(task);
+
+    expect(done).toBe(true);
+    expect(reopen).not.toHaveBeenCalled();
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(steering.changes[0]?.appliedAt).toBeUndefined();
+  });
+
+  it("leaves a late change unapplied when reopening can't take the acceptance back", async () => {
+    const { task, steer } = steeredTask();
+    const steering = SteeringServices.start(task);
+    const reopen = vi.fn();
+    let finished = false;
+
+    const tools = {
+      finish: closingTool(() => {
+        steer("m1", "Round down");
+        finished = true;
+
+        return "Delivered.";
+      }),
+    };
+
+    const model = scriptedModel([toolCallStep("finish", { notes: "Done" })]);
+
+    const done = await CrewServices.direct(
+      steeredJob(model, tools, () => finished, { steering, reopen }),
+    );
+
+    await SteeringServices.end(task);
+
+    expect(done).toBe(true);
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(steering.changes[0]?.appliedAt).toBeUndefined();
+  });
+
+  it("gives a change back when applying it fails", async () => {
+    const { task, steer } = steeredTask();
+    const steering = SteeringServices.start(task);
+
+    steer("m1", "Use cents");
+
+    const job = steeredJob(scriptedModel([]), {}, () => false, {
+      steering,
+      apply: unreadableLedger,
+      reopen: () => {},
+    });
+
+    await expect(CrewServices.direct(job)).rejects.toThrow("ledger unreadable");
+
+    expect(await steering.hasPending()).toBe(true);
+
+    await SteeringServices.end(task);
   });
 });
 

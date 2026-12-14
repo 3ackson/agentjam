@@ -42,6 +42,7 @@ export type {
   CrewContext,
   DirectorJob,
   DirectorSession,
+  DirectorSteering,
   WorkerJob,
 } from "./crew/types.js";
 export { DRAFT_NAME, MAX_OUTPUT_DRAFTS } from "./draft/constants.js";
@@ -150,6 +151,22 @@ export {
   skillLines,
   skillText,
 } from "./skill/utils.js";
+export {
+  MAX_STEERING_ROUNDS,
+  STEERING_POLL_INTERVAL_MS,
+} from "./steering/constants.js";
+export { Steering, SteeringServices } from "./steering/services.js";
+export type {
+  Change,
+  ChangeListener,
+  SteeringOptions,
+} from "./steering/types.js";
+export {
+  changesNote,
+  constructChange,
+  countChanges,
+  isApplied,
+} from "./steering/utils.js";
 export { TemplateCommands } from "./template/commands.js";
 export { BUILT_TAG_FILE, TEMPLATE_TAG_LENGTH } from "./template/constants.js";
 export { TemplateServices } from "./template/services.js";

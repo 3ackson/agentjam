@@ -3,9 +3,12 @@ import {
   acceptanceSchema,
   KEPT_FOR_MS,
   LARGE_UPLOAD_LIMITS,
+  MAX_STEERING_ROUNDS,
   Workbench,
   WorkspaceCommands,
   type BilledTask,
+  type Change,
+  type Steering,
   type Workspace,
 } from "@agentjam/lib-harness";
 import type { IncomingTask, RemoteFile } from "@agentjam/sdk";
@@ -50,9 +53,6 @@ import {
 import { constructManifestRules, reduceGateBudget } from "../pi/utils.js";
 import { MAX_SESSION_BACKUP_BYTES } from "../sessionBackups/constants.js";
 import type { SessionBackup } from "../sessionBackups/types.js";
-import { MAX_STEERING_ROUNDS } from "../steering/constants.js";
-import type { Steering } from "../steering/services.js";
-import type { Change } from "../steering/types.js";
 import {
   constructChangeFileName,
   parseChangeIndex,

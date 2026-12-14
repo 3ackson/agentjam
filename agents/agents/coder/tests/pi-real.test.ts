@@ -1,4 +1,4 @@
-import { SkillCommands } from "@agentjam/lib-harness";
+import { SkillCommands, SteeringServices } from "@agentjam/lib-harness";
 import type { IncomingMessage, IncomingTask } from "@agentjam/sdk";
 import type * as E2b from "e2b";
 import { Sandbox } from "e2b";
@@ -22,7 +22,6 @@ import { piSkills } from "../src/pi/utils.js";
 import { GATE_EXTENSION_PATH, PI_CGROUP } from "../src/sandbox/constants.js";
 import { CodingSandbox } from "../src/sandbox/services.js";
 import type { BootOptions } from "../src/sandbox/types.js";
-import { SteeringServices } from "../src/steering/services.js";
 import {
   ACCEPTANCE_FILE_PATH,
   CHANGES_DIRECTORY,
