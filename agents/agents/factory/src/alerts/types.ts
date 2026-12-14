@@ -1,10 +1,8 @@
-import type { Types } from "mongoose";
 import { z } from "zod";
 import { errorFixInputSchema } from "../errors/types.js";
 import { grafanaConfigSchema, type Alert } from "../telemetry/types.js";
 import { parseGrafanaMatchers } from "../telemetry/utils.js";
 import { ALERT_SEVERITIES } from "./constants.js";
-import type { AlertInvestigation } from "./models.js";
 
 export const datadogAlertTriggerConfigSchema = z.object({
   scope: z
@@ -91,10 +89,6 @@ export interface InvestigationLimit {
   /** The window as the reports name it, such as "hour". */
   window: string;
 }
-
-export type AlertInvestigationRecord = AlertInvestigation & {
-  _id: Types.ObjectId;
-};
 
 /** What an earlier version of the factory subscribed at the provider for a schedule, by the provider's ids. */
 export interface AlertSubscription {

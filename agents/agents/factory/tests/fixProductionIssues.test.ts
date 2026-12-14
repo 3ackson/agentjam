@@ -21,7 +21,7 @@ import {
 import { AgentServices } from "../src/agent/services.js";
 import { ALERT_TRIGGERED_TRIGGER_NAME } from "../src/alerts/constants.js";
 import {
-  AlertInvestigationModel,
+  AlertQuotaModel,
   AlertScopeModel,
   AlertWatchModel,
 } from "../src/alerts/models.js";
@@ -245,6 +245,30 @@ const firingGrafanaAlert = ({
 const findAlertScopes = () =>
   AlertScopeModel.find({}, { scheduleId: 1, scope: 1, _id: 0 }).lean();
 
+const holdFirstClaim = () => {
+  const { collection } = AlertQuotaModel;
+  const claim = collection.findOneAndUpdate.bind(collection);
+  const { promise: anotherClaimed, resolve } = Promise.withResolvers<void>();
+  let claims = 0;
+
+  vi.spyOn(collection, "findOneAndUpdate").mockImplementation(
+    async (...args: Parameters<typeof claim>) => {
+      claims += 1;
+
+      if (claims === 1) {
+        await anotherClaimed;
+
+        return claim(...args);
+      }
+
+      const claimed = await claim(...args);
+      resolve();
+
+      return claimed;
+    },
+  );
+};
+
 const grafanaNotification = (...alerts: object[]) => ({
   ...(fixture("grafana-webhook") as object),
   alerts,
@@ -460,7 +484,7 @@ beforeEach(async () => {
   await Promise.all([
     IncidentModel.deleteMany({}),
     AlertWatchModel.deleteMany({}),
-    AlertInvestigationModel.deleteMany({}),
+    AlertQuotaModel.deleteMany({}),
     AlertScopeModel.deleteMany({}),
   ]);
 });
@@ -883,7 +907,16 @@ describe("Fix Grafana Alerts", () => {
     await schedule.end();
   });
 
-  it("starts one investigation for a storm of alerts, holding the rest back on failed incidents", async () => {
+  it.each([
+    [
+      "starts one investigation for a storm of alerts, holding the rest back on failed incidents",
+      () => {},
+    ],
+    [
+      "starts one investigation for a storm of alerts whose first claim lands last",
+      holdFirstClaim,
+    ],
+  ])("%s", async (_case, arrange) => {
     receiveWebhooks();
 
     const grafana = fakeFetch(grafanaRoutes());
@@ -891,6 +924,8 @@ describe("Fix Grafana Alerts", () => {
     await connectGrafana(grafana);
 
     const schedule = await scheduleGrafanaFixes(grafana);
+
+    arrange();
 
     const storm = grafanaNotification(
       ...[
@@ -941,19 +976,12 @@ describe("Fix Grafana Alerts", () => {
 
     await runStartedBy(schedule, () => deliverGrafana(grafana));
 
-    const [first] = await AlertInvestigationModel.find().lean();
-    const { principal, repository } = first!;
     const startedAt = new Date(Date.now() - minutesAgo * 60 * 1000);
 
-    await AlertInvestigationModel.deleteMany({});
-
-    for (let index = 0; index < earlier; index++) {
-      await AlertInvestigationModel.create({
-        principal,
-        repository,
-        startedAt,
-      });
-    }
+    await AlertQuotaModel.updateMany(
+      {},
+      { startedAt: Array.from({ length: earlier }, () => startedAt) },
+    );
 
     await runStartedBy(schedule, () =>
       deliverGrafana(

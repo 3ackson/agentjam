@@ -30,14 +30,13 @@ import {
 } from "../telemetry/types.js";
 import { WatermarkCommands } from "../watermarks/commands.js";
 import {
-  AlertInvestigationCommands,
+  AlertQuotaCommands,
   AlertScopeCommands,
   AlertWatchCommands,
   LegacySubscriptionCommands,
 } from "./commands.js";
 import {
   FIRING_ALERTS_LOOKBACK_MS,
-  INVESTIGATION_LIMITS,
   PROVIDER_TITLES,
   WEBHOOK_URL_VARIABLES,
 } from "./constants.js";
@@ -55,6 +54,7 @@ import {
 import {
   computeFiringAlerts,
   computeSkipReason,
+  findExceededLimit,
   fromDatadogAlert,
   fromGrafanaAlert,
   isBelowSeverity,
@@ -342,34 +342,31 @@ class Services {
   }
 
   private async admitInvestigation(principal: string, repository: string) {
-    // INVARIANT: investigations are ranked by id, so the concurrent runs of one alert storm agree on
-    // which of them are within the limits, and only those start.
-    const started = await AlertInvestigationCommands.record(
+    const startedAt = new Date();
+
+    const claimed = await AlertQuotaCommands.claimInvestigation(
       principal,
       repository,
+      startedAt,
     );
 
-    for (const {
-      maxInvestigations,
-      windowMs,
-      window,
-    } of INVESTIGATION_LIMITS) {
-      const since = new Date(started.startedAt.getTime() - windowMs);
+    if (claimed !== null) return undefined;
 
-      if (
-        (await AlertInvestigationCommands.countThrough(started, since)) >
-        maxInvestigations
-      ) {
-        await AlertInvestigationCommands.remove(started._id);
+    const quota = await AlertQuotaCommands.find(principal, repository);
+    const exceeded = findExceededLimit(quota?.startedAt ?? [], startedAt);
 
-        return (
-          `alerts already started ${maxInvestigations} investigation${maxInvestigations === 1 ? "" : "s"} ` +
-          `in ${repository} in the last ${window}, the most the factory starts in that time`
-        );
-      }
+    if (exceeded === undefined) {
+      throw new Error(
+        `The alert quota of ${repository} refused an investigation within every limit`,
+      );
     }
 
-    return undefined;
+    const { maxInvestigations, window } = exceeded;
+
+    return (
+      `alerts already started ${maxInvestigations} investigation${maxInvestigations === 1 ? "" : "s"} ` +
+      `in ${repository} in the last ${window}, the most the factory starts in that time`
+    );
   }
 
   public async datadogTelemetry({

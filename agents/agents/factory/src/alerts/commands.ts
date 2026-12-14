@@ -1,4 +1,3 @@
-import type { Types } from "mongoose";
 import {
   DATADOG_CUSTOM_VARIABLES_PATH,
   DATADOG_NOTIFICATION_RULES_PATH,
@@ -20,11 +19,10 @@ import {
   requestJson,
 } from "../telemetry/utils.js";
 import {
-  AlertInvestigationModel,
-  AlertScopeModel,
-  AlertWatchModel,
-} from "./models.js";
-import type { AlertInvestigationRecord } from "./types.js";
+  INVESTIGATION_LIMITS,
+  KEPT_INVESTIGATION_STARTS,
+} from "./constants.js";
+import { AlertQuotaModel, AlertScopeModel, AlertWatchModel } from "./models.js";
 
 class AlertWatches {
   public find(scheduleId: string) {
@@ -54,31 +52,50 @@ class AlertScopes {
   }
 }
 
-class AlertInvestigations {
-  public async record(principal: string, repository: string) {
-    const investigation = await AlertInvestigationModel.create({
-      principal,
-      repository,
-      startedAt: new Date(),
-    });
+const countStartsSince = (since: Date) => ({
+  $size: {
+    $filter: { input: "$startedAt", cond: { $gte: ["$$this", since] } },
+  },
+});
 
-    return investigation.toObject();
-  }
-
-  public countThrough(
-    { _id, principal, repository }: AlertInvestigationRecord,
-    since: Date,
+class AlertQuotas {
+  public async claimInvestigation(
+    principal: string,
+    repository: string,
+    startedAt: Date,
   ) {
-    return AlertInvestigationModel.countDocuments({
-      principal,
-      repository,
-      startedAt: { $gte: since },
-      _id: { $lte: _id },
-    });
+    await AlertQuotaModel.updateOne(
+      { principal, repository },
+      { $setOnInsert: { startedAt: [] } },
+      { upsert: true },
+    );
+
+    const withinLimits = INVESTIGATION_LIMITS.map(
+      ({ maxInvestigations, windowMs }) => ({
+        $lt: [
+          countStartsSince(new Date(startedAt.getTime() - windowMs)),
+          maxInvestigations,
+        ],
+      }),
+    );
+
+    return AlertQuotaModel.findOneAndUpdate(
+      { principal, repository, $expr: { $and: withinLimits } },
+      {
+        $push: {
+          startedAt: {
+            $each: [startedAt],
+            $sort: 1,
+            $slice: -KEPT_INVESTIGATION_STARTS,
+          },
+        },
+      },
+      { new: true },
+    ).lean();
   }
 
-  public remove(id: Types.ObjectId) {
-    return AlertInvestigationModel.deleteOne({ _id: id });
+  public find(principal: string, repository: string) {
+    return AlertQuotaModel.findOne({ principal, repository }).lean();
   }
 }
 
@@ -138,7 +155,7 @@ class LegacySubscriptions {
 
 export const AlertWatchCommands = new AlertWatches();
 
-export const AlertInvestigationCommands = new AlertInvestigations();
+export const AlertQuotaCommands = new AlertQuotas();
 
 export const AlertScopeCommands = new AlertScopes();
 

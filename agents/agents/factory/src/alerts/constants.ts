@@ -25,6 +25,12 @@ export const INVESTIGATION_LIMITS: InvestigationLimit[] = [
   { maxInvestigations: 8, windowMs: 24 * 60 * MINUTE_MS, window: "day" },
 ];
 
+// WARNING: a quota keeps only its newest starts, which is enough, since a window holding every one of them
+// already holds the most any limit allows.
+export const KEPT_INVESTIGATION_STARTS = Math.max(
+  ...INVESTIGATION_LIMITS.map(({ maxInvestigations }) => maxInvestigations),
+);
+
 export const INVESTIGATION_TTL_SECONDS = 2 * 24 * 60 * 60;
 
 export const GRAFANA_DATA_SOURCE_ALERTS = [

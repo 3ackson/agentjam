@@ -29,22 +29,30 @@ export class AlertWatch {
 
 export const AlertWatchModel = database.model(AlertWatch);
 
-/** An investigation an alert started, which counts against its principal's limits on the repository. */
-@modelOptions({ schemaOptions: { collection: "alertInvestigations" } })
-@index({ principal: 1, repository: 1, startedAt: -1 })
-@index({ startedAt: 1 }, { expireAfterSeconds: INVESTIGATION_TTL_SECONDS })
-export class AlertInvestigation {
+// INVARIANT: a principal's repository has one quota, and only an atomic update that checks every limit
+// appends a start to it, so concurrent runs of one alert storm can't all be admitted.
+@modelOptions({
+  schemaOptions: { collection: "alertQuotas", timestamps: true },
+})
+@index({ principal: 1, repository: 1 }, { unique: true })
+@index({ updatedAt: 1 }, { expireAfterSeconds: INVESTIGATION_TTL_SECONDS })
+export class AlertQuota {
   @prop({ required: true, type: String })
   public principal!: string;
 
   @prop({ required: true, type: String })
   public repository!: string;
 
-  @prop({ required: true, type: Date })
-  public startedAt!: Date;
+  /** When the latest investigations its alerts started began, oldest first. */
+  @prop({ required: true, type: () => [Date], default: [] })
+  public startedAt!: Date[];
+
+  public createdAt!: Date;
+
+  public updatedAt!: Date;
 }
 
-export const AlertInvestigationModel = database.model(AlertInvestigation);
+export const AlertQuotaModel = database.model(AlertQuota);
 
 /** The scope an active alert schedule watches, which its runs read the other firing alerts of the scope by. */
 @modelOptions({

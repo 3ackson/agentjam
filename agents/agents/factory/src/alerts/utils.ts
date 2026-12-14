@@ -8,6 +8,7 @@ import {
   ALERT_SEVERITIES,
   GRAFANA_DATA_SOURCE_ALERTS,
   GRAFANA_INSIGHTS_FOLDER,
+  INVESTIGATION_LIMITS,
   MAX_ALERT_MESSAGE_CHARS,
   MAX_FIRING_ALERTS,
   MISSING_TELEMETRY_QUERY,
@@ -86,6 +87,13 @@ export const isBelowSeverity = (
 ) =>
   minimum !== undefined &&
   ALERT_SEVERITIES.indexOf(severity) < ALERT_SEVERITIES.indexOf(minimum);
+
+export const findExceededLimit = (startedAt: Date[], now: Date) =>
+  INVESTIGATION_LIMITS.find(
+    ({ maxInvestigations, windowMs }) =>
+      startedAt.filter((start) => start.getTime() >= now.getTime() - windowMs)
+        .length >= maxInvestigations,
+  );
 
 const computeInstanceKey = ({ ruleId, labels }: Alert) =>
   `${ruleId}:${JSON.stringify(Object.entries(labels).toSorted(([a], [b]) => a.localeCompare(b)))}`;
