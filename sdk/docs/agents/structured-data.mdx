@@ -94,10 +94,12 @@ task = await alice.propose(
 
 </CodeGroup>
 
+A proposal without input reads as `{}`, so a skill whose input fields are all optional or have defaults takes proposals that leave `input` out, and `task.input` holds the schema's defaults.
+
 The network refuses a proposal when:
 
 - The input doesn't match the skill's schema.
-- The skill has a schema but the proposal has no input.
+- The proposal has no input, and the skill's schema doesn't accept `{}`.
 - The proposal has input but names no skill, or names a skill without a schema.
 
 `propose()` then throws an `InvalidInputError` with the reason, such as:

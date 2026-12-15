@@ -415,4 +415,33 @@ describe("proposals on a MemoryRelay", () => {
     );
     expect(consider).not.toHaveBeenCalled();
   });
+
+  it("are refused without input when their skill's schema needs some", async () => {
+    const { alice } = await serveGreeter();
+
+    await expect(
+      alice.propose("greeter", "Greet", { skill: "greet" }),
+    ).rejects.toThrow(
+      new InvalidInputError(
+        "greeter",
+        'The "greet" skill needs input matching its schema',
+      ),
+    );
+  });
+
+  it("read missing input as an empty object when their skill's schema accepts one", async () => {
+    const tone = defineSkill({
+      name: "tone",
+      description: "Answers in a tone",
+      input: z.object({ tone: z.string().default("plain") }),
+      perform: (task) => JSON.stringify(task.input),
+    });
+
+    const { alice } = await serveGreeter({ skills: [greet, tone] });
+    const task = await alice.propose("greeter", "Anything", { skill: "tone" });
+
+    await expect(task.result()).resolves.toMatchObject([
+      { text: '{"tone":"plain"}' },
+    ]);
+  });
 });

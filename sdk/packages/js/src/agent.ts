@@ -2460,9 +2460,7 @@ export class Agent {
     const schema = this.findSkill(skill)?.input;
     if (skill === undefined || !schema) return undefined;
 
-    const fallback = this.findSkillCard(skill)?.default ? {} : undefined;
-
-    return parseValue(skill, "input", schema, input ?? fallback);
+    return parseValue(skill, "input", schema, input ?? {});
   }
 
   private priceOf(skill: string | undefined, requester: string) {

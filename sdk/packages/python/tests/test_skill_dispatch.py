@@ -450,3 +450,37 @@ async def test_memory_relay_refuses_input_its_skills_schema_doesnt_accept_before
         'Input for the "greet" skill doesn\'t match its schema: input/name must be string',
     )
     assert considered == []
+
+
+async def test_memory_relay_refuses_a_proposal_without_input_its_skills_schema_needs() -> (
+    None
+):
+    _, alice = await serve_greeter()
+
+    with pytest.raises(InvalidInputError) as refused:
+        await alice.propose("greeter", "Greet", skill="greet")
+
+    assert (refused.value.agent, str(refused.value)) == (
+        "greeter",
+        'The "greet" skill needs input matching its schema',
+    )
+
+
+class Tone(BaseModel):
+    tone: str = "plain"
+
+
+async def test_reads_missing_input_as_an_empty_object_its_skills_schema_accepts() -> (
+    None
+):
+    tone = Skill(
+        name="tone",
+        description="Answers in a tone",
+        input=Tone,
+        perform=lambda task, context: task.input.model_dump_json(),
+    )
+
+    _, alice = await serve_greeter(skills=[GREET, tone])
+    task = await alice.propose("greeter", "Anything", skill="tone")
+
+    assert list_texts(await task.result()) == ['{"tone":"plain"}']

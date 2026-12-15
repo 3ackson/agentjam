@@ -853,9 +853,7 @@ describe("network tools", () => {
       failed('"input" must be a JSON object, or a string holding one'),
     );
     expect(await delegate.execute({ ...call, input: null })).toBe(
-      failed(
-        'The "summarize" skill has an input schema, so the proposal must include input',
-      ),
+      failed('The "summarize" skill needs input matching its schema'),
     );
     expect(
       await delegate.execute({ ...call, input: '{"url":"nowhere"}' }),

@@ -397,9 +397,7 @@ async def test_delegate_task_sends_the_skills_structured_input_as_json_text_or_a
             "example.com"
         ]
 
-    assert missing == failed(
-        'The "summarize" skill has an input schema, so the proposal must include input'
-    )
+    assert missing == failed('The "summarize" skill needs input matching its schema')
     assert read_error(mismatched).startswith(
         'Input for the "summarize" skill doesn\'t match its schema: input/url'
     )

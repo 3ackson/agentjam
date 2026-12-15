@@ -197,12 +197,16 @@ def find_value_problem(schema: JsonSchema, value: Any, name: str) -> str | None:
 
 
 def input_problem(input: JsonObject | None, skill: SkillCard | None) -> str | None:
-    """Describes why a proposal's input doesn't suit the stored skill it calls for, as the network refuses it."""
+    """Describes why a proposal's input doesn't suit the stored skill it calls for, as the network refuses it. Missing
+    input reads as `{}`."""
     if input is None:
-        if skill and skill.input_schema is not None:
-            return f'The "{skill.name}" skill has an input schema, so the proposal must include input'
+        if skill is None or skill.input_schema is None:
+            return None
 
-        return None
+        if find_value_problem(skill.input_schema, {}, "input") is None:
+            return None
+
+        return f'The "{skill.name}" skill needs input matching its schema'
 
     if skill is None or skill.input_schema is None:
         return "Only a proposal for a skill with an input schema can include input"

@@ -130,7 +130,7 @@ class ProposalJudge:
         if skill is None or schema is None:
             return None
 
-        return parse_value(skill, "input", schema, input)
+        return parse_value(skill, "input", schema, {} if input is None else input)
 
     def parse_config(
         self, proposal: ProposeEnvelope

@@ -158,18 +158,15 @@ export const findValueProblem = (
   }
 };
 
-/** Describes why a proposal's input doesn't suit the stored skill it calls for, as the network refuses it. A default skill reads missing input as `{}`. */
+/** Describes why a proposal's input doesn't suit the stored skill it calls for, as the network refuses it. Missing input reads as `{}`. */
 export const inputProblem = (
   input: JsonObject | undefined,
   skill: SkillCard | undefined,
 ): string | undefined => {
-  if (input === undefined && skill?.default && skill.inputSchema) {
-    return inputProblem({}, skill);
-  }
-
   if (input === undefined) {
-    return skill?.inputSchema
-      ? `The "${skill.name}" skill has an input schema, so the proposal must include input`
+    return skill?.inputSchema &&
+      findValueProblem(skill.inputSchema, {}, "input")
+      ? `The "${skill.name}" skill needs input matching its schema`
       : undefined;
   }
 
