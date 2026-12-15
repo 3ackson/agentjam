@@ -7,7 +7,7 @@ import type {
   SkillCard,
 } from "../src/index.js";
 import { AgentJamError, create, MemoryRelay } from "../src/index.js";
-import { card, join, launch } from "./helpers.js";
+import { card, join, launch, readToolData } from "./helpers.js";
 
 const rate: PriceRate = { item: "Page scraped", unit: "page", cents: 0.4 };
 
@@ -128,7 +128,7 @@ describe("metered prices", () => {
     const findAgents = alice.tools.find(({ name }) => name === "find_agents");
     const output = await findAgents?.execute({ skill: "scrape" });
 
-    expect(JSON.parse(output?.text ?? "")).toMatchObject([
+    expect(readToolData(output?.text ?? "")).toMatchObject([
       { name: "legacy", skills: [{ price: legacy }] },
     ]);
   });

@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { Agent, IncomingTask, ScheduleOptions } from "../src/index.js";
 import { MemoryRelay } from "../src/index.js";
 import { chart, notes } from "./files.js";
-import { launch, type LaunchOptions, openSkill } from "./helpers.js";
-
-const parse = (output: string) => JSON.parse(output) as Record<string, unknown>;
+import {
+  failed,
+  launch,
+  type LaunchOptions,
+  openSkill,
+  readToolData,
+  readToolError,
+} from "./helpers.js";
 
 const callTool = async (agent: Agent, name: string, input: unknown) => {
   const found = agent.tools.find((tool) => tool.name === name);
@@ -74,14 +79,14 @@ describe("attachments in network tools", () => {
     await task.result();
 
     expect(received).toEqual([{ name: "notes.csv", text: "a,b\n1,2" }]);
-    expect(parse(replies[0] ?? "")).toMatchObject({
+    expect(readToolData(replies[0] ?? "")).toMatchObject({
       artifacts: [{ text: "Analyzed" }],
     });
   });
 
   it("delegate_task attaches a result that a delegated task returned", async () => {
     const { received, requester } = await setup(async (_task, agent) => {
-      const draft = parse(
+      const draft = readToolData(
         await callTool(agent, "delegate_task", {
           agent: "writer",
           task: "Draft it",
@@ -109,7 +114,7 @@ describe("attachments in network tools", () => {
     const messages: string[] = [];
     const { received, requester } = await setup(
       async (task, agent) => {
-        const answer = parse(
+        const answer = readToolData(
           await callTool(agent, "send_message", {
             agent: "alice",
             text: "Which chart?",
@@ -167,8 +172,8 @@ describe("attachments in network tools", () => {
     const task = await requester.propose("planner", "Plan");
     await task.result();
 
-    expect(replies).toEqual([
-      'Error: The current task came with no file "missing"',
+    expect(replies.map(readToolError)).toEqual([
+      'The current task came with no file "missing"',
       expect.stringMatching(/returned no file "missing" while you worked/),
     ]);
   });
@@ -183,7 +188,7 @@ describe("attachments in network tools", () => {
     });
 
     expect(output).toBe(
-      "Error: No task is in progress, so there are no files to attach",
+      failed("No task is in progress, so there are no files to attach"),
     );
   });
 

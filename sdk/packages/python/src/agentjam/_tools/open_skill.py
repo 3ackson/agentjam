@@ -28,6 +28,7 @@ from agentjam._tools.shared import (
     ArtifactShelf,
     NetworkTool,
     Peer,
+    ToolOutput,
     settle_task,
 )
 from agentjam._types import SkillCard
@@ -55,7 +56,7 @@ class OpenSkillToolkit:
         self._shelf = shelf
         self._runnable = tuple(runnable)
 
-    async def run_skill(self, arguments: ToolArguments) -> str:
+    async def run_skill(self, arguments: ToolArguments) -> ToolOutput:
         delegated = await self._peer.propose(
             self._peer.name,
             read_string(arguments, "task"),
@@ -67,12 +68,12 @@ class OpenSkillToolkit:
         )
 
         try:
-            return encode_json(await settle_task(delegated, self._shelf))
+            return ToolOutput(data=await settle_task(delegated, self._shelf))
         except asyncio.CancelledError:
             spawn(cancel_quietly(delegated, describe_cancellation()))
             raise
 
-    async def schedule_for_requester(self, arguments: ToolArguments) -> str:
+    async def schedule_for_requester(self, arguments: ToolArguments) -> ToolOutput:
         cron, trigger = read_cadence(arguments)
         schedule = await self._task.schedule(
             read_string(arguments, "task"),
@@ -87,15 +88,17 @@ class OpenSkillToolkit:
             output_schema=read_optional_object(arguments, "outputSchema"),
         )
 
-        return encode_json(
-            omit_none(
+        return ToolOutput(
+            data=omit_none(
                 {
                     "scheduleId": schedule.schedule_id,
                     "skill": schedule.skill,
                     "requiresAction": schedule.requires_action or None,
-                    "instruction": "The schedule starts for your requester once this task completes, and runs until it expires or they end it.",
                 }
-            )
+            ),
+            instructions=[
+                "The schedule starts for your requester once this task completes, and runs until it expires or they end it."
+            ],
         )
 
 

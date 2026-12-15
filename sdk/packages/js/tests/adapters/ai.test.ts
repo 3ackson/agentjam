@@ -16,6 +16,7 @@ import {
   MemoryRelay,
   networkToolNames,
 } from "../../src/index.js";
+import { renderToolText } from "../../src/tools/shared.js";
 import {
   archive,
   chart,
@@ -30,6 +31,7 @@ import {
   askRequester,
   collect,
   connectAlice,
+  failed,
   launch,
   openSkill,
   serve,
@@ -939,10 +941,12 @@ describe("fromAISDK openSkill", () => {
             value: [
               {
                 type: "text",
-                text: JSON.stringify({
-                  scheduleId: `${task.id}:schedule:1`,
-                  skill: "shout",
-                  requiresAction: false,
+                text: renderToolText({
+                  data: {
+                    scheduleId: `${task.id}:schedule:1`,
+                    skill: "shout",
+                    requiresAction: false,
+                  },
                 }),
               },
             ],
@@ -980,7 +984,7 @@ describe("fromAISDK openSkill", () => {
             value: [
               {
                 type: "text",
-                text: "Error: Pass exactly one of cron and trigger",
+                text: failed("Pass exactly one of cron and trigger"),
               },
             ],
           },

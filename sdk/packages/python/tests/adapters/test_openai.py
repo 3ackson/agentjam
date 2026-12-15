@@ -22,6 +22,7 @@ from tests.files import (
     report_base64,
 )
 from tests.helpers import connect_alice, default_skill, serve
+from tests.tools import failed
 
 
 def function_call(name: str, arguments: str) -> ResponseFunctionToolCall:
@@ -171,7 +172,7 @@ async def test_reports_malformed_arguments_to_the_model() -> None:
 
     assert output is not None
     assert output["output"] == [
-        {"type": "input_text", "text": 'Error: "agent" must be a non-empty string'}
+        {"type": "input_text", "text": failed('"agent" must be a non-empty string')}
     ]
 
 

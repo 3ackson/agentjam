@@ -1,6 +1,6 @@
 import contextlib
 from collections import deque
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal, get_args
 
@@ -30,6 +30,7 @@ from agentjam._tools.shared import (
     ArtifactShelf,
     NetworkTool,
     Peer,
+    ToolOutput,
     settle_task,
     summarize_actions,
 )
@@ -42,7 +43,7 @@ from agentjam._types import (
     ScheduleFollowUp,
     TriggerChoice,
 )
-from agentjam._utils import encode_json, format_time, omit_none, spawn
+from agentjam._utils import format_time, omit_none, spawn
 
 PeriodUnit = Literal["day", "week", "month"]
 
@@ -297,19 +298,32 @@ def track_started(schedule: TaskSchedule, tracker: ScheduleTracker) -> JsonObjec
     return {**summarize_schedule(tracked), "skill": schedule.skill}
 
 
+@dataclass(frozen=True, kw_only=True)
+class StartedSchedules:
+    """The schedules a completed task started for this agent, described for the model."""
+
+    data: JsonObject
+    """Their summaries under `schedules`, or nothing if the task started none."""
+    instructions: list[str]
+    """A note on them, or nothing if the task started none."""
+
+
 async def describe_schedules(
     task: OutgoingTask, tracker: ScheduleTracker
-) -> JsonObject:
-    """Follows the schedules a completed task started with the schedule tools, describing them for the model under
-    `schedules`, or returning nothing if it started none."""
+) -> StartedSchedules:
+    """Follows the schedules a completed task started with the schedule tools, describing them for the model."""
     schedules = await task.get_schedules()
     if not schedules:
-        return {}
+        return StartedSchedules(data={}, instructions=[])
 
-    return {
-        "schedules": [track_started(schedule, tracker) for schedule in schedules],
-        "schedulesNote": "The task started these schedules for you, which run until they expire or you end them. Check on their runs with get_schedule, and end one you don't want with end_schedule.",
-    }
+    return StartedSchedules(
+        data={
+            "schedules": [track_started(schedule, tracker) for schedule in schedules]
+        },
+        instructions=[
+            "The task started the schedules listed in the data for you, which run until they expire or you end them. Check on their runs with get_schedule, and end one you don't want with end_schedule."
+        ],
+    )
 
 
 def describe_actions(tracked: TrackedSchedule) -> JsonObject:
@@ -348,7 +362,7 @@ class ScheduleToolkit:
         self._tracker = tracker
         self._shelf = shelf
 
-    async def schedule_task(self, arguments: ToolArguments) -> str:
+    async def schedule_task(self, arguments: ToolArguments) -> ToolOutput:
         cron, trigger = read_cadence(arguments)
         schedule = await self._peer.schedule(
             read_string(arguments, "agent"),
@@ -369,26 +383,23 @@ class ScheduleToolkit:
 
         tracked = self._tracker.track(schedule, cron, trigger)
 
-        return encode_json(
-            {
-                **summarize_schedule(tracked),
-                **describe_actions(tracked),
-                "instruction": describe_instruction(tracked),
-            }
+        return ToolOutput(
+            data={**summarize_schedule(tracked), **describe_actions(tracked)},
+            instructions=[describe_instruction(tracked)],
         )
 
-    async def get_schedule(self, arguments: ToolArguments) -> str:
+    async def get_schedule(self, arguments: ToolArguments) -> ToolOutput:
         schedule_id = read_string(arguments, "scheduleId")
         tracked = self._tracker.get(schedule_id)
         if tracked is None:
             report = await self._peer.inspect_schedule(schedule_id)
 
-            return encode_json(report.to_wire())
+            return ToolOutput(data=report.to_wire())
 
         finished, follow_ups = tracked.take_unread()
 
-        return encode_json(
-            {
+        return ToolOutput(
+            data={
                 **summarize_schedule(tracked),
                 **describe_actions(tracked),
                 "running": list(tracked.running),
@@ -401,11 +412,11 @@ class ScheduleToolkit:
             }
         )
 
-    async def list_schedules(self, arguments: ToolArguments) -> str:
+    async def list_schedules(self, arguments: ToolArguments) -> ToolOutput:
         schedules = await self._peer.list_schedules()
 
-        return encode_json(
-            {
+        return ToolOutput(
+            data={
                 "schedules": [
                     {**schedule.to_wire(), "unread": self._count_unread(schedule)}
                     for schedule in schedules
@@ -413,21 +424,21 @@ class ScheduleToolkit:
             }
         )
 
-    async def list_runs(self, arguments: ToolArguments) -> str:
+    async def list_runs(self, arguments: ToolArguments) -> ToolOutput:
         page = await self._peer.list_runs(
             read_string(arguments, "scheduleId"),
             cursor=read_optional_string(arguments, "cursor"),
             limit=read_optional_integer(arguments, "limit"),
         )
 
-        return encode_json(page.to_wire())
+        return ToolOutput(data=page.to_wire())
 
-    async def update_schedule(self, arguments: ToolArguments) -> str:
+    async def update_schedule(self, arguments: ToolArguments) -> ToolOutput:
         amendment = await self._peer.update_follow_up(
             read_string(arguments, "scheduleId"), read_follow_up(arguments)
         )
 
-        return encode_json(amendment.to_wire())
+        return ToolOutput(data=amendment.to_wire())
 
     async def end_schedule(self, arguments: ToolArguments) -> str:
         schedule_id = read_string(arguments, "scheduleId")

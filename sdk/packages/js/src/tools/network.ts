@@ -37,8 +37,14 @@ import {
   settleTask,
   summarizeActions,
   type ToolName,
+  type ToolOutput,
   type ToolSettings,
 } from "./shared.js";
+
+type FollowedTask = {
+  data: { taskId: string; status: string; [field: string]: unknown };
+  instructions: string[];
+};
 
 const taskStatuses: readonly TaskStatus[] = [
   "proposed",
@@ -71,34 +77,41 @@ const resultOf = async (
   task: OutgoingTask,
   shelf: ArtifactShelf,
   tracker: ScheduleTracker,
-) => {
+): Promise<ToolOutput> => {
   const artifacts = await task.result();
   const output = await task.getOutput();
+  const started = await describeStartedSchedules(task, tracker);
 
-  return JSON.stringify({
-    taskId: task.id,
-    ...(output && { output }),
-    artifacts: shelf.summarize(task.id, artifacts),
-    ...(await describeStartedSchedules(task, tracker)),
-  });
+  return {
+    data: {
+      taskId: task.id,
+      ...(output && { output }),
+      artifacts: shelf.summarize(task.id, artifacts),
+      ...started.data,
+    },
+    instructions: started.instructions,
+  };
 };
 
-const awaitingOf = ({ id, actions }: OutgoingTask) => ({
-  taskId: id,
-  status: "requires_action",
-  actions: summarizeActions(actions),
-  instruction: currentTask()
-    ? "The task can't go on until your human connects these accounts. The links already reach them through the agent that assigned you your task, so don't pass them on. Call wait_for_tasks with the taskId."
-    : "The task can't go on until your human connects these accounts, each for the agent it names or else the one you delegated to, doing what its reason says. Show them the links, then call wait_for_tasks with the taskId.",
+const awaitingOf = ({ id, actions }: OutgoingTask): FollowedTask => ({
+  data: {
+    taskId: id,
+    status: "requires_action",
+    actions: summarizeActions(actions),
+  },
+  instructions: [
+    currentTask()
+      ? "The task can't go on until your human connects these accounts. The links already reach them through the agent that assigned you your task, so don't pass them on. Call wait_for_tasks with the taskId."
+      : "The task can't go on until your human connects these accounts, each for the agent it names or else the one you delegated to, doing what its reason says. Show them the links, then call wait_for_tasks with the taskId.",
+  ],
 });
 
-const startedOf = ({ id }: OutgoingTask) =>
-  JSON.stringify({
-    taskId: id,
-    status: "working",
-    instruction:
-      "The task is running. Call wait_for_tasks with the taskId for its result, or list_tasks to check on it.",
-  });
+const startedOf = ({ id }: OutgoingTask): ToolOutput => ({
+  data: { taskId: id, status: "working" },
+  instructions: [
+    "The task is running. Call wait_for_tasks with the taskId for its result, or list_tasks to check on it.",
+  ],
+});
 
 /**
  * Keeps the tools in `names`, in the order of `tools`.
@@ -149,14 +162,21 @@ export const createNetworkTools = (
     return false;
   };
 
-  const followTask = async (task: OutgoingTask) => {
+  const followTask = async (task: OutgoingTask): Promise<FollowedTask> => {
     const linked = await awaitLinks(task).catch(() => false);
     if (linked) return showActions(task);
 
     const settled = await settleTask(task, shelf);
-    if (settled.status !== "completed") return settled;
+    if (settled.status !== "completed") {
+      return { data: settled, instructions: [] };
+    }
 
-    return { ...settled, ...(await describeStartedSchedules(task, tracker)) };
+    const started = await describeStartedSchedules(task, tracker);
+
+    return {
+      data: { ...settled, ...started.data },
+      instructions: started.instructions,
+    };
   };
 
   const waitForTasks = async (
@@ -175,7 +195,7 @@ export const createNetworkTools = (
       return task;
     });
 
-    const followed = new Map<string, Awaited<ReturnType<typeof followTask>>>();
+    const followed = new Map<string, FollowedTask>();
     const settled = tasks.map(async (task) => {
       followed.set(task.id, await followTask(task));
     });
@@ -196,18 +216,26 @@ export const createNetworkTools = (
       signal.removeEventListener("abort", cancel);
     }
 
-    for (const [taskId, { status }] of followed) {
-      if (status !== "requires_action") delegations.forget(taskId);
+    for (const [taskId, { data }] of followed) {
+      if (data.status !== "requires_action") delegations.forget(taskId);
     }
 
     signal.throwIfAborted();
 
-    return JSON.stringify({
-      tasks: tasks.map(
-        (task) =>
-          followed.get(task.id) ?? { taskId: task.id, status: "working" },
+    return {
+      data: {
+        tasks: tasks.map(
+          (task) =>
+            followed.get(task.id)?.data ?? {
+              taskId: task.id,
+              status: "working",
+            },
+        ),
+      },
+      instructions: [...followed].flatMap(([taskId, { instructions }]) =>
+        instructions.map((instruction) => `Task "${taskId}": ${instruction}`),
       ),
-    });
+    };
   };
 
   return [
@@ -227,7 +255,7 @@ export const createNetworkTools = (
           query: optional(input, "query"),
         });
 
-        return JSON.stringify(cards.map(constructCompactCard));
+        return { data: cards.map(constructCompactCard) };
       },
     }),
     networkTool({
@@ -241,7 +269,7 @@ export const createNetworkTools = (
         const [card] = await peer.find({ name: agent });
         if (!card) throw new AgentNotFoundError(agent);
 
-        return JSON.stringify(card);
+        return { data: card };
       },
     }),
     networkTool({
@@ -309,12 +337,12 @@ export const createNetworkTools = (
         const topic = taskId ?? (task?.from === agent ? task.id : undefined);
 
         return {
-          text: JSON.stringify({
+          data: {
             reply: reply.text,
             conversationId: reply.conversationId,
             ...(topic && { taskId: topic }),
             attachments: shelf.summarize(topic, reply.attachments),
-          }),
+          },
           files: reply.attachments,
         };
       },
@@ -383,9 +411,7 @@ export const createNetworkTools = (
         }
 
         delegations.keep(task);
-        return task.actions.length === 0
-          ? startedOf(task)
-          : JSON.stringify(showActions(task));
+        return task.actions.length === 0 ? startedOf(task) : showActions(task);
       },
     }),
     networkTool({
@@ -465,7 +491,7 @@ export const createNetworkTools = (
           cursor: optional(input, "cursor"),
         });
 
-        return JSON.stringify(page);
+        return { data: page };
       },
     }),
     networkTool({
@@ -476,8 +502,9 @@ export const createNetworkTools = (
         taskId:
           "The taskId of the task, such as one list_tasks or list_runs lists",
       }),
-      run: async (input) =>
-        JSON.stringify(await peer.inspectTask(required(input, "taskId"))),
+      run: async (input) => ({
+        data: await peer.inspectTask(required(input, "taskId")),
+      }),
     }),
     ...createScheduleTools(peer, tracker, shelf),
     networkTool({
@@ -494,7 +521,7 @@ export const createNetworkTools = (
           taskId: required(input, "taskId"),
         });
 
-        return JSON.stringify(recap);
+        return { data: recap };
       },
     }),
     networkTool({
@@ -513,10 +540,12 @@ export const createNetworkTools = (
           cursor: optional(input, "cursor"),
         });
 
-        return JSON.stringify({
-          tasks: tasks.map(({ id, ...past }) => ({ taskId: id, ...past })),
-          next,
-        });
+        return {
+          data: {
+            tasks: tasks.map(({ id, ...past }) => ({ taskId: id, ...past })),
+            next,
+          },
+        };
       },
     }),
     networkTool({
@@ -544,7 +573,7 @@ export const createNetworkTools = (
           key: optional(input, "updateId"),
         });
 
-        return JSON.stringify({ updateId: update.key });
+        return { data: { updateId: update.key } };
       },
     }),
     networkTool({
@@ -626,7 +655,7 @@ export const createNetworkTools = (
           optional(input, "text"),
         );
 
-        return JSON.stringify(review);
+        return { data: review };
       },
     }),
     networkTool({
@@ -644,7 +673,7 @@ export const createNetworkTools = (
           required(input, "reason"),
         );
 
-        return JSON.stringify(dispute);
+        return { data: dispute };
       },
     }),
     networkTool({
@@ -663,7 +692,7 @@ export const createNetworkTools = (
           cursor: optional(input, "cursor"),
         });
 
-        return JSON.stringify(page);
+        return { data: page };
       },
     }),
   ];

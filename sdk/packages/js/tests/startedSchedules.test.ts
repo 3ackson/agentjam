@@ -30,6 +30,7 @@ import {
   join,
   launch,
   type LaunchOptions,
+  readToolText,
 } from "./helpers.js";
 import { ScriptedRelay } from "./scriptedRelay.js";
 
@@ -41,8 +42,6 @@ const start = new Date("2026-01-05T08:00:00Z");
 const expiry = new Date(start.getTime() + 30 * day);
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
-
-const parse = (output: string) => JSON.parse(output) as Record<string, unknown>;
 
 const postConfig = {
   type: "object",
@@ -1150,7 +1149,9 @@ const callTool = async (agent: Agent, name: string, toolInput: unknown) => {
   const found = agent.tools.find((tool) => tool.name === name);
   if (!found) throw new Error(`${agent.name} has no tool named ${name}`);
 
-  return parse((await found.execute(toolInput)).text);
+  const { data, notes } = readToolText((await found.execute(toolInput)).text);
+
+  return { data: data as Record<string, unknown>, notes };
 };
 
 const delegatePost = (agent: Agent, fields: Record<string, unknown> = {}) =>
@@ -1165,7 +1166,7 @@ describe("network tools", () => {
   it("delegate_task reports the schedules a task started", async () => {
     const { requester } = await setup();
 
-    const delegated = await delegatePost(requester);
+    const { data: delegated, notes } = await delegatePost(requester);
 
     expect(delegated).toMatchObject({
       schedules: [
@@ -1174,9 +1175,10 @@ describe("network tools", () => {
           expiresAt: expiry.toISOString(),
         },
       ],
-      scheduleNote:
-        '"forum" started these schedules for you, which run until they expire or you end them.',
     });
+    expect(notes).toEqual([
+      '"forum" started the schedules listed in the data for you, which run until they expire or you end them.',
+    ]);
   });
 
   it("delegate_task opts out of schedules", async () => {
@@ -1189,21 +1191,27 @@ describe("network tools", () => {
       },
     });
 
-    const delegated = await delegatePost(requester, { schedules: false });
+    const { data: delegated, notes } = await delegatePost(requester, {
+      schedules: false,
+    });
 
     expect(delegated).not.toHaveProperty("schedules");
+    expect(notes).toEqual([]);
     expect(proposals[0]).toMatchObject({ schedules: false });
   });
 
   it("wait_for_tasks reports the schedules a task started", async () => {
     const { requester } = await setup();
-    const { taskId } = await delegatePost(requester, { wait: false });
+    const { taskId } = (await delegatePost(requester, { wait: false })).data;
 
     const waited = await callTool(requester, "wait_for_tasks", {
       taskIds: [taskId],
     });
 
-    expect(waited).toMatchObject({
+    expect(waited.notes).toEqual([
+      `Task "${String(taskId)}": "forum" started the schedules listed in the data for you, which run until they expire or you end them.`,
+    ]);
+    expect(waited.data).toMatchObject({
       tasks: [
         {
           taskId,
@@ -1216,7 +1224,7 @@ describe("network tools", () => {
 
   it("get_schedule and end_schedule act on a started schedule", async () => {
     const { executor, requester, watcher } = await setup();
-    const delegated = await delegatePost(requester);
+    const { data: delegated } = await delegatePost(requester);
     const { scheduleId } = (
       delegated.schedules as { scheduleId: string }[]
     )[0]!;
@@ -1224,7 +1232,9 @@ describe("network tools", () => {
 
     await executor.dispatch(reply("r1"));
     await settle();
-    const checked = await callTool(requester, "get_schedule", { scheduleId });
+    const { data: checked } = await callTool(requester, "get_schedule", {
+      scheduleId,
+    });
     await requester.tools
       .find(({ name }) => name === "end_schedule")
       ?.execute({ scheduleId });

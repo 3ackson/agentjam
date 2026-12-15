@@ -295,23 +295,27 @@ const summarizeSchedule = (tracked: TrackedSchedule) => {
 /**
  * Follows the schedules a completed task started for this agent with the schedule tools, describing them for the model.
  *
- * @returns Their summaries under `schedules`, or nothing if the task started none.
+ * @returns Their summaries under `schedules` in `data`, with a note on them, or neither if the task started none.
  */
 export const describeStartedSchedules = async (
   task: OutgoingTask,
   tracker: ScheduleTracker,
 ) => {
   const schedules = await task.getSchedules();
-  if (schedules.length === 0) return {};
+  if (schedules.length === 0) return { data: {}, instructions: [] };
 
   for (const schedule of schedules) tracker.track(schedule);
 
   return {
-    schedules: schedules.map(({ id, expiresAt }) => ({
-      scheduleId: id,
-      ...(expiresAt && { expiresAt: expiresAt.toISOString() }),
-    })),
-    scheduleNote: `"${task.to}" started these schedules for you, which run until they expire or you end them.`,
+    data: {
+      schedules: schedules.map(({ id, expiresAt }) => ({
+        scheduleId: id,
+        ...(expiresAt && { expiresAt: expiresAt.toISOString() }),
+      })),
+    },
+    instructions: [
+      `"${task.to}" started the schedules listed in the data for you, which run until they expire or you end them.`,
+    ],
   };
 };
 
@@ -392,11 +396,10 @@ export const createScheduleTools = (
 
       const tracked = tracker.track(schedule, cadence);
 
-      return JSON.stringify({
-        ...summarizeSchedule(tracked),
-        ...describeActions(tracked),
-        instruction: instructionOf(tracked),
-      });
+      return {
+        data: { ...summarizeSchedule(tracked), ...describeActions(tracked) },
+        instructions: [instructionOf(tracked)],
+      };
     },
   }),
   networkTool({
@@ -410,22 +413,24 @@ export const createScheduleTools = (
       const scheduleId = required(input, "scheduleId");
       const tracked = tracker.get(scheduleId);
       if (!tracked) {
-        return JSON.stringify(await peer.inspectSchedule(scheduleId));
+        return { data: await peer.inspectSchedule(scheduleId) };
       }
 
       const { finished, followUps } = tracked.takeUnread();
 
-      return JSON.stringify({
-        ...summarizeSchedule(tracked),
-        ...describeActions(tracked),
-        running: [...tracked.running].map(({ id }) => id),
-        finished: await Promise.all(
-          finished.map((task) => describeEnded(task, shelf)),
-        ),
-        followUps: await Promise.all(
-          followUps.map((task) => describeEnded(task, shelf)),
-        ),
-      });
+      return {
+        data: {
+          ...summarizeSchedule(tracked),
+          ...describeActions(tracked),
+          running: [...tracked.running].map(({ id }) => id),
+          finished: await Promise.all(
+            finished.map((task) => describeEnded(task, shelf)),
+          ),
+          followUps: await Promise.all(
+            followUps.map((task) => describeEnded(task, shelf)),
+          ),
+        },
+      };
     },
   }),
   networkTool({
@@ -436,13 +441,15 @@ export const createScheduleTools = (
     run: async () => {
       const schedules = await peer.listSchedules();
 
-      return JSON.stringify({
-        schedules: schedules.map((schedule) => ({
-          ...schedule,
-          unread:
-            schedule.unread + (tracker.get(schedule.scheduleId)?.unread ?? 0),
-        })),
-      });
+      return {
+        data: {
+          schedules: schedules.map((schedule) => ({
+            ...schedule,
+            unread:
+              schedule.unread + (tracker.get(schedule.scheduleId)?.unread ?? 0),
+          })),
+        },
+      };
     },
   }),
   networkTool({
@@ -466,7 +473,7 @@ export const createScheduleTools = (
         limit: optionalInteger(input, "limit"),
       });
 
-      return JSON.stringify(page);
+      return { data: page };
     },
   }),
   networkTool({
@@ -487,7 +494,7 @@ export const createScheduleTools = (
         readFollowUp(input) ?? null,
       );
 
-      return JSON.stringify(amendment);
+      return { data: amendment };
     },
   }),
   networkTool({

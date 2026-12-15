@@ -19,6 +19,7 @@ import {
   join,
   launch,
   type LaunchOptions,
+  readToolData,
   type TaskRunner,
 } from "./helpers.js";
 
@@ -327,7 +328,7 @@ describe("the delegate_task tool", () => {
     });
 
     expect(tasks[0]?.outputSchema).toEqual(summarySchema);
-    expect(JSON.parse(String(result?.text))).toMatchObject({
+    expect(readToolData(String(result?.text))).toMatchObject({
       output: summary,
     });
   });

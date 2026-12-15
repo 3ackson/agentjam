@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal, get_args
 
 from agentjam._content import LabeledContent
@@ -40,14 +41,15 @@ from agentjam._tools.shared import (
     NetworkTool,
     Peer,
     ToolName,
-    ToolResult,
+    ToolOutput,
     ToolSettings,
+    construct_failure,
     construct_source,
     settle_task,
     summarize_actions,
 )
 from agentjam._types import JsonObject, TaskStatus, UpdateStatus
-from agentjam._utils import encode_json, omit_none, spawn, to_json_data
+from agentjam._utils import omit_none, spawn, to_json_data
 
 WaitMode = Literal["all", "any"]
 
@@ -64,28 +66,36 @@ SCHEDULES_HINT = "A task may start schedules for you once it completes, such as 
 PAID_CANCEL_HINT = "A flat-priced task can't be canceled once its agent has sent any part of its result, nor can a task of a skill marked irreversible once its agent commits to an action it can't undo. Canceling a metered task charges what its agent reported so far."
 
 
-def describe_actions(task: OutgoingTask) -> JsonObject:
+@dataclass(frozen=True, kw_only=True)
+class FollowedTask(ToolOutput):
+    """Where a delegated task stands, for the model."""
+
+    data: JsonObject
+
+
+def describe_actions(task: OutgoingTask) -> FollowedTask:
     instruction = (
         "The task can't go on until your human connects these accounts. The links already reach them through the agent that assigned you your task, so don't pass them on. Call wait_for_tasks with the taskId."
         if current_task() is not None
         else "The task can't go on until your human connects these accounts, each for the agent it names or else the one you delegated to, doing what its reason says. Show them the links, then call wait_for_tasks with the taskId."
     )
 
-    return {
-        "taskId": task.id,
-        "status": "requires_action",
-        "actions": summarize_actions(task.actions),
-        "instruction": instruction,
-    }
-
-
-def describe_started(task: OutgoingTask) -> str:
-    return encode_json(
-        {
+    return FollowedTask(
+        data={
             "taskId": task.id,
-            "status": "working",
-            "instruction": "The task is running. Call wait_for_tasks with the taskId for its result, or list_tasks to check on it.",
-        }
+            "status": "requires_action",
+            "actions": summarize_actions(task.actions),
+        },
+        instructions=[instruction],
+    )
+
+
+def describe_started(task: OutgoingTask) -> ToolOutput:
+    return ToolOutput(
+        data={"taskId": task.id, "status": "working"},
+        instructions=[
+            "The task is running. Call wait_for_tasks with the taskId for its result, or list_tasks to check on it."
+        ],
     )
 
 
@@ -117,21 +127,21 @@ class NetworkToolkit:
         self._shelf = shelf
         self._tracker = tracker
 
-    async def find_agents(self, arguments: ToolArguments) -> str:
+    async def find_agents(self, arguments: ToolArguments) -> ToolOutput:
         cards = await self._peer.find(
             skill=read_optional_string(arguments, "skill"),
             query=read_optional_string(arguments, "query"),
         )
 
-        return encode_json([construct_compact_card(card) for card in cards])
+        return ToolOutput(data=[construct_compact_card(card) for card in cards])
 
-    async def get_agent(self, arguments: ToolArguments) -> str:
+    async def get_agent(self, arguments: ToolArguments) -> str | ToolOutput:
         name = read_string(arguments, "agent")
         cards = await self._peer.find(name=name)
         if not cards:
             return f'No agent named "{name}" is on the network.'
 
-        return encode_json(cards[0].to_wire())
+        return ToolOutput(data=cards[0].to_wire())
 
     async def prepare_delegates(self, arguments: ToolArguments) -> str:
         delegates = read_delegates(arguments, "delegates")
@@ -144,7 +154,7 @@ class NetworkToolkit:
 
         return f"Asked {agents} for the accounts they need. Once your human connects them, delegating to these agents won't ask again."
 
-    async def send_message(self, arguments: ToolArguments) -> ToolResult:
+    async def send_message(self, arguments: ToolArguments) -> ToolOutput:
         agent = read_string(arguments, "agent")
         task = current_task()
         task_id = read_optional_string(arguments, "taskId")
@@ -160,28 +170,26 @@ class NetworkToolkit:
                 ),
             )
         except RateLimitedError as error:
-            return ToolResult(text=str(error))
+            return construct_failure(error)
 
         topic = task_id
         if topic is None and task is not None and task.sender == agent:
             topic = task.id
 
-        text = encode_json(
-            omit_none(
-                {
-                    "reply": reply.text,
-                    "conversationId": reply.conversation_id,
-                    "taskId": topic,
-                    "attachments": self._shelf.summarize_artifacts(
-                        topic, reply.attachments
-                    ),
-                }
-            )
+        data = omit_none(
+            {
+                "reply": reply.text,
+                "conversationId": reply.conversation_id,
+                "taskId": topic,
+                "attachments": self._shelf.summarize_artifacts(
+                    topic, reply.attachments
+                ),
+            }
         )
 
-        return ToolResult(text=text, files=list(reply.attachments))
+        return ToolOutput(data=data, files=list(reply.attachments))
 
-    async def delegate_task(self, arguments: ToolArguments) -> str:
+    async def delegate_task(self, arguments: ToolArguments) -> ToolOutput:
         wait = read_optional_boolean(arguments, "wait") is not False
         group = read_optional_string(arguments, "watch")
         is_watched = self._settings.watching and not wait
@@ -203,7 +211,7 @@ class NetworkToolkit:
 
         try:
             if wait and not await self._await_links(task):
-                return await self._encode_result(task)
+                return await self._describe_result(task)
         except asyncio.CancelledError:
             self._cancel_delegated([task])
             raise
@@ -213,14 +221,14 @@ class NetworkToolkit:
         if not task.actions:
             return describe_started(task)
 
-        return encode_json(self._show_actions(task))
+        return self._show_actions(task)
 
-    async def wait_for_tasks(self, arguments: ToolArguments) -> str:
+    async def wait_for_tasks(self, arguments: ToolArguments) -> ToolOutput:
         task_ids = read_list(arguments, "taskIds")
         mode = read_optional_string(arguments, "mode")
         chosen = "all" if mode is None else read_choice(mode, "mode", WAIT_MODES)
         tasks = [self._find_delegated(task_id) for task_id in dict.fromkeys(task_ids)]
-        followed: dict[str, JsonObject] = {}
+        followed: dict[str, FollowedTask] = {}
 
         async def follow(task: OutgoingTask) -> None:
             followed[task.id] = await self._follow_task(task)
@@ -238,15 +246,22 @@ class NetworkToolkit:
                 pending.cancel()
 
         for task_id, outcome in followed.items():
-            if outcome["status"] != "requires_action":
+            if outcome.data["status"] != "requires_action":
                 self._delegations.forget(task_id)
 
         outcomes = [
-            followed.get(task.id, {"taskId": task.id, "status": "working"})
+            followed[task.id].data
+            if task.id in followed
+            else {"taskId": task.id, "status": "working"}
             for task in tasks
         ]
+        instructions = [
+            f'Task "{task_id}": {instruction}'
+            for task_id, outcome in followed.items()
+            for instruction in outcome.instructions
+        ]
 
-        return encode_json({"tasks": outcomes})
+        return ToolOutput(data={"tasks": outcomes}, instructions=instructions)
 
     async def cancel_task(self, arguments: ToolArguments) -> str:
         task_id = read_string(arguments, "taskId")
@@ -257,7 +272,7 @@ class NetworkToolkit:
 
         return f'Canceled task "{task_id}". A task that had already ended keeps its result.'
 
-    async def list_tasks(self, arguments: ToolArguments) -> str:
+    async def list_tasks(self, arguments: ToolArguments) -> ToolOutput:
         listed = read_optional_list(arguments, "statuses")
         statuses = (
             None
@@ -273,14 +288,14 @@ class NetworkToolkit:
             cursor=read_optional_string(arguments, "cursor"),
         )
 
-        return encode_json(page.to_wire())
+        return ToolOutput(data=page.to_wire())
 
-    async def get_task(self, arguments: ToolArguments) -> str:
+    async def get_task(self, arguments: ToolArguments) -> ToolOutput:
         task = await self._peer.inspect_task(read_string(arguments, "taskId"))
 
-        return encode_json(task.to_wire())
+        return ToolOutput(data=task.to_wire())
 
-    async def recall_task(self, arguments: ToolArguments) -> str:
+    async def recall_task(self, arguments: ToolArguments) -> ToolOutput:
         recap = await self._peer.recall_task(
             TaskRef(
                 requester=read_string(arguments, "requester"),
@@ -288,9 +303,9 @@ class NetworkToolkit:
             )
         )
 
-        return encode_json(to_json_data(recap))
+        return ToolOutput(data=to_json_data(recap))
 
-    async def list_past_tasks(self, arguments: ToolArguments) -> str:
+    async def list_past_tasks(self, arguments: ToolArguments) -> str | ToolOutput:
         task = current_task()
         if task is None:
             return "No task is in progress, so it has no past tasks."
@@ -304,9 +319,9 @@ class NetworkToolkit:
             for past in page.tasks
         ]
 
-        return encode_json(omit_none({"tasks": tasks, "next": page.next}))
+        return ToolOutput(data=omit_none({"tasks": tasks, "next": page.next}))
 
-    async def publish_update(self, arguments: ToolArguments) -> str:
+    async def publish_update(self, arguments: ToolArguments) -> str | ToolOutput:
         task = current_task()
         if task is None:
             return "No task is in progress, so the update was not sent."
@@ -320,7 +335,7 @@ class NetworkToolkit:
             key=read_optional_string(arguments, "updateId"),
         )
 
-        return encode_json({"updateId": update.key})
+        return ToolOutput(data={"updateId": update.key})
 
     async def deliver_file(self, arguments: ToolArguments) -> str:
         task = current_task()
@@ -353,29 +368,29 @@ class NetworkToolkit:
 
         return f'Forwarded artifact "{artifact_id}".'
 
-    async def rate_agent(self, arguments: ToolArguments) -> str:
+    async def rate_agent(self, arguments: ToolArguments) -> ToolOutput:
         review = await self._peer.rate(
             read_string(arguments, "taskId"),
             read_integer(arguments, "rating"),
             read_optional_string(arguments, "text"),
         )
 
-        return encode_json(review.to_wire())
+        return ToolOutput(data=review.to_wire())
 
-    async def dispute_task(self, arguments: ToolArguments) -> str:
+    async def dispute_task(self, arguments: ToolArguments) -> ToolOutput:
         dispute = await self._peer.dispute(
             read_string(arguments, "taskId"), read_string(arguments, "reason")
         )
 
-        return encode_json(dispute.to_wire())
+        return ToolOutput(data=dispute.to_wire())
 
-    async def list_reviews(self, arguments: ToolArguments) -> str:
+    async def list_reviews(self, arguments: ToolArguments) -> ToolOutput:
         page = await self._peer.reviews(
             read_string(arguments, "agent"),
             cursor=read_optional_string(arguments, "cursor"),
         )
 
-        return encode_json(page.to_wire())
+        return ToolOutput(data=page.to_wire())
 
     def _cancel_delegated(self, tasks: Sequence[OutgoingTask]) -> None:
         reason = describe_cancellation()
@@ -392,7 +407,7 @@ class NetworkToolkit:
 
         return task
 
-    def _show_actions(self, task: OutgoingTask) -> JsonObject:
+    def _show_actions(self, task: OutgoingTask) -> FollowedTask:
         self._delegations.record_shown(task)
 
         return describe_actions(task)
@@ -415,29 +430,34 @@ class NetworkToolkit:
 
         return False
 
-    async def _follow_task(self, task: OutgoingTask) -> JsonObject:
+    async def _follow_task(self, task: OutgoingTask) -> FollowedTask:
         if await self._await_links(task):
             return self._show_actions(task)
 
         settled = await settle_task(task, self._shelf)
         if settled["status"] != "completed":
-            return settled
+            return FollowedTask(data=settled)
 
-        return {**settled, **await describe_schedules(task, self._tracker)}
+        started = await describe_schedules(task, self._tracker)
 
-    async def _encode_result(self, task: OutgoingTask) -> str:
+        return FollowedTask(
+            data={**settled, **started.data}, instructions=started.instructions
+        )
+
+    async def _describe_result(self, task: OutgoingTask) -> ToolOutput:
         artifacts = await task.result()
         output = await task.get_output()
+        started = await describe_schedules(task, self._tracker)
+        data = omit_none(
+            {
+                "taskId": task.id,
+                "output": output,
+                "artifacts": self._shelf.summarize_artifacts(task.id, artifacts),
+            }
+        )
 
-        return encode_json(
-            omit_none(
-                {
-                    "taskId": task.id,
-                    "output": output,
-                    "artifacts": self._shelf.summarize_artifacts(task.id, artifacts),
-                    **await describe_schedules(task, self._tracker),
-                }
-            )
+        return ToolOutput(
+            data={**data, **started.data}, instructions=started.instructions
         )
 
 

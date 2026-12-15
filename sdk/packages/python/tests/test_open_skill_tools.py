@@ -18,7 +18,7 @@ from agentjam import (
 from tests.files import chart, notes
 from tests.helpers import FakeClock, default_skill, launch, with_run
 from tests.test_task_schedules import OPTED_OUT, connect_forum, propose_post
-from tests.tools import parse
+from tests.tools import failed, parse, read_notes
 
 HOUR = 60 * 60.0
 
@@ -159,7 +159,7 @@ async def test_refuses_to_run_the_skill_running_the_task() -> None:
 
     await (await alice.propose("helper", "Plan a trip")).result()
 
-    assert script.outputs == ['Error: "skill" must be one of summarize']
+    assert script.outputs == [failed('"skill" must be one of summarize')]
 
 
 async def test_offers_run_skill_only_the_runnable_skills_it_names() -> None:
@@ -174,7 +174,7 @@ async def test_offers_run_skill_only_the_runnable_skills_it_names() -> None:
     description = script.describe("run_skill")
     assert '"name":"translate"' in description
     assert '"name":"summarize"' not in description
-    assert script.outputs == ['Error: "skill" must be one of translate']
+    assert script.outputs == [failed('"skill" must be one of translate')]
 
 
 async def test_leaves_run_skill_out_when_no_skill_is_runnable() -> None:
@@ -211,7 +211,7 @@ async def test_refuses_to_run_skill_with_a_file_the_task_did_not_come_with() -> 
 
     await (await alice.propose("helper", "Inspect", attachments=[notes])).result()
 
-    assert script.outputs == ['Error: The current task came with no file "missing"']
+    assert script.outputs == [failed('The current task came with no file "missing"')]
 
 
 async def test_runs_a_skill_with_no_files_when_run_skill_names_none() -> None:
@@ -299,10 +299,12 @@ async def test_starts_a_schedule_for_the_requester_once_the_task_completes() -> 
     await task.result()
     [schedule] = await task.get_schedules()
 
+    assert read_notes(script.outputs[0]) == [
+        "The schedule starts for your requester once this task completes, and runs until it expires or they end it."
+    ]
     assert parse(script.outputs[0]) == {
         "scheduleId": schedule.id,
         "skill": "watch-post",
-        "instruction": "The schedule starts for your requester once this task completes, and runs until it expires or they end it.",
     }
     assert (schedule.skill, schedule.trigger) == ("watch-post", "reply")
 
@@ -323,7 +325,7 @@ async def test_returns_a_refused_schedule_as_text_for_the_model() -> None:
     task = await propose_post(forum.requester, schedules=False)
     await task.result()
 
-    assert script.outputs == [f"Error: {OPTED_OUT}"]
+    assert script.outputs == [failed(f"{OPTED_OUT}")]
     assert await task.get_schedules() == []
 
 

@@ -13,7 +13,7 @@ import {
   setStructuredOutput,
 } from "../src/index.js";
 import { chart, notes } from "./files.js";
-import { launch } from "./helpers.js";
+import { failed, launch } from "./helpers.js";
 
 const greetingSchema: JsonSchema = {
   type: "object",
@@ -132,7 +132,7 @@ describe("getOpenSkillTools", () => {
     expect(descriptions[0]).toContain('"shout"');
     expect(descriptions[0]).not.toContain('"whisper"');
     expect(result).toMatchObject({
-      text: 'Error: "skill" must be one of shout',
+      text: failed('"skill" must be one of shout'),
     });
   });
 
@@ -221,7 +221,7 @@ describe("getOpenSkillTools", () => {
     const [result] = await task.result();
 
     expect(result).toMatchObject({
-      text: 'Error: The current task came with no file "missing"',
+      text: failed('The current task came with no file "missing"'),
     });
   });
 

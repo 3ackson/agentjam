@@ -46,6 +46,7 @@ from tests.helpers import (
     serve,
     wait_until,
 )
+from tests.tools import failed
 
 
 @pytest.fixture(autouse=True)
@@ -258,7 +259,7 @@ async def test_reports_malformed_arguments_to_the_agent() -> None:
         for item in get_input(model.last_call)
         if item.get("type") == "function_call_output"
     ]
-    assert output["output"] == [text('Error: "agent" must be a non-empty string')]
+    assert output["output"] == [text(failed('"agent" must be a non-empty string'))]
 
 
 async def test_answers_messages_with_the_conversations_history() -> None:

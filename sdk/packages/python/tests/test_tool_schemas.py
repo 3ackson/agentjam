@@ -1,5 +1,4 @@
 import asyncio
-import json
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -58,6 +57,7 @@ from agentjam._types import (
 )
 from tests.files import receive_file
 from tests.helpers import flush
+from tests.tools import failed, noted, read_data, read_error
 
 review = Review(
     id="review-1",
@@ -608,7 +608,7 @@ def test_refuses_to_pick_a_tool_that_doesnt_exist(
 async def test_returns_invalid_arguments_to_the_model_as_text(
     tools: dict[str, NetworkTool], name: str, input: JsonObject, error: str
 ) -> None:
-    assert await run_tool(tools, name, input) == f"Error: {error}"
+    assert await run_tool(tools, name, input) == failed(f"{error}")
 
 
 async def test_cancels_a_task_it_started_without_waiting(
@@ -622,14 +622,12 @@ async def test_cancels_a_task_it_started_without_waiting(
         tools, "cancel_task", {"taskId": "t1", "reason": "Not needed"}
     )
 
-    assert (
-        canceled
-        == 'Canceled task "t1". A task that had already ended keeps its result.'
+    assert canceled == noted(
+        'Canceled task "t1". A task that had already ended keeps its result.'
     )
     assert peer.calls[-1] == ("cancel_task", {"task_id": "t1", "reason": "Not needed"})
-    assert (
-        await run_tool(tools, "wait_for_tasks", {"taskIds": ["t1"]})
-        == 'Error: No task "t1" was delegated without waiting or is waiting on your human'
+    assert await run_tool(tools, "wait_for_tasks", {"taskIds": ["t1"]}) == failed(
+        'No task "t1" was delegated without waiting or is waiting on your human'
     )
 
 
@@ -638,9 +636,8 @@ async def test_cancels_a_task_it_isnt_following_through_the_agent(
 ) -> None:
     canceled = await run_tool(tools, "cancel_task", {"taskId": "t1"})
 
-    assert (
-        canceled
-        == 'Canceled task "t1". A task that had already ended keeps its result.'
+    assert canceled == noted(
+        'Canceled task "t1". A task that had already ended keeps its result.'
     )
     assert peer.calls == [("cancel_task", {"task_id": "t1", "reason": None})]
 
@@ -679,7 +676,7 @@ async def test_schedules_with_the_trigger_input_budget_expiry_follow_up_and_outp
         },
     )
 
-    assert output == "Error: reporter declined"
+    assert output == failed("reporter declined")
     assert peer.calls == [
         (
             "schedule",
@@ -731,7 +728,9 @@ async def test_ends_a_schedule_on_the_agent_the_network_lists_for_it(
         tools, "end_schedule", {"scheduleId": "s1", "reason": "Done"}
     )
 
-    assert output == 'Ended schedule "s1". A run already in progress still finishes.'
+    assert output == noted(
+        'Ended schedule "s1". A run already in progress still finishes.'
+    )
     assert peer.calls == [
         ("list_schedules", {}),
         ("end_schedule", {"to": "reporter", "schedule_id": "s1", "reason": "Done"}),
@@ -743,7 +742,7 @@ async def test_gets_a_task_as_the_network_keeps_it(
 ) -> None:
     output = await run_tool(tools, "get_task", {"taskId": "s1:1"})
 
-    assert json.loads(output) == TASK.to_wire()
+    assert read_data(output) == TASK.to_wire()
     assert peer.calls == [("inspect_task", {"task_id": "s1:1"})]
 
 
@@ -752,7 +751,7 @@ async def test_reports_a_schedule_schedule_task_didnt_create_as_the_network_keep
 ) -> None:
     output = await run_tool(tools, "get_schedule", {"scheduleId": "s1"})
 
-    assert json.loads(output) == {**SCHEDULE.to_wire(), "finished": [TASK.to_wire()]}
+    assert read_data(output) == {**SCHEDULE.to_wire(), "finished": [TASK.to_wire()]}
     assert peer.calls == [("inspect_schedule", {"schedule_id": "s1"})]
 
 
@@ -761,7 +760,7 @@ async def test_lists_the_networks_schedules(
 ) -> None:
     output = await run_tool(tools, "list_schedules", {})
 
-    assert json.loads(output) == {"schedules": [{**SCHEDULE.to_wire(), "unread": 1}]}
+    assert read_data(output) == {"schedules": [{**SCHEDULE.to_wire(), "unread": 1}]}
 
 
 async def test_lists_a_page_of_a_schedules_runs(
@@ -771,7 +770,7 @@ async def test_lists_a_page_of_a_schedules_runs(
         tools, "list_runs", {"scheduleId": "s1", "cursor": "c1", "limit": 5}
     )
 
-    assert json.loads(output) == {"tasks": [], "next": "c2"}
+    assert read_data(output) == {"tasks": [], "next": "c2"}
     assert peer.calls == [
         ("list_runs", {"schedule_id": "s1", "cursor": "c1", "limit": 5})
     ]
@@ -798,7 +797,7 @@ async def test_replaces_a_schedules_follow_up_or_removes_it_given_null(
     )
     await run_tool(tools, "update_schedule", {"scheduleId": "s1", "then": None})
 
-    assert json.loads(replaced) == {
+    assert read_data(replaced) == {
         "schedule": SCHEDULE.to_wire(),
         "preparationId": "p1",
     }
@@ -876,7 +875,7 @@ def test_takes_a_schedules_budget_and_follow_up_as_strict_nested_objects(
 async def test_says_when_no_task_is_in_progress(
     tools: dict[str, NetworkTool], name: str, input: JsonObject, output: str
 ) -> None:
-    assert await tools[name].execute(input) == ToolResult(text=output)
+    assert await tools[name].execute(input) == ToolResult(text=noted(output))
 
 
 async def test_treats_arguments_that_arent_an_object_as_empty(
@@ -884,7 +883,7 @@ async def test_treats_arguments_that_arent_an_object_as_empty(
 ) -> None:
     output = await run_tool(tools, "find_agents", "translate")
 
-    assert json.loads(output) == [
+    assert read_data(output) == [
         {"name": "translator", "description": "Translates", "skills": []}
     ]
     assert peer.calls == [("find", {"name": None, "skill": None, "query": None})]
@@ -895,7 +894,7 @@ async def test_returns_peer_failures_to_the_model_as_text(
 ) -> None:
     output = await run_tool(tools, "delegate_task", {"agent": "mute", "task": "Go"})
 
-    assert output == "Error: mute rejected the task: mute does not accept tasks"
+    assert output == failed("mute rejected the task: mute does not accept tasks")
 
 
 async def test_raises_errors_the_sdk_didnt_expect(
@@ -952,7 +951,7 @@ async def test_send_message_describes_the_replys_files_and_returns_them(
 ) -> None:
     result = await tools["send_message"].execute({"agent": "bob", "text": "Which one?"})
 
-    assert json.loads(result.text) == {
+    assert read_data(result.text) == {
         "reply": "This one",
         "conversationId": "c",
         "attachments": [
@@ -979,8 +978,8 @@ async def test_rates_with_a_whole_number_and_pages_through_reviews(
         tools, "list_reviews", {"agent": "worker", "cursor": "review-0"}
     )
 
-    assert json.loads(rated) == review.to_wire()
-    assert json.loads(listed) == {"reviews": [review.to_wire()], "next": "review-1"}
+    assert read_data(rated) == review.to_wire()
+    assert read_data(listed) == {"reviews": [review.to_wire()], "next": "review-1"}
     assert peer.calls == [
         ("rate", {"task_id": "t", "rating": 4, "text": "Solid"}),
         ("reviews", {"name": "worker", "cursor": "review-0"}),
@@ -992,7 +991,7 @@ async def test_disputes_a_task(tools: dict[str, NetworkTool]) -> None:
 
     output = await run_tool(tools, "dispute_task", {"taskId": "t", "reason": reason})
 
-    assert json.loads(output) == {"taskId": "t", "status": "open", "chargedCents": 500}
+    assert read_data(output) == {"taskId": "t", "status": "open", "chargedCents": 500}
 
 
 async def test_lists_tasks_filtered_as_the_model_asks(
@@ -1004,7 +1003,7 @@ async def test_lists_tasks_filtered_as_the_model_asks(
         {"statuses": ["working", "failed"], "unread": True, "cursor": "c1"},
     )
 
-    assert json.loads(output) == {"tasks": [], "next": "c2"}
+    assert read_data(output) == {"tasks": [], "next": "c2"}
     assert peer.calls == [
         (
             "list_tasks",
@@ -1020,7 +1019,7 @@ async def test_recalls_a_task_by_its_requester_and_id(
         tools, "recall_task", {"requester": "alice", "taskId": "t1"}
     )
 
-    assert output == 'Error: "alice" didn\'t work on task'
+    assert output == failed('"alice" didn\'t work on task')
     assert peer.calls == [
         ("recall_task", {"task_ref": TaskRef(requester="alice", task_id="t1")})
     ]
@@ -1036,7 +1035,7 @@ async def test_delegates_a_task_and_returns_its_output_and_artifacts(
 
     output = await run_tool(tools, "delegate_task", {"agent": "w", "task": "Go"})
 
-    assert json.loads(output) == {
+    assert read_data(output) == {
         "taskId": "t1",
         "output": {"label": "urgent"},
         "artifacts": [{"id": "a1", "type": "text", "text": "Summary"}],
@@ -1064,8 +1063,8 @@ async def test_waits_for_any_or_all_of_the_tasks_started_without_waiting(
 
     again = await run_tool(tools, "wait_for_tasks", {"taskIds": ["quick"]})
 
-    assert json.loads(started[0])["status"] == "working"
-    assert json.loads(first) == {
+    assert read_data(started[0])["status"] == "working"
+    assert read_data(first) == {
         "tasks": [
             {
                 "taskId": "quick",
@@ -1075,7 +1074,7 @@ async def test_waits_for_any_or_all_of_the_tasks_started_without_waiting(
             {"taskId": "slow", "status": "working"},
         ]
     }
-    assert json.loads(second) == {
+    assert read_data(second) == {
         "tasks": [
             {
                 "taskId": "slow",
@@ -1085,7 +1084,7 @@ async def test_waits_for_any_or_all_of_the_tasks_started_without_waiting(
             {"taskId": "broken", "status": "failed", "error": "Broke"},
         ]
     }
-    assert again.startswith('Error: No task "quick" was delegated without waiting')
+    assert read_error(again).startswith('No task "quick" was delegated without waiting')
 
 
 async def test_cancels_the_tasks_it_waits_for_once_the_call_is_canceled(
@@ -1108,4 +1107,4 @@ async def test_cancels_the_tasks_it_waits_for_once_the_call_is_canceled(
     again = await run_tool(tools, "wait_for_tasks", {"taskIds": ["t1"]})
 
     assert task.cancellations == ["The tool call was canceled"]
-    assert again.startswith('Error: No task "t1" was delegated without waiting')
+    assert read_error(again).startswith('No task "t1" was delegated without waiting')

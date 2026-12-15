@@ -66,7 +66,7 @@ from tests.helpers import (
     with_run,
 )
 from tests.scripted_relay import ScriptedRelay, TaskParties
-from tests.tools import parse, run_tool
+from tests.tools import parse, read_notes, run_tool
 
 HOUR = 60 * 60.0
 
@@ -993,7 +993,17 @@ async def test_delegate_task_reports_the_schedules_a_task_started(
 ) -> None:
     forum = await connect_forum()
 
-    delegated = await delegate_post(forum.requester)
+    output = await run_tool(
+        forum.requester,
+        "delegate_task",
+        {
+            "agent": "forum",
+            "task": "Ask about rate limits",
+            "skill": "create-post",
+            "input": json.dumps(INPUT),
+        },
+    )
+    delegated = parse(output)
 
     schedule_id = f"{delegated['taskId']}:schedule:1"
     assert delegated["schedules"] == [
@@ -1006,7 +1016,7 @@ async def test_delegate_task_reports_the_schedules_a_task_started(
             "skill": "watch-post",
         }
     ]
-    assert "get_schedule" in delegated["schedulesNote"]
+    assert "get_schedule" in read_notes(output)[0]
 
 
 async def test_delegate_task_opts_out_of_schedules() -> None:

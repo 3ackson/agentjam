@@ -37,7 +37,17 @@ from tests.helpers import (
     wait_until,
     with_run,
 )
-from tests.tools import ProposeSpy, find_tool, list_urls, parse, run_tool
+from tests.tools import (
+    ProposeSpy,
+    failed,
+    find_tool,
+    list_urls,
+    parse,
+    read_data,
+    read_error,
+    read_notes,
+    run_tool,
+)
 
 REASON = "Give the app access to acme/api"
 
@@ -91,10 +101,10 @@ async def launch_alice(relay: MemoryRelay) -> Agent:
     return await launch("alice", network=relay, on_action_required=ignore_actions)
 
 
-async def delegate_inbox(alice: Agent, **options: Any) -> dict[str, Any]:
+async def delegate_inbox(alice: Agent, **options: Any) -> str:
     call = {"agent": "worker", "task": "Summarize my inbox", "skill": "inbox"}
 
-    return parse(await run_tool(alice, "delegate_task", call | options))
+    return await run_tool(alice, "delegate_task", call | options)
 
 
 async def launch_access_inbox(relay: MemoryRelay) -> OAuthConnection:
@@ -153,14 +163,15 @@ async def test_delegate_task_returns_the_links_a_task_waits_on_and_wait_for_task
     google = await launch_inbox(relay)
     alice = await launch_alice(relay)
 
-    delegated = await delegate_inbox(alice)
+    output = await delegate_inbox(alice)
+    delegated = parse(output)
     await approve(google, list_urls(delegated)[0])
     waited = await run_tool(alice, "wait_for_tasks", {"taskIds": [delegated["taskId"]]})
     again = await run_tool(alice, "wait_for_tasks", {"taskIds": [delegated["taskId"]]})
 
     assert delegated["status"] == "requires_action"
     assert [action["provider"] for action in delegated["actions"]] == ["google"]
-    assert "wait_for_tasks" in delegated["instruction"]
+    assert "wait_for_tasks" in read_notes(output)[0]
     assert parse(waited) == {
         "tasks": [
             {
@@ -172,7 +183,9 @@ async def test_delegate_task_returns_the_links_a_task_waits_on_and_wait_for_task
             }
         ]
     }
-    assert again.startswith(f'Error: No task "{delegated["taskId"]}" was delegated')
+    assert read_error(again).startswith(
+        f'No task "{delegated["taskId"]}" was delegated'
+    )
 
 
 async def test_prepare_delegates_asks_the_agents_the_current_task_will_hand_off_to_for_their_accounts() -> (
@@ -227,13 +240,10 @@ async def test_delegate_task_returns_the_links_an_agent_the_task_went_on_to_need
     await launch("planner", network=relay, skills=[default_skill(plan)])
     alice = await launch_alice(relay)
 
-    delegated = parse(
-        await run_tool(
-            alice,
-            "delegate_task",
-            {"agent": "planner", "task": "Plan around my inbox"},
-        )
+    output = await run_tool(
+        alice, "delegate_task", {"agent": "planner", "task": "Plan around my inbox"}
     )
+    delegated = parse(output)
     await approve(google, list_urls(delegated)[0])
     waited = await run_tool(alice, "wait_for_tasks", {"taskIds": [delegated["taskId"]]})
 
@@ -241,7 +251,7 @@ async def test_delegate_task_returns_the_links_an_agent_the_task_went_on_to_need
     assert [
         (action["provider"], action["agent"]) for action in delegated["actions"]
     ] == [("google", "worker")]
-    assert "wait_for_tasks" in delegated["instruction"]
+    assert "wait_for_tasks" in read_notes(output)[0]
     assert parse(waited) == {
         "tasks": [
             {
@@ -266,21 +276,21 @@ async def test_wait_for_tasks_returns_the_new_link_a_running_task_needs_with_wha
     google = await launch_access_inbox(relay)
     alice = await launch_alice(relay)
 
-    delegated = await delegate_inbox(alice)
+    delegated = parse(await delegate_inbox(alice))
     await asyncio.gather(*(approve(google, url) for url in list_urls(delegated)))
-    required = parse(
-        await run_tool(alice, "wait_for_tasks", {"taskIds": [delegated["taskId"]]})
-    )["tasks"]
+    output = await run_tool(alice, "wait_for_tasks", {"taskIds": [delegated["taskId"]]})
+    required = parse(output)["tasks"]
 
     assert required == [
         {
             "taskId": delegated["taskId"],
             "status": "requires_action",
             "actions": [{"provider": "google", "url": AnyString(), "reason": REASON}],
-            "instruction": AnyString(),
         }
     ]
-    assert "Show them the links" in required[0]["instruction"]
+    [note] = read_notes(output)
+    assert note.startswith(f'Task "{delegated["taskId"]}": ')
+    assert "Show them the links" in note
 
     urls = [url for outcome in required for url in list_urls(outcome)]
     await asyncio.gather(*(approve(google, url) for url in urls))
@@ -387,12 +397,11 @@ async def test_delegate_task_sends_the_skills_structured_input_as_json_text_or_a
             "example.com"
         ]
 
-    assert (
-        missing
-        == 'Error: The "summarize" skill has an input schema, so the proposal must include input'
+    assert missing == failed(
+        'The "summarize" skill has an input schema, so the proposal must include input'
     )
-    assert mismatched.startswith(
-        'Error: Input for the "summarize" skill doesn\'t match its schema: input/url'
+    assert read_error(mismatched).startswith(
+        'Input for the "summarize" skill doesn\'t match its schema: input/url'
     )
 
 
@@ -445,9 +454,8 @@ async def test_delegate_task_asks_for_output_matching_the_output_schema_it_passe
 
     assert from_text["output"] == {"label": "urgent"}
     assert from_object["output"] == {"label": "urgent"}
-    assert (
-        refused
-        == 'Error: "outputSchema" must be a JSON object, or a string holding one'
+    assert refused == failed(
+        '"outputSchema" must be a JSON object, or a string holding one'
     )
 
 
@@ -457,7 +465,7 @@ async def test_get_agent_lists_which_skills_are_irreversible() -> None:
     await launch("agency", network=relay, skills=[book])
 
     alice = await launch("alice", network=relay)
-    agency = json.loads(await run_tool(alice, "get_agent", {"agent": "agency"}))
+    agency = read_data(await run_tool(alice, "get_agent", {"agent": "agency"}))
 
     assert [(skill["name"], skill["irreversible"]) for skill in agency["skills"]] == [
         ("book", True)
@@ -469,7 +477,7 @@ async def test_get_agent_lists_each_skills_input_schema() -> None:
     await launch("scribe", network=relay, skills=[SUMMARIZE])
     alice = await launch("alice", network=relay)
 
-    output = json.loads(await run_tool(alice, "get_agent", {"agent": "scribe"}))
+    output = read_data(await run_tool(alice, "get_agent", {"agent": "scribe"}))
 
     [schema] = [skill["inputSchema"] for skill in output["skills"]]
     assert schema["type"] == "object"
@@ -511,7 +519,7 @@ async def test_wait_for_tasks_cancels_a_task_still_waiting_on_the_human_when_the
     alice = await launch_alice(relay)
     propose = ProposeSpy(alice, monkeypatch)
 
-    task_id = (await delegate_inbox(alice))["taskId"]
+    task_id = parse(await delegate_inbox(alice))["taskId"]
     output = asyncio.create_task(
         run_tool(alice, "wait_for_tasks", {"taskIds": [task_id]})
     )
@@ -526,7 +534,7 @@ async def test_wait_for_tasks_cancels_a_task_still_waiting_on_the_human_when_the
 
     again = await run_tool(alice, "wait_for_tasks", {"taskIds": [task_id]})
 
-    assert again.startswith(f'Error: No task "{task_id}" was delegated')
+    assert read_error(again).startswith(f'No task "{task_id}" was delegated')
 
 
 async def test_wait_for_tasks_reports_a_task_the_relay_canceled_for_its_limit_with_the_code() -> (
@@ -592,14 +600,15 @@ async def test_delegate_task_starts_tasks_without_waiting_and_wait_for_tasks_wai
     await launch("worker", network=relay, skills=[default_skill(perform)])
     alice = await launch("alice", network=relay)
 
-    async def delegate(task: str) -> dict[str, Any]:
+    async def delegate(task: str) -> str:
         call = {"agent": "worker", "task": task, "wait": False}
 
-        return parse(await run_tool(alice, "delegate_task", call))
+        return await run_tool(alice, "delegate_task", call)
 
-    quick = await delegate("Quick")
-    slow = await delegate("Slow")
-    broken = await delegate("Break")
+    started = await delegate("Quick")
+    quick = parse(started)
+    slow = parse(await delegate("Slow"))
+    broken = parse(await delegate("Break"))
     first = parse(
         await run_tool(
             alice,
@@ -623,7 +632,7 @@ async def test_delegate_task_starts_tasks_without_waiting_and_wait_for_tasks_wai
     again = await run_tool(alice, "wait_for_tasks", {"taskIds": [quick["taskId"]]})
 
     assert quick["status"] == "working"
-    assert "wait_for_tasks" in quick["instruction"]
+    assert "wait_for_tasks" in read_notes(started)[0]
     assert first == {
         "tasks": [
             {
@@ -645,7 +654,7 @@ async def test_delegate_task_starts_tasks_without_waiting_and_wait_for_tasks_wai
     )
     assert "Broke" in second["tasks"][1]["error"]
     assert len(second["tasks"]) == 2
-    assert again.startswith(f'Error: No task "{quick["taskId"]}" was delegated')
+    assert read_error(again).startswith(f'No task "{quick["taskId"]}" was delegated')
 
 
 async def test_wait_for_tasks_only_finds_the_tasks_delegated_while_working_on_the_same_task() -> (
@@ -681,7 +690,7 @@ async def test_wait_for_tasks_only_finds_the_tasks_delegated_while_working_on_th
     await (await alice.propose("planner", "Wait")).result()
 
     assert len(waited) == 1
-    assert waited[0].startswith("Error: No task")
+    assert read_error(waited[0]).startswith("No task")
     assert "was delegated without waiting" in waited[0]
 
 
@@ -709,7 +718,7 @@ async def test_delegate_task_forgets_the_oldest_of_over_50_ended_tasks_the_model
     oldest = await run_tool(alice, "wait_for_tasks", {"taskIds": [task_ids[0]]})
     newest = parse(await run_tool(alice, "wait_for_tasks", {"taskIds": [task_ids[50]]}))
 
-    assert oldest.startswith(f'Error: No task "{task_ids[0]}" was delegated')
+    assert read_error(oldest).startswith(f'No task "{task_ids[0]}" was delegated')
     assert newest["tasks"][0]["status"] == "completed"
 
 
@@ -762,7 +771,7 @@ async def test_delegate_task_leaves_tasks_it_doesnt_wait_for_unwatched_without_o
 
     assert started["status"] == "working"
     assert propose.options[0]["watch"] is None
-    assert grouped.startswith("Error: Pass on_watch_resolved to connect()")
+    assert read_error(grouped).startswith("Pass on_watch_resolved to connect()")
 
 
 async def test_delegate_task_cancels_the_delegated_task_when_the_current_task_is_canceled() -> (

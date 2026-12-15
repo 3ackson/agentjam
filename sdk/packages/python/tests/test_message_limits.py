@@ -11,7 +11,7 @@ from agentjam import (
     RateLimitedError,
 )
 from tests.helpers import FakeClock, default_skill, launch
-from tests.tools import run_tool
+from tests.tools import failed, run_tool
 
 HALF_HOUR = 30 * 60.0
 
@@ -146,4 +146,4 @@ async def test_send_message_tells_the_model_when_its_recipient_takes_no_more_mes
     await bob.send("alice", "Hi")
     output = await run_tool(bob, "send_message", {"agent": "alice", "text": "Hi"})
 
-    assert output == describe_limit("alice", 3600)
+    assert output == failed(describe_limit("alice", 3600))

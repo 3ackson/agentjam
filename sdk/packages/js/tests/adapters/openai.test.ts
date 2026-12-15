@@ -16,7 +16,13 @@ import {
   report,
   reportBase64,
 } from "../files.js";
-import { bodyText, connectAlice, openSkill, serve } from "../helpers.js";
+import {
+  bodyText,
+  connectAlice,
+  failed,
+  openSkill,
+  serve,
+} from "../helpers.js";
 
 const functionCall = (name: string, input: string) => ({
   type: "function_call" as const,
@@ -162,7 +168,10 @@ describe("openaiTools", () => {
     const output = await execute(functionCall("send_message", "{not json"));
 
     expect(output?.output).toEqual([
-      { type: "input_text", text: 'Error: "agent" must be a non-empty string' },
+      {
+        type: "input_text",
+        text: failed('"agent" must be a non-empty string'),
+      },
     ]);
   });
 

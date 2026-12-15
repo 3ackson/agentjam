@@ -8,7 +8,7 @@ import {
   serveRelay,
 } from "../src/index.js";
 import { failureError, failureOf } from "../src/relay/frames.js";
-import { aborted, launch, openSkill } from "./helpers.js";
+import { aborted, failed, launch, openSkill } from "./helpers.js";
 
 const hour = 60 * 60 * 1000;
 
@@ -167,7 +167,9 @@ describe("message limits", () => {
     await expect(
       sendMessage.execute({ agent: "bob", text: "2" }),
     ).resolves.toMatchObject({
-      text: 'Error: "bob" is taking no more messages from you right now; try again in 3600 seconds',
+      text: failed(
+        '"bob" is taking no more messages from you right now; try again in 3600 seconds',
+      ),
     });
   });
 

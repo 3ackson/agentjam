@@ -1,5 +1,4 @@
 import asyncio
-import json
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -25,6 +24,7 @@ from tests.helpers import (
     launch,
     with_run,
 )
+from tests.tools import failed, noted, read_data, read_notes
 
 HOUR = 60 * 60.0
 
@@ -96,7 +96,7 @@ async def call_tool(agent: Agent, name: str, input: object) -> str:
 
 
 async def call_json(agent: Agent, name: str, input: object) -> Any:
-    return json.loads(await call_tool(agent, name, input))
+    return read_data(await call_tool(agent, name, input))
 
 
 async def schedule_daily(agent: Agent) -> str:
@@ -120,12 +120,16 @@ async def test_schedule_task_schedules_a_cron_task_and_says_when_it_runs_next(
 ) -> None:
     _, requester = await connect_requester()
 
-    scheduled = await call_json(
+    output = await call_tool(
         requester,
         "schedule_task",
         {"agent": "reporter", "task": "Daily digest", "cron": "0 9 * * *"},
     )
+    scheduled = read_data(output)
 
+    assert read_notes(output) == [
+        "The agent accepted the schedule. Check on its runs with get_schedule, and stop it with end_schedule."
+    ]
     assert scheduled == {
         "scheduleId": scheduled["scheduleId"],
         "agent": "reporter",
@@ -134,7 +138,6 @@ async def test_schedule_task_schedules_a_cron_task_and_says_when_it_runs_next(
         "timeZone": "UTC",
         "nextRunAt": "2026-01-05T09:00:00.000Z",
         "runs": 0,
-        "instruction": "The agent accepted the schedule. Check on its runs with get_schedule, and stop it with end_schedule.",
     }
 
 
@@ -221,7 +224,7 @@ async def test_cancel_task_stops_a_run_of_a_schedule_thats_still_working(
     await flush()
     checked = await call_json(requester, "get_schedule", {"scheduleId": schedule_id})
 
-    assert canceled.startswith("Canceled task")
+    assert read_notes(canceled)[0].startswith("Canceled task")
     assert checked["status"] == "active"
     assert checked["running"] == []
     assert [run["status"] for run in checked["finished"]] == ["canceled"]
@@ -322,9 +325,8 @@ async def test_end_schedule_stops_a_schedule_from_running_again(
     await clock.advance(3 * DAY)
     checked = await call_json(requester, "get_schedule", {"scheduleId": schedule_id})
 
-    assert (
-        ended
-        == f'Ended schedule "{schedule_id}". A run already in progress still finishes.'
+    assert ended == noted(
+        f'Ended schedule "{schedule_id}". A run already in progress still finishes.'
     )
     assert executed == [f"{schedule_id}:1"]
     assert (checked["status"], checked["reason"], checked["runs"]) == (
@@ -358,7 +360,7 @@ async def test_end_schedule_ends_one_schedule_task_didnt_create_on_its_listed_ag
     await call_tool(requester, "end_schedule", {"scheduleId": schedule.id})
     await clock.advance(3 * DAY)
 
-    assert unknown == 'Error: You scheduled no task "s1"'
+    assert unknown == failed('You scheduled no task "s1"')
     assert executed == []
 
 
@@ -369,4 +371,4 @@ async def test_get_schedule_refuses_one_schedule_task_didnt_create_without_a_rel
 
     output = await call_tool(requester, "get_schedule", {"scheduleId": "s1"})
 
-    assert output == "Error: This relay doesn't keep schedules"
+    assert output == failed("This relay doesn't keep schedules")

@@ -14,7 +14,7 @@ from agentjam import (
 from agentjam._files import File
 from tests.files import chart, notes
 from tests.helpers import default_skill, launch
-from tests.tools import find_tool, parse, run_tool
+from tests.tools import failed, find_tool, parse, read_error, run_tool
 
 Work = Callable[[IncomingTask, Agent], Awaitable[str]]
 
@@ -176,8 +176,8 @@ async def test_refuses_files_the_current_task_never_received() -> None:
     task = await alice.propose("planner", "Plan")
     await task.result()
 
-    assert replies[0] == 'Error: The current task came with no file "missing"'
-    assert 'returned no file "missing" while you worked' in replies[1]
+    assert read_error(replies[0]) == 'The current task came with no file "missing"'
+    assert 'returned no file "missing" while you worked' in read_error(replies[1])
 
 
 async def test_refuses_attachments_outside_a_task() -> None:
@@ -196,7 +196,7 @@ async def test_refuses_attachments_outside_a_task() -> None:
         },
     )
 
-    assert output == "Error: No task is in progress, so there are no files to attach"
+    assert output == failed("No task is in progress, so there are no files to attach")
 
 
 async def test_schedule_task_attaches_files_to_every_run(

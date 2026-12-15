@@ -60,7 +60,7 @@ const createRunSkillTool = (
         signal,
       });
 
-      return JSON.stringify(await settleTask(task, shelf));
+      return { data: await settleTask(task, shelf) };
     },
   });
 };
@@ -79,7 +79,7 @@ const createScheduleTool = (task: IncomingTask) =>
         readScheduleOptions(input),
       );
 
-      return JSON.stringify(started);
+      return { data: started };
     },
   });
 

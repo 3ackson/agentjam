@@ -27,6 +27,7 @@ import type {
   TaskOutput,
 } from "../src/index.js";
 import { AgentExistsError, create, MemoryRelay } from "../src/index.js";
+import { renderToolText } from "../src/tools/shared.js";
 import type {
   ProfileSkill,
   RunnableSkill,
@@ -75,6 +76,44 @@ export const aborted = (signal: AbortSignal) =>
   new Promise<void>((resolve) =>
     signal.addEventListener("abort", () => resolve()),
   );
+
+const sectionOf = (text: string, name: string) =>
+  new RegExp(`<${name}>\\n# [^\\n]*\\n([\\s\\S]*?)\\n</${name}>`).exec(
+    text,
+  )?.[1];
+
+/** Reads a network tool's result back into the SDK's notes and the JSON data the network returned. */
+export const readToolText = (text: string) => {
+  const guidance = sectionOf(text, "guidance");
+  const data = sectionOf(text, "network_data");
+
+  return {
+    notes: guidance === undefined ? [] : guidance.split("\n"),
+    data: data === undefined ? undefined : (JSON.parse(data) as unknown),
+  };
+};
+
+/** The JSON data a network tool's result holds, as an object. */
+export const readToolData = (text: string) =>
+  readToolText(text).data as Record<string, unknown>;
+
+/** The SDK's one note in a network tool's result, such as what it delivered or why nothing happened. */
+export const readToolNote = (text: string) =>
+  readToolText(text).notes.join("\n");
+
+/** The error a network tool's result reports, or undefined if the call succeeded. */
+export const readToolError = (text: string) =>
+  (readToolText(text).data as { error?: string } | undefined)?.error;
+
+/** The text of a network tool's result that failed with `message`. */
+export const failed = (message: string) =>
+  renderToolText({
+    data: { error: message },
+    instructions: ["The call failed with the error in the data below."],
+  });
+
+/** The text of a network tool's result that holds only the SDK's `note`. */
+export const noted = (note: string) => renderToolText({ instructions: [note] });
 
 export const card = (name: string, skills: SkillCard[] = []): AgentCard => ({
   name,

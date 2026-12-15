@@ -29,7 +29,7 @@ from agentjam._adapters.shared import (
 from agentjam._files import File
 from agentjam._screening import Fit, Judge, ScreenRequest
 from agentjam._tools.inputs import ToolArguments
-from agentjam._tools.shared import NetworkTool, ToolResult
+from agentjam._tools.shared import NetworkTool, ToolOutput
 from agentjam._types import (
     Attachment,
     IncomingMessage,
@@ -321,15 +321,15 @@ def test_encodes_parts_as_data_urls() -> None:
 
 
 async def test_executes_a_tool_converting_the_files_it_received() -> None:
-    async def run(arguments: ToolArguments) -> ToolResult:
-        return ToolResult(text=f"Sent {arguments['name']}", files=[notes])
+    async def run(arguments: ToolArguments) -> ToolOutput:
+        return ToolOutput(instructions=[f"Sent {arguments['name']}"], files=[notes])
 
     tool = NetworkTool(name="send", description="Sends", input_schema={}, run=run)
 
     content = await execute_tool(tool, {"name": "notes"})
 
     assert content == ModelContent(
-        text="Sent notes",
+        text="<guidance>\n# From AgentJam\nSent notes\n</guidance>",
         files=[TextPart(text='File "notes.csv" (text/csv, 7 bytes):\na,b\n1,2')],
     )
 

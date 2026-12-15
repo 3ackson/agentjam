@@ -9,7 +9,15 @@ import type {
   Trigger,
 } from "../src/index.js";
 import { AgentJamError, MemoryRelay } from "../src/index.js";
-import { extendedRelay, launch, type LaunchOptions } from "./helpers.js";
+import {
+  extendedRelay,
+  failed,
+  launch,
+  type LaunchOptions,
+  noted,
+  readToolData,
+  readToolText,
+} from "./helpers.js";
 
 const hour = 60 * 60 * 1000;
 const day = 24 * hour;
@@ -19,8 +27,6 @@ const start = new Date("2026-01-05T08:00:00Z");
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 const report = (task: IncomingTask) => `Report ${task.id}`;
-
-const parse = (output: string) => JSON.parse(output) as Record<string, unknown>;
 
 const mailbox: Trigger = {
   description: "Fires for each new email",
@@ -84,7 +90,7 @@ const callTool = async (agent: Agent, name: string, input: unknown) => {
 };
 
 const scheduleDaily = async (agent: Agent) =>
-  parse(
+  readToolData(
     await callTool(agent, "schedule_task", {
       agent: "reporter",
       task: "Daily digest",
@@ -105,9 +111,14 @@ describe("schedule tools", () => {
   it("schedule_task schedules a cron task and says when it runs next", async () => {
     const { requester } = await setup();
 
-    const scheduled = await scheduleDaily(requester);
+    const output = await callTool(requester, "schedule_task", {
+      agent: "reporter",
+      task: "Daily digest",
+      cron: "0 9 * * *",
+      timeZone: "UTC",
+    });
 
-    expect(scheduled).toEqual({
+    expect(readToolData(output)).toEqual({
       scheduleId: expect.any(String),
       agent: "reporter",
       status: "active",
@@ -115,8 +126,10 @@ describe("schedule tools", () => {
       timeZone: "UTC",
       nextRunAt: "2026-01-05T09:00:00.000Z",
       runs: 0,
-      instruction: expect.stringContaining("get_schedule"),
     });
+    expect(readToolText(output).notes).toEqual([
+      expect.stringContaining("get_schedule"),
+    ]);
   });
 
   it("get_schedule returns each run that ended since the last check once, with its result", async () => {
@@ -124,10 +137,10 @@ describe("schedule tools", () => {
     const { scheduleId } = await scheduleDaily(requester);
 
     await vi.advanceTimersByTimeAsync(hour + day);
-    const first = parse(
+    const first = readToolData(
       await callTool(requester, "get_schedule", { scheduleId }),
     );
-    const second = parse(
+    const second = readToolData(
       await callTool(requester, "get_schedule", { scheduleId }),
     );
 
@@ -171,7 +184,7 @@ describe("schedule tools", () => {
     const { scheduleId } = await scheduleDaily(requester);
 
     await vi.advanceTimersByTimeAsync(hour + day);
-    const checked = parse(
+    const checked = readToolData(
       await callTool(requester, "get_schedule", { scheduleId }),
     );
     finish.resolve();
@@ -205,11 +218,13 @@ describe("schedule tools", () => {
     });
     await stopped.promise;
     await settle();
-    const checked = parse(
+    const checked = readToolData(
       await callTool(requester, "get_schedule", { scheduleId }),
     );
 
-    expect(canceled).toMatch(/^Canceled task/);
+    expect(readToolText(canceled).notes).toEqual([
+      expect.stringMatching(/^Canceled task/),
+    ]);
     expect(checked).toMatchObject({
       status: "active",
       running: [],
@@ -219,7 +234,7 @@ describe("schedule tools", () => {
 
   it("get_schedule keeps only the latest 20 unread runs", async () => {
     const { requester } = await setup();
-    const { scheduleId } = parse(
+    const { scheduleId } = readToolData(
       await callTool(requester, "schedule_task", {
         agent: "reporter",
         task: "Ping",
@@ -228,7 +243,7 @@ describe("schedule tools", () => {
     );
 
     await vi.advanceTimersByTimeAsync(25 * 60 * 1000);
-    const { runs, finished } = parse(
+    const { runs, finished } = readToolData(
       await callTool(requester, "get_schedule", { scheduleId }),
     ) as { runs: number; finished: { taskId: string }[] };
 
@@ -243,7 +258,7 @@ describe("schedule tools", () => {
 
   it("get_schedule describes the event that started each run of a trigger schedule", async () => {
     const { executor, requester } = await setup();
-    const scheduled = parse(
+    const scheduled = readToolData(
       await callTool(requester, "schedule_task", {
         agent: "reporter",
         task: "Triage my email",
@@ -259,7 +274,7 @@ describe("schedule tools", () => {
       eventKeys: ["mail:inbox"],
     });
     await settle();
-    const checked = parse(
+    const checked = readToolData(
       await callTool(requester, "get_schedule", {
         scheduleId: scheduled.scheduleId,
       }),
@@ -282,7 +297,9 @@ describe("schedule tools", () => {
     ]);
 
     await vi.advanceTimersByTimeAsync(hour);
-    const listed = parse(await callTool(requester, "list_schedules", {}));
+    const listed = readToolData(
+      await callTool(requester, "list_schedules", {}),
+    );
 
     expect(listed).toEqual({
       schedules: [
@@ -308,12 +325,14 @@ describe("schedule tools", () => {
       reason: "No longer needed",
     });
     await vi.advanceTimersByTimeAsync(3 * day);
-    const checked = parse(
+    const checked = readToolData(
       await callTool(requester, "get_schedule", { scheduleId }),
     );
 
     expect(ended).toBe(
-      `Ended schedule "${String(scheduleId)}". A run already in progress still finishes.`,
+      noted(
+        `Ended schedule "${String(scheduleId)}". A run already in progress still finishes.`,
+      ),
     );
     expect(executed).toEqual([`${String(scheduleId)}:1`]);
     expect(checked).toMatchObject({
@@ -347,7 +366,7 @@ describe("schedule tools", () => {
     await callTool(requester, "end_schedule", { scheduleId: schedule.id });
     await vi.advanceTimersByTimeAsync(3 * day);
 
-    expect(unknown).toBe('Error: You scheduled no task "s1"');
+    expect(unknown).toBe(failed('You scheduled no task "s1"'));
     expect(executed).toEqual([]);
   });
 
@@ -358,7 +377,7 @@ describe("schedule tools", () => {
     );
     const { requester } = await setup({}, { inspectSchedule });
 
-    const checked = parse(
+    const checked = readToolData(
       await callTool(requester, "get_schedule", { scheduleId: "s1" }),
     );
 
@@ -371,7 +390,7 @@ describe("schedule tools", () => {
 
     await expect(
       callTool(requester, "get_schedule", { scheduleId: "s1" }),
-    ).resolves.toBe("Error: This relay doesn't keep schedules");
+    ).resolves.toBe(failed("This relay doesn't keep schedules"));
   });
 
   it("list_runs lists a page of a schedule's runs", async () => {
@@ -393,7 +412,7 @@ describe("schedule tools", () => {
     );
     const { requester } = await setup({}, { listRuns });
 
-    const listed = parse(
+    const listed = readToolData(
       await callTool(requester, "list_runs", {
         scheduleId: "s1",
         cursor: "cursor-1",
@@ -418,7 +437,7 @@ describe("schedule tools", () => {
     );
     const { requester } = await setup({}, { updateFollowUp });
 
-    const replaced = parse(
+    const replaced = readToolData(
       await callTool(requester, "update_schedule", {
         scheduleId: "s1",
         then: {
@@ -467,7 +486,7 @@ describe("schedule tools", () => {
     );
     const { requester } = await setup({}, { inspectTask });
 
-    const found = parse(
+    const found = readToolData(
       await callTool(requester, "get_task", { taskId: "s1:1" }),
     );
 
@@ -502,7 +521,7 @@ describe("schedule tools", () => {
       },
     });
 
-    expect(output).toBe("Error: reporter declined");
+    expect(output).toBe(failed("reporter declined"));
     expect(schedule).toHaveBeenCalledWith("reporter", "Triage my email", {
       trigger: { name: "new-email", config: { folder: "inbox" } },
       skill: "triage",
@@ -553,7 +572,7 @@ describe("schedule tools", () => {
         task: "Digest",
         ...input,
       }),
-    ).resolves.toBe(`Error: ${error}`);
+    ).resolves.toBe(failed(error));
   });
 
   it("schedule_task takes its budget and follow-up as strict nested objects", async () => {

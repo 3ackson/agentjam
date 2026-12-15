@@ -1,5 +1,3 @@
-import json
-
 import pytest
 from pydantic import ValidationError
 
@@ -16,7 +14,7 @@ from agentjam import (
 )
 from agentjam._protocol import TaskView
 from tests.helpers import join, launch
-from tests.tools import run_tool
+from tests.tools import read_data, run_tool
 
 RATE = PriceRate(item="Page scraped", unit="page", cents=0.4)
 
@@ -183,7 +181,7 @@ async def test_find_agents_lists_a_card_whose_price_shape_the_sdk_doesnt_know() 
 
     output = await run_tool(alice, "find_agents", {"skill": "scrape"})
 
-    assert json.loads(output)[0]["skills"] == [
+    assert read_data(output)[0]["skills"] == [
         {"name": "scrape", "summary": "Scrapes a site"}
     ]
 

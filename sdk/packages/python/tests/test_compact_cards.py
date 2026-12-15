@@ -1,5 +1,3 @@
-import json
-
 from pydantic import BaseModel
 
 from agentjam import (
@@ -12,7 +10,7 @@ from agentjam import (
 )
 from tests.helpers import launch
 from tests.test_profile import construct_connection
-from tests.tools import run_tool
+from tests.tools import noted, read_data, run_tool
 
 PRICE = FlatPrice(amount_cents=25, currency="usd")
 
@@ -63,7 +61,7 @@ async def test_find_agents_lists_compact_cards_with_the_default_skill_under_open
     )
     alice = await launch("alice", network=relay)
 
-    output = json.loads(await run_tool(alice, "find_agents", {}))
+    output = read_data(await run_tool(alice, "find_agents", {}))
 
     assert output == [
         {
@@ -100,7 +98,7 @@ async def test_find_agents_leaves_open_out_for_an_agent_without_a_default_skill(
     await launch("translator", network=relay, skills=[TRANSLATE])
     alice = await launch("alice", network=relay)
 
-    [found] = json.loads(await run_tool(alice, "find_agents", {}))
+    [found] = read_data(await run_tool(alice, "find_agents", {}))
 
     assert "open" not in found
 
@@ -111,7 +109,7 @@ async def test_get_agent_returns_the_full_card_of_one_agent() -> None:
     await launch("helpers", network=relay, skills=[TRANSLATE])
     alice = await launch("alice", network=relay)
 
-    output = json.loads(await run_tool(alice, "get_agent", {"agent": "helper"}))
+    output = read_data(await run_tool(alice, "get_agent", {"agent": "helper"}))
 
     assert output == helper.card.to_wire()
 
@@ -121,7 +119,7 @@ async def test_get_agent_says_when_no_agent_has_the_name() -> None:
 
     output = await run_tool(alice, "get_agent", {"agent": "nobody"})
 
-    assert output == 'No agent named "nobody" is on the network.'
+    assert output == noted('No agent named "nobody" is on the network.')
 
 
 async def test_find_matches_an_agent_by_its_exact_name() -> None:
