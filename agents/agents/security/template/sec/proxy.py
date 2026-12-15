@@ -10,6 +10,7 @@ import json
 import time
 
 from mitmproxy import ctx, http
+from mitmproxy.net.http import url as urls
 
 import policy as rules
 import tlsprobe
@@ -18,21 +19,6 @@ DECISION = "sec_decision"
 KILLED = "refused by the assessment proxy"
 PROBE_HOST = "sec.proxy"
 PROBE_PATH = "/tls"
-
-
-def described(flow):
-    """What the policy and the audit trail need of a request: where it is really going, not where it says."""
-
-    request = flow.request
-
-    return {
-        "method": request.method,
-        "scheme": request.scheme,
-        "host": request.host,
-        "port": request.port,
-        "hostHeader": request.host_header,
-        "url": request.url,
-    }
 
 
 def refused(reason):
@@ -58,10 +44,34 @@ class ScopeGuard:
         self.limits = rules.new_limits()
         self.sequence = 0
         self.tls = None
+        # Invariant: maps a client connection to the host its CONNECT named, only for tunnels `http_connect` let open.
+        self.tunnels = {}
         self.audit = open(ctx.options.sec_audit, "a", buffering=1, encoding="utf-8")
 
     def done(self):
         self.audit.close()
+
+    def client_disconnected(self, client):
+        self.tunnels.pop(client.id, None)
+
+    def described(self, flow):
+        """What the policy and the audit trail need of a request: where it is really going, not where it says.
+
+        WARNING: mitmproxy reads the host of a request inside a tunnel from the address its connection was
+        made to, which `server_connect` set to the pinned address, so such a request takes its tunnel's host.
+        """
+
+        request = flow.request
+        host = self.tunnels.get(flow.client_conn.id, request.host)
+
+        return {
+            "method": request.method,
+            "scheme": request.scheme,
+            "host": host,
+            "port": request.port,
+            "hostHeader": request.host_header,
+            "url": urls.unparse(request.scheme, host, request.port, request.path),
+        }
 
     def record(self, request, decision, outcome=None):
         self.sequence += 1
@@ -82,9 +92,12 @@ class ScopeGuard:
 
         if not rules.tunnel_in_scope(self.policy, host, port):
             self.refuse(flow, {"method": "CONNECT", "url": f"{host}:{port}"}, "scope")
+            return
+
+        self.tunnels[flow.client_conn.id] = rules.normalized_host(host)
 
     async def request(self, flow):
-        request = described(flow)
+        request = self.described(flow)
 
         if (request["host"], flow.request.path) == (PROBE_HOST, PROBE_PATH):
             await self.probe(flow, request)
@@ -131,7 +144,7 @@ class ScopeGuard:
         size = len(response.raw_content) if response.raw_content is not None else None
         elapsed = round((time.time() - flow.request.timestamp_start) * 1000)
 
-        self.record(described(flow), decision, {"status": response.status_code, "bytes": size, "ms": elapsed})
+        self.record(self.described(flow), decision, {"status": response.status_code, "bytes": size, "ms": elapsed})
 
     def error(self, flow):
         """Audits a request that was let through and got no answer.
@@ -148,9 +161,9 @@ class ScopeGuard:
         reason = killed_reason(flow)
 
         if reason is None:
-            self.record(described(flow), decision, {"error": flow.error.msg if flow.error else "connection ended"})
+            self.record(self.described(flow), decision, {"error": flow.error.msg if flow.error else "connection ended"})
         else:
-            self.record(described(flow), refused(reason))
+            self.record(self.described(flow), refused(reason))
 
     def tcp_start(self, flow):
         host, port = flow.server_conn.address or ("", 0)

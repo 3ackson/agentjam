@@ -1,10 +1,8 @@
 """Probes a TLS server on 127.0.0.1 that presents a self-signed certificate made for the test."""
 
-import pathlib
 import shutil
 import socket
 import ssl
-import subprocess
 import tempfile
 import threading
 import unittest
@@ -18,18 +16,7 @@ class TlsServer:
     """A server on 127.0.0.1 that completes TLS handshakes from 1.2 up and then hangs up."""
 
     def __init__(self, folder):
-        self.certificate = str(pathlib.Path(folder) / "cert.pem")
-        key = str(pathlib.Path(folder) / "key.pem")
-
-        subprocess.run(
-            [
-                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
-                "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", self.certificate,
-            ],
-            check=True,
-            capture_output=True,
-        )
-
+        self.certificate, key = support.self_signed_certificate(folder, "localhost")
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
         self.context.load_cert_chain(self.certificate, key)

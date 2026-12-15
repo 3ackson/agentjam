@@ -8,6 +8,8 @@ import http.server
 import json
 import pathlib
 import socket
+import ssl
+import subprocess
 import sys
 import threading
 
@@ -44,13 +46,31 @@ def free_port():
         return listener.getsockname()[1]
 
 
+def self_signed_certificate(folder, name):
+    """Makes a certificate and key for one name, signed by nothing, and returns their paths."""
+
+    certificate, key = str(pathlib.Path(folder) / "cert.pem"), str(pathlib.Path(folder) / "key.pem")
+
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN={name}",
+            "-addext", f"subjectAltName=DNS:{name}", "-keyout", key, "-out", certificate,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    return certificate, key
+
+
 class Website:
     """A website on 127.0.0.1 that answers from a table of pages and remembers every request it got.
 
     `pages` maps a path to (status, headers, body). `headers` is a list of pairs, so one name can repeat.
+    With `tls`, a certificate and key's paths, it's served over HTTPS.
     """
 
-    def __init__(self, pages):
+    def __init__(self, pages, tls=None):
         self.pages = pages
         self.requests = []
         website = self
@@ -84,6 +104,13 @@ class Website:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self.origin = f"http://127.0.0.1:{self.port}"
+
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*tls)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+            self.origin = f"https://127.0.0.1:{self.port}"
+
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def page(self, method, path, headers):

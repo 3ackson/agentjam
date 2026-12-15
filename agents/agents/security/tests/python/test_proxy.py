@@ -9,7 +9,9 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -34,12 +36,14 @@ PAGES = {
 class Proxy:
     """One mitmdump process running the addon for a policy, with the audit trail it writes."""
 
-    def __init__(self, policy, allow_local=True):
+    def __init__(self, policy, allow_local=True, upstream_authority=None):
         self.directory = tempfile.TemporaryDirectory()
         folder = pathlib.Path(self.directory.name)
         self.audit = folder / "traffic.jsonl"
+        self.authority = folder / "conf" / "mitmproxy-ca-cert.pem"
         self.port = support.free_port()
         (folder / "policy.json").write_text(json.dumps(policy), encoding="utf-8")
+        trust = ["--set", f"ssl_verify_upstream_trusted_ca={upstream_authority}"] if upstream_authority else []
 
         self.process = subprocess.Popen(
             [
@@ -50,6 +54,7 @@ class Proxy:
                 "--set", f"sec_audit={self.audit}",
                 "--set", f"sec_allow_local={'true' if allow_local else 'false'}",
                 "--set", f"confdir={folder / 'conf'}",
+                *trust,
             ],
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             stdout=subprocess.PIPE,
@@ -73,7 +78,13 @@ class Proxy:
     def send(self, method, url, headers=None, body=None):
         """Sends one request through the proxy, returning its status, headers and body."""
 
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{self.port}"}))
+        proxy = f"http://127.0.0.1:{self.port}"
+
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=self.authority)),
+        )
+
         asked = urllib.request.Request(url, method=method, headers=headers or {}, data=body)
 
         try:
@@ -266,6 +277,24 @@ class TheProxyPinnedToAnAddress(unittest.TestCase):
 
         self.assertEqual(status, 502)
         self.assertEqual(target.requests, [])
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl isn't installed")
+    def test_forwards_a_request_tunneled_to_the_name_it_pinned(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        certificate = support.self_signed_certificate(folder.name, "shop.invalid")
+        target = support.Website(PAGES, tls=certificate)
+        origin = f"https://shop.invalid:{target.port}"
+        scope = {"origin": origin, "scheme": "https", "host": "shop.invalid", "hostKind": "name"}
+        proxy = Proxy(support.local_policy(target.port, **scope), upstream_authority=certificate[0])
+        self.addCleanup(target.close)
+        self.addCleanup(proxy.close)
+
+        status, _, body = proxy.send("GET", f"{origin}/account")
+
+        self.assertEqual((status, body), (200, "private"))
+        self.assertEqual(target.seen("GET")[0]["headers"]["Host"], f"shop.invalid:{target.port}")
+        self.assertEqual([(line["url"], line["decision"]) for line in proxy.lines()], [(f"{origin}/account", "forwarded")])
 
 
 @unittest.skipUnless(HAS_MITMPROXY, "mitmproxy isn't installed")
