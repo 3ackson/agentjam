@@ -7,10 +7,12 @@ import {
   LEASES_SEEDED_KEY,
   WATCH_CACHE_TTL_SECONDS,
 } from "./constants.js";
-import { EmailClaimModel, MailboxWatchModel } from "./models.js";
+import {
+  DraftClaimModel,
+  EmailClaimModel,
+  MailboxWatchModel,
+} from "./models.js";
 import type {
-  AutoDraftRule,
-  AutoDraftRuleChanges,
   EmailClaim,
   EventSubscription,
   Mailbox,
@@ -104,10 +106,10 @@ const cache = (snapshot: WatchSnapshot) =>
 const evict = (id: string) => toRedis(() => redis.del(watchKey(id)));
 
 /**
- * Looks up and updates mailbox watches and their leases. MongoDB is the source of truth for rules,
- * subscriptions, ownership, fencing tokens and lease expiries. Redis mirrors watches for fenced reads and lease
- * expiries in a sorted set, so expired leases are found with one range query. Reads go to Redis
- * first and fall back to MongoDB when Redis is unreachable or disagrees.
+ * Looks up and updates mailbox watches and their leases. MongoDB is the source of truth for subscriptions,
+ * ownership, fencing tokens and lease expiries. Redis mirrors watches for fenced reads and lease expiries in a
+ * sorted set, so expired leases are found with one range query. Reads go to Redis first and fall back to
+ * MongoDB when Redis is unreachable or disagrees.
  */
 class Commands {
   public async findFenced(id: string, fencingToken: number) {
@@ -144,24 +146,6 @@ class Commands {
     return stored === null ? undefined : toSnapshot(stored);
   }
 
-  public async addRule(
-    mailbox: Mailbox,
-    ownAddresses: string[],
-    rule: AutoDraftRule,
-  ) {
-    const stored = await MailboxWatchModel.findOneAndUpdate(
-      mailbox,
-      {
-        $set: { ownAddresses },
-        $push: { rules: rule },
-        $setOnInsert: { ...newWatchFields(), subscriptions: [] },
-      },
-      { upsert: true, returnDocument: "after" },
-    ).lean<WatchDocument>();
-
-    return this.refreshAdded(stored);
-  }
-
   public async addSubscription(
     mailbox: Mailbox,
     ownAddresses: string[],
@@ -176,7 +160,7 @@ class Commands {
         {
           $set: { ownAddresses },
           $push: { subscriptions: subscription },
-          $setOnInsert: { ...newWatchFields(), rules: [] },
+          $setOnInsert: newWatchFields(),
         },
         { upsert: true, returnDocument: "after" },
       ).lean<WatchDocument>();
@@ -199,58 +183,8 @@ class Commands {
       : this.addSubscription(mailbox, ownAddresses, subscription);
   }
 
-  public async updateRule(
-    mailbox: Mailbox,
-    principal: string,
-    ruleId: string,
-    changes: AutoDraftRuleChanges,
-  ) {
-    const stored = await MailboxWatchModel.findOneAndUpdate(
-      { ...mailbox, rules: { $elemMatch: { ruleId, principal } } },
-      {
-        $set: Object.fromEntries(
-          Object.entries(changes)
-            .filter(([, value]) => value !== undefined)
-            .map(([field, value]) => [`rules.$.${field}`, value]),
-        ),
-      },
-      { returnDocument: "after" },
-    ).lean<WatchDocument>();
-
-    if (stored === null) {
-      return undefined;
-    }
-
-    const snapshot = toSnapshot(stored);
-
-    await evict(snapshot.id);
-
-    return snapshot;
-  }
-
-  public async removeRules(
-    mailbox: Mailbox,
-    principal: string,
-    ruleId?: string,
-  ) {
-    const watch = await this.pull(mailbox, {
-      rules: { principal, ...(ruleId === undefined ? {} : { ruleId }) },
-    });
-
-    return watch?.rules;
-  }
-
-  public async removePrincipalFenced(
-    id: string,
-    fencingToken: number,
-    principal: string,
-  ) {
-    const watch = await this.pull(
-      { _id: id, fencingToken },
-      { rules: { principal }, subscriptions: { principal } },
-    );
-
-    return watch !== undefined && isWatching(watch) ? watch : undefined;
+  public removeSubscription(mailbox: Mailbox, scheduleId: string) {
+    return this.pull(mailbox, { subscriptions: { scheduleId } });
   }
 
   public async removeSubscriptionFenced(
@@ -419,7 +353,6 @@ class Commands {
     if (!isWatching(snapshot)) {
       await MailboxWatchModel.deleteOne({
         _id: snapshot.id,
-        "rules.0": { $exists: false },
         "subscriptions.0": { $exists: false },
       });
 
@@ -562,3 +495,29 @@ class Claims {
 }
 
 export const ClaimCommands = new Claims();
+
+/**
+ * Records which emails a reply is being drafted for, so the schedules that match the same email draft it only
+ * once between them. A claim expires a week after it's made.
+ */
+class DraftClaims {
+  public async claim(draftKey: string) {
+    try {
+      await DraftClaimModel.create({ draftKey });
+
+      return true;
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) {
+        throw error;
+      }
+
+      return false;
+    }
+  }
+
+  public async release(draftKey: string) {
+    await DraftClaimModel.deleteOne({ draftKey });
+  }
+}
+
+export const DraftClaimCommands = new DraftClaims();

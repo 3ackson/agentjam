@@ -1,14 +1,18 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { AssistantServices } from "../../assistant/services.js";
-import { accountInputSchema } from "../../auth/types.js";
-import { emailConnection } from "../../connections/constants.js";
-import { AUTO_DRAFT_REPLIES_SKILL } from "../constants.js";
-import { defineSkill } from "../types.js";
+import { AutoDraftServices } from "../../autoDraft/services.js";
 import {
-  accountChoice,
-  autoDraftRuleGuidelines,
-  constructMailPrice,
-} from "../utils.js";
+  autoDraftInputSchema,
+  autoDraftOutputSchema,
+} from "../../autoDraft/types.js";
+import { emailConnection } from "../../connections/constants.js";
+import { EMAIL_RECEIVED_TRIGGER_NAME } from "../../events/constants.js";
+import { EventServices } from "../../events/services.js";
+import {
+  AUTO_DRAFT_REPLIES_SKILL,
+  DEFAULT_AUTO_DRAFT_MODEL,
+} from "../constants.js";
+import { defineSkill } from "../types.js";
+import { accountChoice, constructMailPrice } from "../utils.js";
 
 const description = () => {
   const renderer = new MarkdownPromptRenderer();
@@ -17,12 +21,38 @@ const description = () => {
     skillSection
       .subsection("Description", (subsection) => {
         subsection.text(
-          "Automatically drafts replies to new emails that match your descriptions, following your " +
-            "instructions for each. Can also list, change, or remove auto-draft rules",
+          "Drafts a reply to each new email in your inbox that matches the filter you describe, following " +
+            "your instructions for writing it. Replies are saved as drafts for you to review, never sent.",
+        );
+      })
+      .subsection("Scheduling", (subsection) => {
+        subsection.unorderedList(
+          "Propose it as a trigger schedule, never as a one-off task",
+          (rules) => {
+            rules
+              .bullet(
+                `Set trigger {"name":"${EMAIL_RECEIVED_TRIGGER_NAME}","config":{}}`,
+              )
+              .bullet(
+                "Each email that reaches the inbox after the schedule starts begins one run, which handles " +
+                  "just that email, except emails sent from the mailbox's own addresses",
+              )
+              .bullet(
+                "An email gets at most one draft, from whichever matching schedule drafts first",
+              );
+          },
         );
       })
       .subsection("Account", (subsection) => {
         subsection.text(accountChoice());
+      })
+      .subsection("Result", (subsection) => {
+        subsection.text(
+          "Each run's result says whether it drafted a reply. Its structured output is " +
+            '{"messageId","status"}, where status is "drafted", "alreadyDrafted" when the email already had ' +
+            'a drafted reply, "notMatching" when the email doesn\'t match the filter, or "missing" when the ' +
+            "email left the mailbox first.",
+        );
       });
   });
 
@@ -32,19 +62,14 @@ const description = () => {
 export const autoDraftReplies = defineSkill({
   name: AUTO_DRAFT_REPLIES_SKILL,
   description: description(),
-  input: accountInputSchema.default({}),
+  input: autoDraftInputSchema,
+  output: autoDraftOutputSchema,
   connections: [emailConnection],
-  price: constructMailPrice({ low: 1, high: 20 }),
-  perform: (task, context) =>
-    AssistantServices.run(context, task, {
-      description: description(),
-      toolNames: [
-        "listAutoDraftRules",
-        "addAutoDraftRule",
-        "updateAutoDraftRule",
-        "removeAutoDraftRule",
-        "disableAutoDrafts",
-      ],
-      guidelines: autoDraftRuleGuidelines(),
-    }),
+  price: constructMailPrice({ low: 0, high: 5 }, DEFAULT_AUTO_DRAFT_MODEL),
+  runsAs: ["trigger"],
+  triggers: {
+    [EMAIL_RECEIVED_TRIGGER_NAME]: EventServices.emailReceivedTrigger(),
+  },
+  perform: (task, { autoDraftModel }) =>
+    AutoDraftServices.draftReply(task, autoDraftModel),
 });

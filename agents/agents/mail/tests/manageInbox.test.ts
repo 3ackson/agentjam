@@ -58,7 +58,7 @@ const connectMail = async (model: MockLanguageModelV4) => {
   });
 
   mail = await mailHandle.connect({
-    ...AgentServices.connection(model),
+    ...AgentServices.connection({ model, autoDraftModel: model }),
     onTaskStarted: (task: IncomingTask) => {
       const incrementCost = task.incrementCost.bind(task);
 

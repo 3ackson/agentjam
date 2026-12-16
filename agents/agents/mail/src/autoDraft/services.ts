@@ -1,24 +1,86 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
+import { computeUsageCostCents } from "@agentjam/lib-costs";
+import type { IncomingTask } from "@agentjam/sdk";
 import { openai } from "@ai-sdk/openai";
 import {
   experimental_decide as decide,
   generateText,
   type LanguageModel,
 } from "ai";
-import { DECISION_MODEL } from "../agent/constants.js";
+import {
+  AUTO_DRAFT_REPLIES_SKILL,
+  DECISION_MODEL,
+} from "../agent/constants.js";
+import { decisionUsage } from "../categorize/utils.js";
+import { emailConnection } from "../connections/constants.js";
+import type { EmailEventData } from "../events/types.js";
 import { GuideServices } from "../guides/services.js";
-import { REPLY_PROBABILITY_THRESHOLD } from "./constants.js";
-import type { IncomingEmail } from "./types.js";
+import { createMailAdapter, createMailboxSource } from "../mail/commands.js";
+import { isMessageId } from "../mail/utils.js";
+import { DraftClaimCommands } from "./commands.js";
+import {
+  MAX_EMAIL_CHARACTERS,
+  REPLY_PROBABILITY_THRESHOLD,
+} from "./constants.js";
+import {
+  autoDraftOutputSchema,
+  type AutoDraftStatus,
+  type AutoDraftTask,
+  type DraftRequest,
+  type IncomingEmail,
+  type MailboxSource,
+} from "./types.js";
+import {
+  describeDrafting,
+  draftMessageId,
+  parseIncomingEmail,
+} from "./utils.js";
+
+type BilledTask = Pick<IncomingTask, "incrementCost">;
 
 class Services {
+  private readonly autoDraftSkill = {
+    name: AUTO_DRAFT_REPLIES_SKILL,
+    output: autoDraftOutputSchema,
+  };
+
+  public async draftReply(task: AutoDraftTask, model: LanguageModel) {
+    const { filter, instructions } = task.input;
+    const email = task.event.data;
+
+    const isMatching = await task.step(
+      "Checking the email against the rule",
+      () => this.shouldDraftReply(task, email, filter),
+      { done: "Checked the email against the rule" },
+    );
+
+    const status = isMatching
+      ? await this.draftOnce(task, model, email, instructions)
+      : "notMatching";
+
+    await task.setOutput(this.autoDraftSkill, {
+      messageId: email.messageId,
+      status,
+    });
+
+    return describeDrafting(status);
+  }
+
   /**
    * Decides with OpenAI's Decisions API whether an email matches the user's description of emails to reply to.
    *
+   * Postcondition: the decision has been billed to the task.
+   *
+   * @param task The task the decision is billed to.
    * @param email The email to judge.
    * @param filter The user's description of emails that should get a drafted reply.
    * @return Whether to draft a reply.
    */
-  public async shouldDraftReply(email: IncomingEmail, filter: string) {
+  public async shouldDraftReply(
+    task: BilledTask,
+    email: EmailEventData,
+    filter: string,
+  ) {
     const instructionsRenderer = new MarkdownPromptRenderer();
 
     instructionsRenderer.section("decision", (decisionSection) => {
@@ -34,9 +96,13 @@ class Services {
       });
     });
 
-    const { answers } = await decide({
+    const { answers, usage } = await decide({
       model: openai.decisionModel(DECISION_MODEL),
-      state: { from: email.from, subject: email.subject, body: email.text },
+      state: {
+        from: email.from,
+        subject: email.subject,
+        body: email.bodyText.slice(0, MAX_EMAIL_CHARACTERS),
+      },
       questions: {
         shouldReply: {
           type: "boolean",
@@ -49,18 +115,26 @@ class Services {
       },
     });
 
+    task.incrementCost(
+      computeUsageCostCents(DECISION_MODEL, decisionUsage(usage)),
+    );
+
     return answers.shouldReply.probability >= REPLY_PROBABILITY_THRESHOLD;
   }
 
   /**
    * Writes the body of a reply to an email, following the user's drafting instructions.
    *
-   * @param model The model that writes the reply, which the operator sets with `AUTO_DRAFT_MODEL`.
+   * Postcondition: writing the reply has been billed to the task.
+   *
+   * @param task The task writing the reply is billed to.
+   * @param model The model that writes the reply.
    * @param email The email to reply to.
    * @param instructions The user's instructions for how to write replies.
    * @return The reply's plain text body.
    */
   public async writeReply(
+    task: BilledTask,
     model: LanguageModel,
     email: IncomingEmail,
     instructions: string,
@@ -117,13 +191,87 @@ class Services {
       });
     });
 
-    const { text } = await generateText({
+    const { text, usage } = await generateText({
       model,
       instructions: systemPromptRenderer.render(),
       messages: [{ role: "user", content: promptRenderer.render() }],
     });
 
+    task.incrementCost(computeUsageCostCents(model, usage));
+
     return text;
+  }
+
+  private draftOnce(
+    task: AutoDraftTask,
+    model: LanguageModel,
+    { messageId }: EmailEventData,
+    instructions: string,
+  ) {
+    return task.step(
+      "Drafting a reply",
+      async (update): Promise<AutoDraftStatus> => {
+        const { mailbox, source } = await this.openMailbox(task);
+        const id = await this.findEmail(source, messageId);
+
+        if (id === undefined) {
+          await update.complete(
+            "The email is no longer in the mailbox, so no reply was drafted",
+          );
+
+          return "missing";
+        }
+
+        const draftKey = draftMessageId(mailbox, messageId);
+
+        const isDrafted =
+          (await DraftClaimCommands.claim(draftKey)) &&
+          (await this.saveDraft(task, model, source, {
+            draftKey,
+            id,
+            instructions,
+          }));
+
+        if (!isDrafted) {
+          await update.complete("The email already had a drafted reply");
+        }
+
+        return isDrafted ? "drafted" : "alreadyDrafted";
+      },
+      { done: "Drafted a reply" },
+    );
+  }
+
+  private async openMailbox(task: AutoDraftTask) {
+    const { option, token } = await task.credentials(emailConnection);
+    const adapter = createMailAdapter(option, token);
+    const { primary } = await adapter.getAccountAddresses();
+    const mailbox = { provider: option, emailAddress: primary };
+
+    return { mailbox, source: createMailboxSource(mailbox, token) };
+  }
+
+  private async findEmail(source: MailboxSource, eventId: string) {
+    return isMessageId(eventId) ? source.findByMessageId(eventId) : eventId;
+  }
+
+  private async saveDraft(
+    task: AutoDraftTask,
+    model: LanguageModel,
+    source: MailboxSource,
+    { draftKey, id, instructions }: DraftRequest,
+  ) {
+    try {
+      const email = await parseIncomingEmail(await source.fetchRaw(id));
+
+      return await source.createDraftOnce(draftKey, { id, email }, () =>
+        this.writeReply(task, model, email, instructions),
+      );
+    } catch (error) {
+      await DraftClaimCommands.release(draftKey);
+
+      throw error;
+    }
   }
 }
 

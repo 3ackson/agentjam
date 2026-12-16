@@ -1,14 +1,22 @@
 import { useMemoryMongo } from "@agentjam/lib-testing";
-import type {
-  DispatchedEvent,
-  IncomingTask,
-  TriggerContext,
-  TriggerSchedule,
+import {
+  AgentJamError,
+  type Agent,
+  type DispatchedEvent,
+  type IncomingTask,
+  type StartedSchedule,
+  type TriggerContext,
+  type TriggerSchedule,
 } from "@agentjam/sdk";
-import { MockLanguageModelV4 } from "ai/test";
+import type { Tool } from "ai";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  AUTO_DRAFT_REPLIES_SKILL,
+  CATEGORIZE_EMAILS_SKILL,
+} from "../src/agent/constants.js";
 import { autoDraftTools } from "../src/assistant/tools/autoDraft.js";
+import type { AutoDraftToolName } from "../src/assistant/types.js";
 import { ClaimCommands, WatchCommands } from "../src/autoDraft/commands.js";
 import { RESYNC_SLACK_MS } from "../src/autoDraft/constants.js";
 import { EmailClaimModel, MailboxWatchModel } from "../src/autoDraft/models.js";
@@ -18,7 +26,6 @@ import type {
   Mailbox,
   WatchSnapshot,
 } from "../src/autoDraft/types.js";
-import { draftMessageId } from "../src/autoDraft/utils.js";
 import { MailboxWatcher } from "../src/autoDraft/watcher.js";
 import { database } from "../src/database/models.js";
 import { EventServices } from "../src/events/services.js";
@@ -35,13 +42,6 @@ import {
   releasedHolders,
 } from "./fakes.js";
 
-const mocks = vi.hoisted(() => ({
-  writeReply: vi.fn(
-    async (_model: unknown, _email: unknown, _instructions: string) =>
-      "Thanks, I'll take a look.",
-  ),
-}));
-
 vi.mock("ioredis", async () => ({
   Redis: (await import("./fakes.js")).OfflineRedis,
 }));
@@ -53,13 +53,6 @@ vi.mock("../src/connections/constants.js", async () => ({
 vi.mock("../src/autoDraft/constants.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   WATCH_POLL_INTERVAL_MS: 10,
-}));
-
-vi.mock("../src/autoDraft/services.js", () => ({
-  AutoDraftServices: {
-    shouldDraftReply: async () => true,
-    writeReply: mocks.writeReply,
-  },
 }));
 
 vi.mock("../src/mail/commands.js", async () => {
@@ -86,10 +79,6 @@ const BUG_REPORT = {
 };
 
 const RULE: AutoDraftRule = {
-  ruleId: "rule-1",
-  principal: "human@example.com",
-  requester: "agentjam-chat",
-  grantId: "auto-draft:human@example.com:gmail:me@example.com",
   filter: "Bug reports",
   instructions: "Thank them and say we're looking into it",
 };
@@ -103,12 +92,11 @@ const subscription = (
   principal,
   requester: "agentjam-chat",
   since,
+  skill: CATEGORIZE_EMAILS_SKILL,
 });
 
 let dispatched: DispatchedEvent[];
 let watchers: MailboxWatcher[];
-
-const replyModel = new MockLanguageModelV4({ modelId: "gpt-6-luna" });
 
 const dispatch = async (event: DispatchedEvent) => {
   dispatched.push(event);
@@ -117,7 +105,7 @@ const dispatch = async (event: DispatchedEvent) => {
 const startWatcher = async (watch: WatchSnapshot) => {
   const claimed = await WatchCommands.claim(watch, "instance-1");
   const onEnd = vi.fn();
-  const watcher = new MailboxWatcher(claimed!, dispatch, replyModel, onEnd);
+  const watcher = new MailboxWatcher(claimed!, dispatch, onEnd);
 
   watchers.push(watcher);
   watcher.start();
@@ -163,7 +151,6 @@ beforeEach(async () => {
   mailbox.reset();
   releasedHolders.clear();
   awaitingHolders.clear();
-  mocks.writeReply.mockClear();
   dispatched = [];
   watchers = [];
 });
@@ -222,23 +209,6 @@ describe("MailboxWatcher events", () => {
       id: email.id,
       data: { messageId: email.id },
     });
-  });
-
-  it("still drafts replies for auto-draft rules on a watch that also serves schedules", async () => {
-    await WatchCommands.addRule(MAILBOX, [OWN_ADDRESS], RULE);
-
-    const watch = await subscribe("schedule-a");
-
-    await startWatcher(watch);
-    await mailbox.deliver(BUG_REPORT);
-
-    await vi.waitFor(() => expect(mailbox.drafts.size).toBe(1));
-
-    expect(dispatched).toHaveLength(1);
-
-    expect([...mailbox.drafts.values()][0]?.toString()).toContain(
-      `In-Reply-To: ${BUG_REPORT.messageId}`,
-    );
   });
 
   it("dispatches nothing once another instance claimed the watch", async () => {
@@ -500,24 +470,8 @@ describe("MailboxWatcher cursors", () => {
 });
 
 describe("MailboxWatcher revocation", () => {
-  it("removes a principal's rules and subscriptions once they revoke access, ending a watch with nothing left", async () => {
-    await WatchCommands.addRule(MAILBOX, [OWN_ADDRESS], RULE);
-
-    const watch = await subscribe("schedule-a");
-
-    releasedHolders.add(
-      holderKey({ requester: RULE.requester, id: RULE.grantId }),
-    );
-
-    const { onEnd } = await startWatcher(watch);
-
-    await vi.waitFor(() => expect(onEnd).toHaveBeenCalled());
-
-    expect(await storedWatch()).toBeUndefined();
-  });
-
-  it("keeps watching with another principal's grant after one revokes access", async () => {
-    await WatchCommands.addRule(MAILBOX, [OWN_ADDRESS], RULE);
+  it("drops only the subscription whose access was revoked, and keeps watching with another schedule's grant", async () => {
+    await subscribe("schedule-a");
 
     const watch = await WatchCommands.addSubscription(
       MAILBOX,
@@ -526,7 +480,7 @@ describe("MailboxWatcher revocation", () => {
     );
 
     releasedHolders.add(
-      holderKey({ requester: RULE.requester, id: RULE.grantId }),
+      holderKey({ requester: "agentjam-chat", id: "schedule-a" }),
     );
 
     await startWatcher(watch);
@@ -536,12 +490,9 @@ describe("MailboxWatcher revocation", () => {
 
     expect(dispatched[0]?.eventKeys).toEqual(["email_received:schedule-b"]);
 
-    expect(await storedWatch()).toMatchObject({
-      rules: [],
-      subscriptions: [{ scheduleId: "schedule-b" }],
-    });
-
-    expect(mailbox.drafts.size).toBe(0);
+    expect((await storedWatch())?.subscriptions).toMatchObject([
+      { scheduleId: "schedule-b" },
+    ]);
   });
 });
 
@@ -597,60 +548,12 @@ describe("MailboxWatcher lost access", () => {
   });
 });
 
-describe("MailboxWatcher drafts", () => {
-  it("never drafts a second reply for an email that already has one", async () => {
-    const watch = await WatchCommands.addRule(MAILBOX, [OWN_ADDRESS], RULE);
-    const draftKey = draftMessageId(MAILBOX, BUG_REPORT.messageId);
-
-    mailbox.drafts.set(draftKey, Buffer.from("An earlier draft"));
-
-    await startWatcher(watch);
-
-    const email = await mailbox.deliver(BUG_REPORT);
-
-    await handled(email.id);
-
-    expect(mocks.writeReply).not.toHaveBeenCalled();
-    expect([...mailbox.drafts.keys()]).toEqual([draftKey]);
-  });
-
-  it("drafts the reply to a retried email only once", async () => {
-    const watch = await WatchCommands.addRule(MAILBOX, [OWN_ADDRESS], RULE);
-    const email = await mailbox.deliver(BUG_REPORT);
-    const first = await startWatcher(watch);
-
-    await handled(email.id);
-    await first.watcher.stop();
-
-    await EmailClaimModel.updateOne(
-      { emailKey: email.id },
-      { $set: { handledAt: null } },
-    );
-
-    await WatchCommands.release(first.claimed);
-
-    await startWatcher((await storedWatch())!);
-
-    await vi.waitFor(async () =>
-      expect((await claimOf(email.id))?.fencingToken).toBe(
-        first.claimed.fencingToken + 1,
-      ),
-    );
-
-    await handled(email.id);
-
-    expect(mocks.writeReply).toHaveBeenCalledTimes(1);
-    expect(mocks.writeReply.mock.calls[0]?.[0]).toBe(replyModel);
-    expect(mailbox.drafts.size).toBe(1);
-  });
-});
-
 describe("Mailbox watches", () => {
-  it("reads and removes watches stored before subscriptions existed", async () => {
+  it("read watches stored with auto-draft rules, and remove them with their last subscription", async () => {
     await MailboxWatchModel.collection.insertOne({
       ...MAILBOX,
       ownAddresses: [OWN_ADDRESS],
-      rules: [RULE],
+      rules: [{ ruleId: "rule-1", principal: "human@example.com", ...RULE }],
       watchingSince: new Date(),
       cursor: null,
       syncedThrough: new Date(),
@@ -661,21 +564,10 @@ describe("Mailbox watches", () => {
 
     expect((await storedWatch())?.subscriptions).toEqual([]);
 
-    await WatchCommands.removeRules(MAILBOX, "human@example.com");
+    await subscribe("schedule-a");
+    await WatchCommands.removeSubscription(MAILBOX, "schedule-a");
 
     expect(await storedWatch()).toBeUndefined();
-  });
-
-  it("keeps a watch with subscriptions after its last rule is removed", async () => {
-    await subscribe("schedule-a");
-    await WatchCommands.addRule(MAILBOX, [OWN_ADDRESS], RULE);
-
-    await WatchCommands.removeRules(MAILBOX, "human@example.com");
-
-    expect(await storedWatch()).toMatchObject({
-      rules: [],
-      subscriptions: [{ scheduleId: "schedule-a" }],
-    });
   });
 });
 
@@ -721,7 +613,23 @@ describe("email_received trigger", () => {
         principal: "human@example.com",
         requester: "agentjam-chat",
         since,
+        skill: CATEGORIZE_EMAILS_SKILL,
       },
+    ]);
+  });
+
+  it("remembers the rule of an Auto Draft Replies schedule on its subscription", async () => {
+    await EventServices.watchEmails(
+      {
+        ...SCHEDULE,
+        skill: AUTO_DRAFT_REPLIES_SKILL,
+        input: { ...RULE, account: "gmail" },
+      },
+      context,
+    );
+
+    expect((await storedWatch())?.subscriptions).toMatchObject([
+      { scheduleId: "schedule-1", skill: AUTO_DRAFT_REPLIES_SKILL, rule: RULE },
     ]);
   });
 
@@ -750,11 +658,10 @@ describe("Auto-draft tools", () => {
     emailAddress: OWN_ADDRESS,
   };
 
-  const task = {
-    from: "agentjam-chat",
-    id: "task-1",
-    principal: "human@example.com",
-  } as IncomingTask;
+  const NEW_RULE: AutoDraftRule = {
+    filter: "Invoices",
+    instructions: "Say we'll pay within a week",
+  };
 
   const adapter = {
     getAccountAddresses: async () => ({
@@ -763,53 +670,223 @@ describe("Auto-draft tools", () => {
     }),
   } as unknown as MailAdapter;
 
-  const toolsFor = () => autoDraftTools(task, adapter, OUTLOOK_CREDENTIALS);
+  const schedule = vi.fn(async (): Promise<StartedSchedule> => ({
+    scheduleId: `task-1:schedule:${schedule.mock.calls.length}`,
+    skill: AUTO_DRAFT_REPLIES_SKILL,
+    requiresAction: false,
+  }));
 
-  const run = (toolName: keyof ReturnType<typeof toolsFor>, input: object) =>
-    toolsFor()[toolName].execute!(input, {
+  const endSchedule = vi.fn<Agent["endSchedule"]>(async () => undefined);
+
+  const task = {
+    from: "agentjam-chat",
+    id: "task-1",
+    principal: "human@example.com",
+    schedule,
+  } as unknown as IncomingTask;
+
+  let tools: Record<AutoDraftToolName, Tool>;
+
+  const run = (toolName: AutoDraftToolName, input: object) =>
+    tools[toolName].execute!(input, {
       toolCallId: "call-1",
       messages: [],
       context: {},
     });
 
-  it("adds a rule under its own holder for the account, pinned to the task's account", async () => {
-    const authorize = vi.spyOn(fakeEmailConnection, "authorize");
-
-    await run("addAutoDraftRule", {
-      filter: "Bug reports",
-      instructions: "Thank them",
+  const addRuleSubscription = (
+    scheduleId: string,
+    overrides: Partial<EventSubscription> = {},
+  ) =>
+    WatchCommands.addSubscription(OUTLOOK_MAILBOX, [OWN_ADDRESS], {
+      ...subscription(scheduleId),
+      skill: AUTO_DRAFT_REPLIES_SKILL,
+      rule: RULE,
+      ...overrides,
     });
 
-    const holder = {
-      requester: "agentjam-chat",
-      id: "auto-draft:human@example.com:outlook:me@example.com",
-    };
-
-    expect(authorize).toHaveBeenCalledExactlyOnceWith(
-      { ...holder, principal: "human@example.com" },
-      { pinTo: { requester: "agentjam-chat", id: "task-1" } },
+  const ruleSchedules = async () =>
+    (await WatchCommands.findMailbox(OUTLOOK_MAILBOX))?.subscriptions.map(
+      ({ scheduleId }) => scheduleId,
     );
 
-    expect(await WatchCommands.findMailbox(OUTLOOK_MAILBOX)).toMatchObject({
-      rules: [{ grantId: holder.id, filter: "Bug reports" }],
-    });
+  beforeEach(() => {
+    schedule.mockClear();
+    endSchedule.mockClear();
+
+    tools = autoDraftTools(
+      { endSchedule } as unknown as Agent,
+      task,
+      adapter,
+      OUTLOOK_CREDENTIALS,
+    );
   });
 
-  it("releases the account's holder once its last rule is removed", async () => {
-    await run("addAutoDraftRule", {
-      filter: "Bug reports",
-      instructions: "Thank them",
+  it("add a rule as an Auto Draft Replies schedule on new emails, which starts once the task completes", async () => {
+    const result = await run("addAutoDraftRule", NEW_RULE);
+
+    expect(schedule).toHaveBeenCalledExactlyOnceWith(
+      "Draft a reply to the new email if it matches: Invoices",
+      {
+        skill: AUTO_DRAFT_REPLIES_SKILL,
+        trigger: { name: "email_received", config: {} },
+        input: NEW_RULE,
+      },
+    );
+
+    expect(result).toBe(
+      "Added auto-draft rule task-1:schedule:1, which starts drafting replies once this task completes",
+    );
+  });
+
+  it("answer with the reason the network refuses a rule's schedule", async () => {
+    schedule.mockRejectedValueOnce(
+      new AgentJamError("The requester opted out of schedules for this task"),
+    );
+
+    expect(await run("addAutoDraftRule", NEW_RULE)).toBe(
+      "Refused: The requester opted out of schedules for this task",
+    );
+  });
+
+  it("list the principal's own rules with this requester, and the rules this task added as starting", async () => {
+    await addRuleSubscription("rule-1");
+    await addRuleSubscription("rule-2", { principal: "other@example.com" });
+    await addRuleSubscription("rule-3", { requester: "other-agent" });
+
+    await addRuleSubscription("schedule-4", {
+      skill: CATEGORIZE_EMAILS_SKILL,
+      rule: undefined,
     });
 
-    await run("disableAutoDrafts", {});
+    await run("addAutoDraftRule", NEW_RULE);
 
-    expect(releasedHolders).toEqual(
-      new Set([
-        holderKey({
-          requester: "agentjam-chat",
-          id: "auto-draft:human@example.com:outlook:me@example.com",
-        }),
-      ]),
+    const listed = JSON.parse(String(await run("listAutoDraftRules", {})));
+
+    expect(listed).toEqual([
+      { ruleId: "rule-1", ...RULE, status: "active" },
+      {
+        ruleId: "task-1:schedule:1",
+        ...NEW_RULE,
+        status: "starts once this task completes",
+      },
+    ]);
+  });
+
+  it("report auto-drafting disabled when the principal has no rules", async () => {
+    await addRuleSubscription("rule-2", { principal: "other@example.com" });
+
+    expect(await run("listAutoDraftRules", {})).toBe(
+      "Auto-drafting is disabled",
     );
+  });
+
+  it("remove a rule by ending its schedule and dropping its subscription", async () => {
+    await addRuleSubscription("rule-1");
+
+    const result = await run("removeAutoDraftRule", { ruleId: "rule-1" });
+
+    expect(result).toBe("Removed auto-draft rule rule-1");
+
+    expect(endSchedule).toHaveBeenCalledExactlyOnceWith(
+      "agentjam-chat",
+      "rule-1",
+      expect.any(String),
+    );
+
+    expect(await WatchCommands.findMailbox(OUTLOOK_MAILBOX)).toBeUndefined();
+  });
+
+  it("never remove another principal's rule", async () => {
+    await addRuleSubscription("rule-2", { principal: "other@example.com" });
+
+    expect(await run("removeAutoDraftRule", { ruleId: "rule-2" })).toBe(
+      "There is no auto-draft rule rule-2",
+    );
+
+    expect(endSchedule).not.toHaveBeenCalled();
+    expect(await ruleSchedules()).toEqual(["rule-2"]);
+  });
+
+  it("update a rule by opening a schedule with the changed rule, then ending the old one", async () => {
+    await addRuleSubscription("rule-1");
+
+    const result = await run("updateAutoDraftRule", {
+      ruleId: "rule-1",
+      instructions: "Be brief",
+    });
+
+    expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+      skill: AUTO_DRAFT_REPLIES_SKILL,
+      trigger: { name: "email_received", config: {} },
+      input: { filter: RULE.filter, instructions: "Be brief" },
+    });
+
+    expect(endSchedule).toHaveBeenCalledExactlyOnceWith(
+      "agentjam-chat",
+      "rule-1",
+      expect.any(String),
+    );
+
+    expect(result).toBe(
+      "Replaced auto-draft rule rule-1 with auto-draft rule task-1:schedule:1, which starts drafting replies once this task completes",
+    );
+
+    expect(await ruleSchedules()).toBeUndefined();
+  });
+
+  it("keep a rule whose replacement the network refuses", async () => {
+    await addRuleSubscription("rule-1");
+
+    schedule.mockRejectedValueOnce(
+      new AgentJamError("The requester opted out of schedules for this task"),
+    );
+
+    const result = await run("updateAutoDraftRule", {
+      ruleId: "rule-1",
+      filter: "Feature requests",
+    });
+
+    expect(result).toBe(
+      "Refused: The requester opted out of schedules for this task",
+    );
+
+    expect(endSchedule).not.toHaveBeenCalled();
+    expect(await ruleSchedules()).toEqual(["rule-1"]);
+  });
+
+  it("leave a rule added during this task for a later request to change or remove", async () => {
+    await run("addAutoDraftRule", NEW_RULE);
+
+    const updated = await run("updateAutoDraftRule", {
+      ruleId: "task-1:schedule:1",
+      instructions: "Be brief",
+    });
+
+    const removed = await run("removeAutoDraftRule", {
+      ruleId: "task-1:schedule:1",
+    });
+
+    expect(updated).toBe(removed);
+    expect(removed).toContain("starts once this task completes");
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(endSchedule).not.toHaveBeenCalled();
+  });
+
+  it("disable auto-drafting by ending the schedule of each of the principal's rules", async () => {
+    await addRuleSubscription("rule-1");
+    await addRuleSubscription("rule-2", { principal: "other@example.com" });
+    await addRuleSubscription("rule-3");
+
+    expect(await run("disableAutoDrafts", {})).toBe(
+      "Auto-drafting is disabled",
+    );
+
+    expect(endSchedule.mock.calls.map(([, scheduleId]) => scheduleId)).toEqual([
+      "rule-1",
+      "rule-3",
+    ]);
+
+    expect(await ruleSchedules()).toEqual(["rule-2"]);
   });
 });

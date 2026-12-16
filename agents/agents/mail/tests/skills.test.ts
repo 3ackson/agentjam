@@ -11,11 +11,7 @@ import {
   it,
   vi,
 } from "vitest";
-import {
-  AGENT_NAME,
-  AUTO_DRAFT_REPLIES_SKILL,
-  MANAGE_INBOX_SKILL,
-} from "../src/agent/constants.js";
+import { AGENT_NAME, MANAGE_INBOX_SKILL } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { AutoDraftServices } from "../src/autoDraft/services.js";
 import { database } from "../src/database/models.js";
@@ -79,7 +75,9 @@ const connectMail = async (scripted: MockLanguageModelV4) => {
 
   model = scripted;
 
-  await mailHandle.connect(AgentServices.connection(model));
+  await mailHandle.connect(
+    AgentServices.connection({ model, autoDraftModel: model }),
+  );
 };
 
 const run = async (skill: string, request: string) => {
@@ -194,23 +192,25 @@ describe("skill files", () => {
     expect(instructionsOfCall(1)).toContain("# Gmail query recipes");
   });
 
-  it("offers no guide to a skill that writes no query", async () => {
-    await connectMail(scriptedModel(() => answerStep("No rules yet")));
-    await run(AUTO_DRAFT_REPLIES_SKILL, "Which rules do I have?");
+  it("writes an auto-drafted reply with the reply guide, under the owner's instructions, billing it", async () => {
+    const task = { incrementCost: vi.fn() };
 
-    expect(offeredTools()).not.toContain("readSkill");
-    expect(instructionsOfCall(0)).not.toContain("readSkill");
-  });
-
-  it("writes an auto-drafted reply with the reply guide, under the owner's instructions", async () => {
     const writer = new MockLanguageModelV4({
+      modelId: "gpt-6-luna",
       doGenerate: [textResult("Thanks, we're on it.")],
     });
 
-    const reply = await AutoDraftServices.writeReply(writer, EMAIL, "Be brief");
+    const reply = await AutoDraftServices.writeReply(
+      task,
+      writer,
+      EMAIL,
+      "Be brief",
+    );
+
     const sent = conversationText(writer.doGenerateCalls[0]?.prompt);
 
     expect(reply).toBe("Thanks, we're on it.");
+    expect(task.incrementCost.mock.calls[0]?.[0]).toBeGreaterThan(0);
     expect(sent).toContain("Be brief");
     expect(sent).toContain("# Reply drafting");
     expect(sent).toContain("Answer what was asked, first.");

@@ -1,9 +1,4 @@
-import {
-  AccessRequiredError,
-  ConnectionRevokedError,
-  type ConnectionHolder,
-} from "@agentjam/sdk";
-import type { LanguageModel } from "ai";
+import { AccessRequiredError, ConnectionRevokedError } from "@agentjam/sdk";
 import { setTimeout as sleep } from "node:timers/promises";
 import { emailConnection } from "../connections/constants.js";
 import { emailReceivedEvent, emailReceivedEventKey } from "../events/utils.js";
@@ -15,7 +10,6 @@ import {
   WATCH_POLL_INTERVAL_MS,
   WATCH_START_GRACE_MS,
 } from "./constants.js";
-import { AutoDraftServices } from "./services.js";
 import type {
   DispatchEvent,
   EventSubscription,
@@ -27,7 +21,6 @@ import type {
 } from "./types.js";
 import {
   CursorExpiredError,
-  draftMessageId,
   parseIncomingEmail,
   subscriptionHolder,
 } from "./utils.js";
@@ -36,16 +29,10 @@ class WatchEndedError extends Error {}
 
 class AccessAwaitedError extends Error {}
 
-type WatchAccess = {
-  holder: ConnectionHolder;
-  removeHolder: () => Promise<WatchSnapshot | undefined>;
-};
-
 /**
- * Polls a watched mailbox for new emails. For each one, it dispatches an event to every subscribed trigger
- * schedule, then drafts a reply following the first of the mailbox's rules whose filter matches. Every write it
- * makes, to the database, the mailbox or the relay, is fenced by the token it claimed the watch with, so an
- * instance that lost the watch can't act on it.
+ * Polls a watched mailbox for new emails, dispatching an event for each one to every subscribed trigger
+ * schedule. Every write it makes, to the database or the relay, is fenced by the token it claimed the watch
+ * with, so an instance that lost the watch can't act on it.
  */
 export class MailboxWatcher {
   private readonly stopController = new AbortController();
@@ -55,7 +42,6 @@ export class MailboxWatcher {
   public constructor(
     private watch: WatchSnapshot,
     private readonly dispatch: DispatchEvent,
-    private readonly replyModel: LanguageModel,
     private readonly onEnd: (watcher: MailboxWatcher) => void,
   ) {}
 
@@ -164,18 +150,18 @@ export class MailboxWatcher {
   }
 
   private async accessToken(): Promise<string> {
-    const accesses = this.listAccesses();
-
-    if (accesses.length === 0) {
+    if (this.watch.subscriptions.length === 0) {
       throw new WatchEndedError();
     }
 
-    for (const { holder, removeHolder } of accesses) {
+    for (const subscription of this.watch.subscriptions) {
       try {
-        return await emailConnection.token(holder);
+        return await emailConnection.token(subscriptionHolder(subscription));
       } catch (error) {
         if (error instanceof ConnectionRevokedError) {
-          return this.dropAccess(removeHolder);
+          await this.dropSubscription(subscription);
+
+          return this.accessToken();
         }
 
         if (!(error instanceof AccessRequiredError)) {
@@ -187,42 +173,18 @@ export class MailboxWatcher {
     throw new AccessAwaitedError();
   }
 
-  private listAccesses(): WatchAccess[] {
-    return [
-      ...this.watch.rules.map((rule) => ({
-        holder: { requester: rule.requester, id: rule.grantId },
-        removeHolder: () =>
-          WatchCommands.removePrincipalFenced(
-            this.watch.id,
-            this.fencingToken,
-            rule.principal,
-          ),
-      })),
-      ...this.watch.subscriptions.map((subscription) => ({
-        holder: subscriptionHolder(subscription),
-        removeHolder: () => this.removeSubscription(subscription),
-      })),
-    ];
-  }
-
-  private async dropAccess(removeHolder: WatchAccess["removeHolder"]) {
-    const watch = await removeHolder();
+  private async dropSubscription({ scheduleId }: EventSubscription) {
+    const watch = await WatchCommands.removeSubscriptionFenced(
+      this.watch.id,
+      this.fencingToken,
+      scheduleId,
+    );
 
     if (watch === undefined) {
       throw new WatchEndedError();
     }
 
     this.watch = watch;
-
-    return this.accessToken();
-  }
-
-  private removeSubscription({ scheduleId }: EventSubscription) {
-    return WatchCommands.removeSubscriptionFenced(
-      this.watch.id,
-      this.fencingToken,
-      scheduleId,
-    );
   }
 
   private async retryUnhandled(source: MailboxSource) {
@@ -288,26 +250,6 @@ export class MailboxWatcher {
 
       await this.dispatchEvents(email, eventId, receivedAt);
 
-      const rule = await this.firstMatchingRule(email);
-
-      if (rule !== undefined) {
-        await source.createDraftOnce(
-          draftMessageId(this.watch, eventId),
-          { id, email },
-          async () => {
-            const body = await AutoDraftServices.writeReply(
-              this.replyModel,
-              email,
-              rule.instructions,
-            );
-
-            await this.refreshWatch();
-
-            return body;
-          },
-        );
-      }
-
       if (
         !(await ClaimCommands.markHandled(this.watch.id, id, this.fencingToken))
       ) {
@@ -367,25 +309,9 @@ export class MailboxWatcher {
         throw error;
       }
 
-      const watch = await this.removeSubscription(subscription);
-
-      if (watch === undefined) {
-        throw new WatchEndedError();
-      }
-
-      this.watch = watch;
+      await this.dropSubscription(subscription);
 
       return false;
     }
-  }
-
-  private async firstMatchingRule(email: IncomingEmail) {
-    for (const rule of this.watch.rules) {
-      if (await AutoDraftServices.shouldDraftReply(email, rule.filter)) {
-        return rule;
-      }
-    }
-
-    return undefined;
   }
 }

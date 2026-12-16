@@ -93,7 +93,10 @@ const connectMail = async (scripted: MockLanguageModelV4) => {
   });
 
   model = scripted;
-  mail = await mailHandle.connect(AgentServices.connection(model));
+
+  mail = await mailHandle.connect(
+    AgentServices.connection({ model, autoDraftModel: model }),
+  );
 };
 
 const promptOfCall = (call: number) =>
@@ -243,16 +246,17 @@ describe("the requester tools", () => {
 
     const description = toolDescription("runSkill");
 
-    for (const skill of [
-      AUTO_DRAFT_REPLIES_SKILL,
-      DAILY_BRIEFING_SKILL,
-      FOLLOW_UP_REMINDERS_SKILL,
-    ]) {
+    for (const skill of [DAILY_BRIEFING_SKILL, FOLLOW_UP_REMINDERS_SKILL]) {
       expect(description).toContain(`"name":"${skill}"`);
     }
 
-    expect(description).not.toContain(`"name":"${MANAGE_INBOX_SKILL}"`);
-    expect(description).not.toContain(`"name":"${CATEGORIZE_EMAILS_SKILL}"`);
+    for (const skill of [
+      MANAGE_INBOX_SKILL,
+      AUTO_DRAFT_REPLIES_SKILL,
+      CATEGORIZE_EMAILS_SKILL,
+    ]) {
+      expect(description).not.toContain(`"name":"${skill}"`);
+    }
   });
 
   it("run a named skill as a subtask on the same mailbox", async () => {

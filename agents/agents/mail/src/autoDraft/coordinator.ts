@@ -1,4 +1,3 @@
-import type { LanguageModel } from "ai";
 import { randomUUID } from "node:crypto";
 import { WatchCommands } from "./commands.js";
 import {
@@ -21,13 +20,11 @@ class Coordinator {
   private lastRenewedAt = 0;
   private scanning = false;
   private dispatch: DispatchEvent | undefined;
-  private replyModel: LanguageModel | undefined;
 
-  public start(dispatch: DispatchEvent, replyModel: LanguageModel) {
+  public start(dispatch: DispatchEvent) {
     const scanIntervalMs = SCAN_INTERVAL_MS * (1 + Math.random() / 2);
 
     this.dispatch = dispatch;
-    this.replyModel = replyModel;
 
     this.timers = [
       setInterval(() => void this.renewLeases(), LEASE_RENEW_INTERVAL_MS),
@@ -81,12 +78,7 @@ class Coordinator {
   }
 
   private async scan() {
-    if (
-      this.scanning ||
-      !this.leasesAreFresh ||
-      this.dispatch === undefined ||
-      this.replyModel === undefined
-    ) {
+    if (this.scanning || !this.leasesAreFresh || this.dispatch === undefined) {
       return;
     }
 
@@ -108,7 +100,7 @@ class Coordinator {
         const claimed = await WatchCommands.claim(watch, this.instanceId);
 
         if (claimed !== undefined) {
-          this.startWatcher(claimed, this.dispatch, this.replyModel);
+          this.startWatcher(claimed, this.dispatch);
         }
       }
     } catch (error) {
@@ -133,12 +125,8 @@ class Coordinator {
     );
   }
 
-  private startWatcher(
-    watch: WatchSnapshot,
-    dispatch: DispatchEvent,
-    replyModel: LanguageModel,
-  ) {
-    const watcher = new MailboxWatcher(watch, dispatch, replyModel, (ended) => {
+  private startWatcher(watch: WatchSnapshot, dispatch: DispatchEvent) {
+    const watcher = new MailboxWatcher(watch, dispatch, (ended) => {
       if (this.watchers.get(ended.id) === ended) {
         this.watchers.delete(ended.id);
       }

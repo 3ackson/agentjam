@@ -1,16 +1,20 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import type {
-  AnyOfCredentials,
-  ConnectionHolder,
-  IncomingTask,
+import {
+  AgentJamError,
+  type Agent,
+  type AnyOfCredentials,
+  type IncomingTask,
 } from "@agentjam/sdk";
 import { tool, type Tool } from "ai";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { AUTO_DRAFT_REPLIES_SKILL } from "../../agent/constants.js";
 import { WatchCommands } from "../../autoDraft/commands.js";
-import { AutoDraftCoordinator } from "../../autoDraft/coordinator.js";
-import type { AutoDraftRule, Mailbox } from "../../autoDraft/types.js";
-import { emailConnection } from "../../connections/constants.js";
+import type {
+  AutoDraftRule,
+  EventSubscription,
+  Mailbox,
+} from "../../autoDraft/types.js";
+import { EMAIL_RECEIVED_TRIGGER_NAME } from "../../events/constants.js";
 import type {
   MailAccountAddresses,
   MailAdapter,
@@ -18,69 +22,88 @@ import type {
 } from "../../mail/types.js";
 import { ruleTextSchema, type AutoDraftToolName } from "../types.js";
 
-const autoDraftHolder = (
-  requester: string,
-  principal: string,
-  { provider, emailAddress }: Mailbox,
-): ConnectionHolder => ({
-  requester,
-  id: `auto-draft:${principal}:${provider}:${emailAddress}`,
-});
+type RuleSubscription = EventSubscription & { rule: AutoDraftRule };
 
-const ruleHolder = ({
-  requester,
-  grantId,
-}: AutoDraftRule): ConnectionHolder => ({
-  requester,
-  id: grantId,
-});
+const refusing = async (work: () => Promise<string>) => {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof AgentJamError) {
+      return `Refused: ${error.message}`;
+    }
+
+    throw error;
+  }
+};
+
+const unknownRule = (ruleId: string) => `There is no auto-draft rule ${ruleId}`;
+
+const startedRule = (ruleId: string) =>
+  `auto-draft rule ${ruleId}, which starts drafting replies once this task completes`;
+
+const startingRule = (ruleId: string) =>
+  `Auto-draft rule ${ruleId} starts once this task completes, so only a later request can change or remove it`;
 
 /**
- * Builds the AI SDK tools that manage a task principal's auto-draft rules on their mailbox, whichever
- * agent added them. Each new email gets a reply drafted by the first rule, in the order rules were
- * added, whose filter matches.
+ * Builds the AI SDK tools that manage the auto-draft rules a task's principal keeps with its requester on their
+ * mailbox. Each rule is an Auto Draft Replies schedule on the email_received trigger, identified by the
+ * schedule's id, which starts once the task completes.
  *
  * Precondition: the task's principal has connected their mail account for the task's skill.
  *
- * @param task The task managing auto-drafts, whose principal owns the mailbox.
+ * @param agent The agent running the rules' schedules, which ends them.
+ * @param task The task managing auto-drafts, which starts each rule it adds as a schedule for its requester.
  * @param adapter The adapter of the principal's mailbox.
  * @param credentials The email account the task uses, which each rule it adds keeps drafting with.
  * @return Every auto-draft tool, keyed by name.
  */
 export const autoDraftTools = (
+  agent: Agent,
   task: IncomingTask,
   adapter: MailAdapter,
   { option }: AnyOfCredentials<MailProvider>,
 ): Record<AutoDraftToolName, Tool> => {
+  const starting = new Map<string, AutoDraftRule>();
   let addresses: Promise<MailAccountAddresses> | undefined;
-
-  const { principal } = task;
-
-  const accountAddresses = () => (addresses ??= adapter.getAccountAddresses());
 
   const mailbox = async (): Promise<Mailbox> => ({
     provider: option,
-    emailAddress: (await accountAddresses()).primary,
+    emailAddress: (await (addresses ??= adapter.getAccountAddresses())).primary,
   });
 
-  const ownRules = (rules: AutoDraftRule[] | undefined) =>
-    (rules ?? []).filter((rule) => rule.principal === principal);
+  const listOwnRules = async () => {
+    const watch = await WatchCommands.findMailbox(await mailbox());
 
-  const releaseUnusedHolders = async (
-    before: AutoDraftRule[] | undefined,
-    remaining: AutoDraftRule[] | undefined,
-  ) => {
-    const holding = new Set(ownRules(remaining).map(({ grantId }) => grantId));
+    return (watch?.subscriptions ?? []).filter(
+      (subscription): subscription is RuleSubscription =>
+        subscription.skill === AUTO_DRAFT_REPLIES_SKILL &&
+        subscription.rule !== undefined &&
+        subscription.principal === task.principal &&
+        subscription.requester === task.from,
+    );
+  };
 
-    const released = new Map(
-      ownRules(before)
-        .filter(({ grantId }) => !holding.has(grantId))
-        .map((rule) => [rule.grantId, ruleHolder(rule)]),
+  const findOwnRule = async (ruleId: string) =>
+    (await listOwnRules()).find(({ scheduleId }) => scheduleId === ruleId);
+
+  const startRule = async (rule: AutoDraftRule) => {
+    const { scheduleId } = await task.schedule(
+      `Draft a reply to the new email if it matches: ${rule.filter}`,
+      {
+        skill: AUTO_DRAFT_REPLIES_SKILL,
+        trigger: { name: EMAIL_RECEIVED_TRIGGER_NAME, config: {} },
+        input: rule,
+      },
     );
 
-    await Promise.all(
-      [...released.values()].map((holder) => emailConnection.release(holder)),
-    );
+    starting.set(scheduleId, rule);
+
+    return scheduleId;
+  };
+
+  const endRule = async (ruleId: string, reason: string) => {
+    await agent.endSchedule(task.from, ruleId, reason);
+    await WatchCommands.removeSubscription(await mailbox(), ruleId);
   };
 
   const listRulesRenderer = new MarkdownPromptRenderer();
@@ -88,7 +111,8 @@ export const autoDraftTools = (
   listRulesRenderer.section("listAutoDraftRules", (toolSection) => {
     toolSection.subsection("Description", (subsection) => {
       subsection.text(
-        "Lists the user's auto-draft rules in the order they're tried, or reports that auto-drafting is disabled",
+        "Lists the user's auto-draft rules, or reports that auto-drafting is disabled. A rule added during " +
+          "this task is listed as starting once this task completes",
       );
     });
   });
@@ -99,7 +123,8 @@ export const autoDraftTools = (
     toolSection
       .subsection("Description", (subsection) => {
         subsection.text(
-          "Adds an auto-draft rule, enabling auto-drafting if it was disabled. The rule is tried after existing rules",
+          "Adds an auto-draft rule, enabling auto-drafting if it was disabled. The rule starts once this task " +
+            "completes, and drafts replies only to emails arriving after that",
         );
       })
       .subsection("Input", (subsection) => {
@@ -121,7 +146,8 @@ export const autoDraftTools = (
     toolSection
       .subsection("Description", (subsection) => {
         subsection.text(
-          "Changes the filter, the instructions, or both, of an auto-draft rule",
+          "Changes the filter, the instructions, or both, of an auto-draft rule. The rule is replaced by a new " +
+            "one, with a new id, which starts once this task completes",
         );
       })
       .subsection("Input", (subsection) => {
@@ -166,20 +192,22 @@ export const autoDraftTools = (
       description: listRulesRenderer.render(),
       inputSchema: z.object({}),
       execute: async () => {
-        const watch = await WatchCommands.findMailbox(await mailbox());
-        const rules = ownRules(watch?.rules);
-
-        if (rules.length === 0) {
-          return "Auto-drafting is disabled";
-        }
-
-        return JSON.stringify(
-          rules.map(({ ruleId, filter, instructions }) => ({
-            ruleId,
-            filter,
-            instructions,
+        const rules = [
+          ...(await listOwnRules()).map(({ scheduleId, rule }) => ({
+            ruleId: scheduleId,
+            ...rule,
+            status: "active",
           })),
-        );
+          ...[...starting].map(([ruleId, rule]) => ({
+            ruleId,
+            ...rule,
+            status: "starts once this task completes",
+          })),
+        ];
+
+        return rules.length === 0
+          ? "Auto-drafting is disabled"
+          : JSON.stringify(rules);
       },
     }),
     addAutoDraftRule: tool({
@@ -188,35 +216,12 @@ export const autoDraftTools = (
         filter: ruleTextSchema,
         instructions: ruleTextSchema,
       }),
-      execute: async ({ filter, instructions }) => {
-        const ruleMailbox = await mailbox();
-        const holder = autoDraftHolder(task.from, principal, ruleMailbox);
+      execute: (rule) =>
+        refusing(async () => {
+          const ruleId = await startRule(rule);
 
-        const authorizationUrl = await emailConnection.authorize(
-          { ...holder, principal },
-          { pinTo: { requester: task.from, id: task.scheduleId ?? task.id } },
-        );
-
-        if (authorizationUrl !== undefined) {
-          return `The email account must be reconnected before auto-drafting can start: ${authorizationUrl}`;
-        }
-
-        const { all } = await accountAddresses();
-        const ruleId = randomUUID();
-
-        await WatchCommands.addRule(ruleMailbox, all, {
-          ruleId,
-          principal,
-          requester: holder.requester,
-          grantId: holder.id,
-          filter,
-          instructions,
-        });
-
-        AutoDraftCoordinator.scanSoon();
-
-        return `Added auto-draft rule ${ruleId}`;
-      },
+          return `Added ${startedRule(ruleId)}`;
+        }),
     }),
     updateAutoDraftRule: tool({
       description: updateRuleRenderer.render(),
@@ -231,55 +236,58 @@ export const autoDraftTools = (
             filter !== undefined || instructions !== undefined,
           "Change the filter, the instructions, or both",
         ),
-      execute: async ({ ruleId, ...changes }) => {
-        const watch = await WatchCommands.updateRule(
-          await mailbox(),
-          principal,
-          ruleId,
-          changes,
-        );
+      execute: ({ ruleId, filter, instructions }) =>
+        refusing(async () => {
+          if (starting.has(ruleId)) return startingRule(ruleId);
 
-        return watch === undefined
-          ? `There is no auto-draft rule ${ruleId}`
-          : `Updated auto-draft rule ${ruleId}`;
-      },
+          const current = await findOwnRule(ruleId);
+
+          if (current === undefined) return unknownRule(ruleId);
+
+          const replacementId = await startRule({
+            filter: filter ?? current.rule.filter,
+            instructions: instructions ?? current.rule.instructions,
+          });
+
+          await endRule(ruleId, "Replaced by an updated auto-draft rule");
+
+          return `Replaced auto-draft rule ${ruleId} with ${startedRule(replacementId)}`;
+        }),
     }),
     removeAutoDraftRule: tool({
       description: removeRuleRenderer.render(),
       inputSchema: z.object({ ruleId: z.string() }),
-      execute: async ({ ruleId }) => {
-        const before = await WatchCommands.findMailbox(await mailbox());
+      execute: ({ ruleId }) =>
+        refusing(async () => {
+          if (starting.has(ruleId)) return startingRule(ruleId);
 
-        if (!ownRules(before?.rules).some((rule) => rule.ruleId === ruleId)) {
-          return `There is no auto-draft rule ${ruleId}`;
-        }
+          if ((await findOwnRule(ruleId)) === undefined) {
+            return unknownRule(ruleId);
+          }
 
-        const remaining = await WatchCommands.removeRules(
-          await mailbox(),
-          principal,
-          ruleId,
-        );
+          await endRule(ruleId, "Removed the auto-draft rule by request");
 
-        await releaseUnusedHolders(before?.rules, remaining);
-
-        return `Removed auto-draft rule ${ruleId}`;
-      },
+          return `Removed auto-draft rule ${ruleId}`;
+        }),
     }),
     disableAutoDrafts: tool({
       description: disableRenderer.render(),
       inputSchema: z.object({}),
-      execute: async () => {
-        const before = await WatchCommands.findMailbox(await mailbox());
+      execute: () =>
+        refusing(async () => {
+          for (const { scheduleId } of await listOwnRules()) {
+            await endRule(scheduleId, "Disabled auto-drafting by request");
+          }
 
-        const remaining = await WatchCommands.removeRules(
-          await mailbox(),
-          principal,
-        );
+          if (starting.size === 0) {
+            return "Auto-drafting is disabled";
+          }
 
-        await releaseUnusedHolders(before?.rules, remaining);
-
-        return "Auto-drafting is disabled";
-      },
+          return (
+            "Auto-drafting is disabled, except for the rules added during this task, which start once it " +
+            `completes: ${[...starting.keys()].join(", ")}`
+          );
+        }),
     }),
   };
 };

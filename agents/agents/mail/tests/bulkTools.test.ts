@@ -13,7 +13,6 @@ import {
 } from "vitest";
 import {
   AGENT_NAME,
-  AUTO_DRAFT_REPLIES_SKILL,
   DAILY_BRIEFING_SKILL,
   FOLLOW_UP_REMINDERS_SKILL,
   MANAGE_INBOX_SKILL,
@@ -98,7 +97,6 @@ const SKILL_BULK_ACTIONS = [
     MANAGE_INBOX_SKILL,
     ["trash", "archive", "markRead", "addLabels", "removeLabels"],
   ],
-  [AUTO_DRAFT_REPLIES_SKILL, []],
   [DAILY_BRIEFING_SKILL, []],
   [FOLLOW_UP_REMINDERS_SKILL, []],
 ] as const;
@@ -151,7 +149,10 @@ const connectMail = async (scripted: MockLanguageModelV4) => {
   });
 
   model = scripted;
-  mail = await mailHandle.connect(AgentServices.connection(model));
+
+  mail = await mailHandle.connect(
+    AgentServices.connection({ model, autoDraftModel: model }),
+  );
 };
 
 const run = async (skill: string, request: string) => {

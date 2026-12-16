@@ -3,7 +3,6 @@ import { SteeringServices } from "@agentjam/lib-harness";
 import { ModelServices, responder } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
-import type { LanguageModel } from "ai";
 import { TraceCommands } from "../traces/commands.js";
 import {
   AGENT_NAME,
@@ -48,10 +47,10 @@ class Services {
     };
   }
 
-  public connection(model: LanguageModel): ConnectHandlers<AgentContext> {
+  public connection(context: AgentContext): ConnectHandlers<AgentContext> {
     return {
       skills: this.skills,
-      context: { model },
+      context,
       onMessage: SteeringServices.onMessage(
         responder(ModelServices.languageModel(RESPONDER_MODEL)),
       ),

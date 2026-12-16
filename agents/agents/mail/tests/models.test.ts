@@ -88,7 +88,7 @@ describe("profile", () => {
 
     expect(holds).toEqual({
       [MANAGE_INBOX_SKILL]: MAIL_MAX_HOLD_CENTS,
-      [AUTO_DRAFT_REPLIES_SKILL]: 20,
+      [AUTO_DRAFT_REPLIES_SKILL]: 5,
       [CATEGORIZE_EMAILS_SKILL]: 1,
       [DAILY_BRIEFING_SKILL]: 30,
       [FOLLOW_UP_REMINDERS_SKILL]: 20,

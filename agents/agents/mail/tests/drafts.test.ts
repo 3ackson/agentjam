@@ -380,7 +380,9 @@ describe("writing in Manage Inbox", () => {
       ...AgentServices.profile(),
     });
 
-    mail = await mailHandle.connect(AgentServices.connection(model));
+    mail = await mailHandle.connect(
+      AgentServices.connection({ model, autoDraftModel: model }),
+    );
 
     const task = await requester.propose(AGENT_NAME, text, {
       skill: MANAGE_INBOX_SKILL,

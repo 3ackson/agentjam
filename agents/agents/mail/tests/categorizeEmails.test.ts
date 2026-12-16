@@ -159,7 +159,6 @@ const startWatcher = async () => {
   const watcher = new MailboxWatcher(
     claimed!,
     (event) => mail.dispatch(event),
-    new MockLanguageModelV4(),
     () => undefined,
   );
 
@@ -229,7 +228,10 @@ beforeEach(async () => {
   });
 
   mail = await mailHandle.connect(
-    AgentServices.connection(new MockLanguageModelV4()),
+    AgentServices.connection({
+      model: new MockLanguageModelV4(),
+      autoDraftModel: new MockLanguageModelV4(),
+    }),
   );
 
   requester = await (await create({ name: "alice", network })).connect();

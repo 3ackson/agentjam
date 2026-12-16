@@ -181,7 +181,7 @@ const connectMail = async (scripted: MockLanguageModelV4) => {
   model = scripted;
 
   mail = await mailHandle.connect({
-    ...AgentServices.connection(model),
+    ...AgentServices.connection({ model, autoDraftModel: model }),
     onTaskStarted: (task: IncomingTask) => {
       const incrementCost = task.incrementCost.bind(task);
 
@@ -287,13 +287,6 @@ describe("the skills that work from the date", () => {
       );
     },
   );
-
-  it("leaves the time out of a skill that doesn't work from the date", async () => {
-    await connectMail(scriptedModel(() => answerStep("Done")));
-    await run(AUTO_DRAFT_REPLIES_SKILL, "Which rules do I have?");
-
-    expect(promptOfCall(0)).not.toContain("It is now");
-  });
 });
 
 describe("Daily Briefing", () => {
@@ -426,7 +419,7 @@ describe("Follow-up Reminders", () => {
 describe("Manage Inbox's standing requests", () => {
   beforeEach(() => MailboxWatchModel.deleteMany({}));
 
-  it("sets up an auto-draft rule as part of a one-off request", async () => {
+  it("sets up an auto-draft rule as part of a one-off request, as an Auto Draft Replies schedule on new emails", async () => {
     await connectMail(
       scriptedModel(
         () =>
@@ -441,22 +434,38 @@ describe("Manage Inbox's standing requests", () => {
       ),
     );
 
-    await run(
-      MANAGE_INBOX_SKILL,
+    const task = await requester.propose(
+      AGENT_NAME,
       "Archive the newsletters, and from now on draft replies to lunch invites",
+      { skill: MANAGE_INBOX_SKILL, input: {} },
     );
 
-    const watch = await WatchCommands.findMailbox({
-      provider: "gmail",
-      emailAddress: OWN_ADDRESS,
+    await task.result();
+    const [schedule] = await task.getSchedules();
+
+    const watch = await vi.waitFor(async () => {
+      const stored = await WatchCommands.findMailbox({
+        provider: "gmail",
+        emailAddress: OWN_ADDRESS,
+      });
+
+      expect(stored?.subscriptions).toHaveLength(1);
+
+      return stored!;
     });
 
-    expect(watch?.rules).toEqual([
-      expect.objectContaining({
+    expect(promptOfCall(1)).toContain(`Added auto-draft rule ${schedule?.id}`);
+
+    expect(watch.subscriptions[0]).toMatchObject({
+      scheduleId: schedule?.id,
+      skill: AUTO_DRAFT_REPLIES_SKILL,
+      rule: {
         filter: "Questions about lunch",
         instructions: "Say yes to Fridays",
-      }),
-    ]);
+      },
+    });
+
+    await schedule?.end();
   });
 });
 

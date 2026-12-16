@@ -64,6 +64,19 @@ export class OutlookMailboxSource implements MailboxSource {
     return this.client.getText(`/me/messages/${id}/$value`);
   }
 
+  public async findByMessageId(messageId: string) {
+    const { value } = await this.client.get<{ value: GraphMessage[] }>(
+      "/me/messages",
+      {
+        $filter: `internetMessageId eq ${graphFilterValue(messageId)}`,
+        $select: "id",
+        $top: "1",
+      },
+    );
+
+    return value[0]?.id;
+  }
+
   public async createDraftOnce(
     draftKey: string,
     { id }: ReplyTarget,

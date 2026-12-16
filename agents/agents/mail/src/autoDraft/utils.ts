@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { DRAFT_MESSAGE_ID_DOMAIN, MAX_EMAIL_CHARACTERS } from "./constants.js";
 import type {
+  AutoDraftStatus,
   EventSubscription,
   IncomingEmail,
   Mailbox,
@@ -48,11 +49,31 @@ export const subscriptionHolder = ({
   // and releases it once the schedule ends.
   ({ requester, id: scheduleId });
 
+export const describeDrafting = (status: AutoDraftStatus) => {
+  switch (status) {
+    case "drafted":
+      return "Drafted a reply to the email, saved for review and never sent.";
+
+    case "alreadyDrafted":
+      return "Drafted no reply, since the email already had one.";
+
+    case "notMatching":
+      return "Drafted no reply, since the email doesn't match the rule.";
+
+    case "missing":
+      return "Drafted no reply, since the email left the mailbox first.";
+
+    default: {
+      const unknown: never = status;
+
+      throw new Error(`Unknown drafting status: ${String(unknown)}`);
+    }
+  }
+};
+
 export const isWatching = ({
-  rules,
   subscriptions,
-}: Pick<WatchSnapshot, "rules" | "subscriptions">) =>
-  rules.length > 0 || subscriptions.length > 0;
+}: Pick<WatchSnapshot, "subscriptions">) => subscriptions.length > 0;
 
 export const draftMessageId = (
   { provider, emailAddress }: Mailbox,

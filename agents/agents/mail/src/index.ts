@@ -29,7 +29,10 @@ const init = async () => {
   });
 
   const agent = await agentHandle.connect(
-    AgentServices.connection(ModelServices.languageModel(mailModel)),
+    AgentServices.connection({
+      model: ModelServices.languageModel(mailModel),
+      autoDraftModel: ModelServices.languageModel(autoDraftModel),
+    }),
   );
 
   const server = ServerServices.serve(
@@ -40,10 +43,7 @@ const init = async () => {
     Number(process.env.PORT ?? 40002),
   );
 
-  AutoDraftCoordinator.start(
-    (event) => agent.dispatch(event),
-    ModelServices.languageModel(autoDraftModel),
-  );
+  AutoDraftCoordinator.start((event) => agent.dispatch(event));
 
   manageLifecycle(agent, {
     beforeClose: async () => {

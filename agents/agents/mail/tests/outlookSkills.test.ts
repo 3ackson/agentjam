@@ -74,7 +74,9 @@ const connectMail = async (model: MockLanguageModelV4) => {
     ...AgentServices.profile(),
   });
 
-  mail = await mailHandle.connect(AgentServices.connection(model));
+  mail = await mailHandle.connect(
+    AgentServices.connection({ model, autoDraftModel: model }),
+  );
 };
 
 useMemoryMongo(database);

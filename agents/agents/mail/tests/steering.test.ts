@@ -81,7 +81,9 @@ describe("steering a running Manage Inbox task", () => {
       ...AgentServices.profile(),
     });
 
-    mail = await mailHandle.connect(AgentServices.connection(model));
+    mail = await mailHandle.connect(
+      AgentServices.connection({ model, autoDraftModel: model }),
+    );
 
     task = await requester.propose(AGENT_NAME, "Archive the newsletters", {
       skill: MANAGE_INBOX_SKILL,
@@ -146,7 +148,10 @@ describe("steering a running Manage Inbox task", () => {
       text: CHANGE,
     } as IncomingMessage;
 
-    const { onMessage } = AgentServices.connection(steeringModel());
+    const { onMessage } = AgentServices.connection({
+      model: steeringModel(),
+      autoDraftModel: steeringModel(),
+    });
 
     expect(() => onMessage?.(change, requester)).toThrow(
       "isn't taking changes right now",

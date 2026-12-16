@@ -22,6 +22,7 @@ import type {
 import {
   composeReplyDraft,
   CursorExpiredError,
+  parseIncomingEmail,
 } from "../src/autoDraft/utils.js";
 import {
   computeAgeCutoff,
@@ -185,6 +186,16 @@ export class FakeMailboxSource implements MailboxSource {
     }
 
     return email.raw;
+  }
+
+  public async findByMessageId(messageId: string) {
+    for (const email of this.emails.filter(({ isDraft }) => !isDraft)) {
+      if ((await parseIncomingEmail(email.raw)).messageId === messageId) {
+        return email.id;
+      }
+    }
+
+    return undefined;
   }
 
   public async createDraftOnce(

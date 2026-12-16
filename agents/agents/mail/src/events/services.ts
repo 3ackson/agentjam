@@ -5,8 +5,10 @@ import {
   type TriggerContext,
   type TriggerSchedule,
 } from "@agentjam/sdk";
+import { AUTO_DRAFT_REPLIES_SKILL } from "../agent/constants.js";
 import { WatchCommands } from "../autoDraft/commands.js";
 import { AutoDraftCoordinator } from "../autoDraft/coordinator.js";
+import { autoDraftRuleSchema } from "../autoDraft/types.js";
 import { emailConnection } from "../connections/constants.js";
 import { createMailAdapter } from "../mail/commands.js";
 import { EMAIL_RECEIVED_TRIGGER_NAME } from "./constants.js";
@@ -55,6 +57,10 @@ class Services {
         principal: schedule.principal,
         requester: schedule.from,
         since: new Date(),
+        skill: schedule.skill,
+        ...(schedule.skill === AUTO_DRAFT_REPLIES_SKILL && {
+          rule: autoDraftRuleSchema.parse(schedule.input),
+        }),
       },
     );
 

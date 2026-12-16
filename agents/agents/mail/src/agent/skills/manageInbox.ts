@@ -196,8 +196,9 @@ const requesterGuidelines = () => [
     "and when. Do the work now as well only when the request also asks for it now",
   `Schedule the skill that fits the work: ${DAILY_BRIEFING_SKILL} for a briefing, ${FOLLOW_UP_REMINDERS_SKILL} ` +
     `for what is still waiting for an answer, and ${CATEGORIZE_EMAILS_SKILL} to label each new email by category. ` +
-    `Schedule ${MANAGE_INBOX_SKILL} itself, on a cron or on the ${EMAIL_RECEIVED_TRIGGER_NAME} trigger, only for ` +
-    "work no other skill does, with a task that says what each run does",
+    "To draft replies to new email, add an auto-draft rule with addAutoDraftRule rather than opening a " +
+    `schedule yourself. Schedule ${MANAGE_INBOX_SKILL} itself, on a cron or on the ${EMAIL_RECEIVED_TRIGGER_NAME} ` +
+    "trigger, only for work no other skill does, with a task that says what each run does",
   'Write a schedule\'s task as what one run does, leaving out when it runs, such as "every minute" or ' +
     '"from now on", which its cron or trigger already says, and any period the request doesn\'t name, so ' +
     "each run covers the skill's own default period",
@@ -311,6 +312,7 @@ const ruleGuidelines = () => [
   "Add, change or remove auto-draft rules only when the request asks for replies to be drafted from now on, " +
     "or asks about those rules. A rule drafts replies to new email after this task ends, while saveDraft " +
     "writes a reply now",
+  "Manage auto-draft rules only with the auto-draft rule tools, never with scheduleForRequester",
   ...autoDraftRuleGuidelines(),
 ];
 

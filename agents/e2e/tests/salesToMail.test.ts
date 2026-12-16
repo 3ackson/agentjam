@@ -140,7 +140,9 @@ const connectAgents = async (toolName: "saveDraft" | "sendEmail") => {
         (model) => new MockLanguageModelV4({ modelId: model }),
       ),
     ),
-    await mailHandle.connect(MailServices.connection(mailModel)),
+    await mailHandle.connect(
+      MailServices.connection({ model: mailModel, autoDraftModel: mailModel }),
+    ),
   ];
 };
 

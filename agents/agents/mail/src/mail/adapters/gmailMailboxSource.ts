@@ -110,6 +110,16 @@ export class GmailMailboxSource implements MailboxSource {
     return Buffer.from(data.raw!, "base64url");
   }
 
+  public async findByMessageId(messageId: string) {
+    const { data } = await this.client.users.messages.list({
+      userId: "me",
+      q: messageIdQuery(messageId),
+      maxResults: 1,
+    });
+
+    return data.messages?.[0]?.id ?? undefined;
+  }
+
   /** {@inheritDoc MailboxSource.createDraftOnce} */
   public async createDraftOnce(
     draftKey: string,

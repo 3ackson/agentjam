@@ -79,7 +79,9 @@ describe("asking the requester in Manage Inbox", () => {
       ...AgentServices.profile(),
     });
 
-    mail = await mailHandle.connect(AgentServices.connection(model));
+    mail = await mailHandle.connect(
+      AgentServices.connection({ model, autoDraftModel: model }),
+    );
 
     requester = await (
       await create({ name: "alice", network })

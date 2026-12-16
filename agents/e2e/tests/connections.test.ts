@@ -49,7 +49,7 @@ describe("OAuth connections", () => {
       connectAgent(
         addressOf(MAIL_NAME),
         MailServices.profile(),
-        MailServices.connection(model),
+        MailServices.connection({ model, autoDraftModel: model }),
       ),
       connectAgent(
         addressOf(SECURITY_NAME),

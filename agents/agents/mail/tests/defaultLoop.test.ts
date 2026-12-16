@@ -147,7 +147,9 @@ const connectMail = async (
     ...AgentServices.profile(),
   });
 
-  mail = await handle.connect(AgentServices.connection(model));
+  mail = await handle.connect(
+    AgentServices.connection({ model, autoDraftModel: model }),
+  );
 };
 
 const promptOfCall = (call: number) =>

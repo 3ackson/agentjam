@@ -99,7 +99,7 @@ class Services {
 
     const constructTools = (actions: MailChangeAction[]) => ({
       ...mailTools(task, adapter, credentials, actions),
-      ...autoDraftTools(task, adapter, credentials),
+      ...autoDraftTools(agent, task, adapter, credentials),
       ...reportTools(task, adapter, credentials, model),
       ...questionTools(task),
       readSkill: GuideServices.readTool(guides),

@@ -26,9 +26,12 @@ export const accountChoice = () =>
 export const autoDraftRuleGuidelines = () => [
   "List the current rules first, and change an existing rule rather than adding a near-duplicate",
   "Separate each request into a filter, describing which emails get a reply, and instructions, describing how to write replies",
-  "Each email gets at most one draft, from the first rule in the list whose filter matches",
+  "Each rule runs as a schedule that starts once this task completes, so it drafts replies only to emails " +
+    "arriving after that",
+  "Each email gets at most one draft, from whichever matching rule drafts first",
+  "Each new email a rule checks is a small charge to the requester",
   "Replies are only ever saved as drafts for the user to review, never sent",
-  "After listing or changing the rules, finish by stating the rules now in effect, in the order they're tried",
+  "After listing or changing the rules, finish by stating the rules now in effect",
 ];
 
 export const followUpGuidelines = () => [

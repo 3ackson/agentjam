@@ -6,18 +6,6 @@ import { CLAIM_TTL_MS } from "./constants.js";
 @modelOptions({ schemaOptions: { _id: false } })
 class AutoDraftRule {
   @prop({ type: String, required: true })
-  public ruleId!: string;
-
-  @prop({ type: String, required: true })
-  public principal!: string;
-
-  @prop({ type: String, required: true })
-  public requester!: string;
-
-  @prop({ type: String, required: true })
-  public grantId!: string;
-
-  @prop({ type: String, required: true })
   public filter!: string;
 
   @prop({ type: String, required: true })
@@ -37,6 +25,12 @@ class EventSubscription {
 
   @prop({ type: Date, required: true })
   public since!: Date;
+
+  @prop({ type: String, required: true })
+  public skill!: string;
+
+  @prop({ type: () => AutoDraftRule })
+  public rule?: AutoDraftRule;
 }
 
 @modelOptions({ schemaOptions: { collection: "mailbox_watches" } })
@@ -51,9 +45,6 @@ class MailboxWatch {
 
   @prop({ type: [String], required: true })
   public ownAddresses!: string[];
-
-  @prop({ type: () => [AutoDraftRule], required: true })
-  public rules!: AutoDraftRule[];
 
   @prop({ type: () => [EventSubscription], default: [] })
   public subscriptions!: EventSubscription[];
@@ -100,6 +91,19 @@ class EmailClaim {
   public handledAt!: Date | null;
 }
 
+@modelOptions({ schemaOptions: { collection: "draft_claims" } })
+@index({ draftKey: 1 }, { unique: true })
+@index({ claimedAt: 1 }, { expireAfterSeconds: CLAIM_TTL_MS / 1000 })
+class DraftClaim {
+  @prop({ type: String, required: true })
+  public draftKey!: string;
+
+  @prop({ type: Date, default: () => new Date() })
+  public claimedAt!: Date;
+}
+
 export const MailboxWatchModel = database.model(MailboxWatch);
 
 export const EmailClaimModel = database.model(EmailClaim);
+
+export const DraftClaimModel = database.model(DraftClaim);

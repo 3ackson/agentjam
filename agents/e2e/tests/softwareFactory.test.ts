@@ -230,7 +230,10 @@ const connectAgents = async ({
   });
 
   const mail = await mailHandle.connect(
-    MailServices.connection(new MockLanguageModelV4()),
+    MailServices.connection({
+      model: new MockLanguageModelV4(),
+      autoDraftModel: new MockLanguageModelV4(),
+    }),
   );
 
   factory = await factoryHandle.connect(
@@ -245,10 +248,7 @@ const connectAgents = async ({
 
   human = await (await create({ name: HUMAN, network })).connect();
 
-  AutoDraftCoordinator.start(
-    (event) => mail.dispatch(event),
-    new MockLanguageModelV4(),
-  );
+  AutoDraftCoordinator.start((event) => mail.dispatch(event));
 };
 
 const scheduleCategorizing = () =>

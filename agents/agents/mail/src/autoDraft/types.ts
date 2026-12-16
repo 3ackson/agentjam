@@ -1,5 +1,8 @@
-import type { DispatchedEvent } from "@agentjam/sdk";
+import type { DispatchedEvent, IncomingTask } from "@agentjam/sdk";
 import type { Types } from "mongoose";
+import { z } from "zod";
+import { accountInputSchema } from "../auth/types.js";
+import type { EmailEventData } from "../events/types.js";
 import type { MailProvider } from "../mail/types.js";
 
 export interface Mailbox {
@@ -7,18 +10,45 @@ export interface Mailbox {
   emailAddress: string;
 }
 
-export interface AutoDraftRule {
-  ruleId: string;
-  principal: string;
-  requester: string;
-  grantId: string;
-  filter: string;
-  instructions: string;
-}
+export const autoDraftRuleSchema = z.object({
+  filter: z
+    .string()
+    .min(1)
+    .describe("Which new emails should get a drafted reply"),
+  instructions: z.string().min(1).describe("How to write each drafted reply"),
+});
 
-export interface AutoDraftRuleChanges {
-  filter?: string | undefined;
-  instructions?: string | undefined;
+export const autoDraftInputSchema = accountInputSchema.extend(
+  autoDraftRuleSchema.shape,
+);
+
+export type AutoDraftRule = z.infer<typeof autoDraftRuleSchema>;
+
+/** A run of Auto Draft Replies, with the schedule's rule and the email whose event started it. */
+export type AutoDraftTask = IncomingTask<
+  z.infer<typeof autoDraftInputSchema>,
+  { data: EmailEventData }
+>;
+
+export const autoDraftStatusSchema = z.enum([
+  "drafted",
+  "alreadyDrafted",
+  "notMatching",
+  "missing",
+]);
+
+export type AutoDraftStatus = z.infer<typeof autoDraftStatusSchema>;
+
+export const autoDraftOutputSchema = z.object({
+  messageId: z.string(),
+  status: autoDraftStatusSchema,
+});
+
+/** A reply to draft: the key keeping its email to one draft, the email's provider id and the rule's instructions. */
+export interface DraftRequest {
+  draftKey: string;
+  id: string;
+  instructions: string;
 }
 
 export interface EventSubscription {
@@ -26,12 +56,14 @@ export interface EventSubscription {
   principal: string;
   requester: string;
   since: Date;
+  skill: string;
+  /** The rule an Auto Draft Replies schedule drafts by, absent for every other skill. */
+  rule?: AutoDraftRule | undefined;
 }
 
 export interface WatchSnapshot extends Mailbox {
   id: string;
   ownAddresses: string[];
-  rules: AutoDraftRule[];
   subscriptions: EventSubscription[];
   watchingSince: Date;
   cursor: string | null;
@@ -41,8 +73,7 @@ export interface WatchSnapshot extends Mailbox {
 }
 
 export interface WatchPull {
-  rules?: Partial<AutoDraftRule>;
-  subscriptions?: Partial<EventSubscription>;
+  subscriptions: Partial<EventSubscription>;
 }
 
 export interface WatchCursor {
@@ -132,6 +163,14 @@ export interface MailboxSource {
    * @return The raw message.
    */
   fetchRaw(id: string): Promise<Buffer | string>;
+
+  /**
+   * Finds a received email by its Message-ID header.
+   *
+   * @param messageId The email's Message-ID, with its angle brackets.
+   * @return The email's provider message id, or nothing once no email in the mailbox has that Message-ID.
+   */
+  findByMessageId(messageId: string): Promise<string | undefined>;
 
   /**
    * Saves a reply to an email as a draft in its thread, unless a draft with the same key already exists.
