@@ -1,5 +1,9 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { LARGE_UPLOAD_LIMITS, uploadLimitsText } from "@agentjam/lib-harness";
+import {
+  LARGE_UPLOAD_LIMITS,
+  startClock,
+  uploadLimitsText,
+} from "@agentjam/lib-harness";
 import {
   accept,
   defineSkill,
@@ -12,6 +16,7 @@ import { githubOAuth } from "../../connections/constants.js";
 import { ConversationCommands } from "../../conversations/commands.js";
 import { GitHubServices } from "../../github/services.js";
 import { findLinkedRepositories, parseRepository } from "../../github/utils.js";
+import { RUN_BUDGETS } from "../../pi/constants.js";
 import { PiServices } from "../../pi/services.js";
 import { sessionId } from "../../pi/utils.js";
 import { RequesterToolServices } from "../../requesterTools/services.js";
@@ -334,7 +339,12 @@ export const implementChange = defineSkill({
     // from a schedule's standing text or an untrusted issue or CI log.
     const requesterTools =
       task.scheduleId === undefined
-        ? RequesterToolServices.offer(agent, task, RUNNABLE_SKILL_NAMES)
+        ? RequesterToolServices.offer(
+            agent,
+            task,
+            RUNNABLE_SKILL_NAMES,
+            startClock(RUN_BUDGETS[task.input.delivery], task.input.model),
+          )
         : [];
 
     return RunServices.changeRepository(

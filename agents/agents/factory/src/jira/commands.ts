@@ -9,6 +9,7 @@ import type {
   AccessibleResource,
   JiraIssue,
   JiraSearchPage,
+  JiraSearchRequest,
   JiraTransition,
 } from "./types.js";
 
@@ -24,8 +25,7 @@ class Jira {
   public searchIssues(
     token: string,
     cloudId: string,
-    jql: string,
-    nextPageToken?: string,
+    { jql, nextPageToken, changelog }: JiraSearchRequest,
   ) {
     return this.request<JiraSearchPage>(
       token,
@@ -34,7 +34,7 @@ class Jira {
       {
         jql,
         fields: ["summary"],
-        expand: "changelog",
+        ...(changelog && { expand: "changelog" }),
         maxResults: SEARCH_PAGE_SIZE,
         ...(nextPageToken === undefined ? {} : { nextPageToken }),
       },

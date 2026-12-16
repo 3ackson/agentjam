@@ -2,6 +2,8 @@ import {
   clockNote,
   fillMissingInput,
   timeIsUp,
+  type RequesterCall,
+  type RequesterGuard,
   type ToolOutput,
 } from "@agentjam/lib-harness";
 import {
@@ -13,8 +15,10 @@ import type { ModelMessage } from "ai";
 import type { IncidentRecord } from "../incidents/types.js";
 import { FINISH_TOOL_NAME } from "../investigation/constants.js";
 import {
+  delegationSchema,
   inputPropertiesSchema,
   skillCallSchema,
+  type DelegationRule,
   type PinnedCall,
   type RequestInput,
   type RequestLoop,
@@ -35,6 +39,33 @@ export const constructToolOutput = (message: string): ToolOutput => ({
   message,
   images: [],
 });
+
+export const findDelegationRefusal = (
+  call: RequesterCall | undefined,
+  rules: DelegationRule[],
+) => {
+  if (call?.name !== "delegateTask") return undefined;
+
+  const parsed = delegationSchema.safeParse(call.input);
+
+  if (!parsed.success) return undefined;
+
+  const { agent, skill } = parsed.data;
+
+  return rules.find(
+    (rule) =>
+      rule.agent === agent &&
+      (rule.skill === undefined || rule.skill === skill),
+  )?.refusal;
+};
+
+export const constructDelegationGuard =
+  (rules: DelegationRule[]): RequesterGuard =>
+  async (work, call) => {
+    const refusal = findDelegationRefusal(call, rules);
+
+    return refusal === undefined ? work() : constructToolOutput(refusal);
+  };
 
 export const listRunnableSkills = (skills: readonly SkillCard[]) =>
   skills

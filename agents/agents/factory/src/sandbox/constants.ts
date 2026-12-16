@@ -9,6 +9,9 @@ export const SANDBOX_MEMORY_MIB = 4096;
 
 export const SANDBOX_TIMEOUT_MS = 45 * 60_000;
 
+// INVARIANT: far shorter than SANDBOX_TIMEOUT_MS, so a sandbox kept running never times out between beats.
+export const SANDBOX_HEARTBEAT_MS = 10 * 60_000;
+
 export const MAX_DELIVERY_BYTES = 50 * 1024 * 1024;
 
 // INVARIANT: package.json lists template/ in its files, so the deployed agent ships it beside dist/.

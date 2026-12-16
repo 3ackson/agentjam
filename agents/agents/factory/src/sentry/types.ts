@@ -15,8 +15,14 @@ export interface SentryIssue {
   permalink: string;
   level: string;
   firstSeen: string;
+  lastSeen?: string | undefined;
   count: string;
   project?: { id: string; slug: string } | undefined;
+}
+
+export interface SentryIssueQuery extends SentryProjectReference {
+  /** A Sentry issue search, such as `is:unresolved level:error`. */
+  query: string;
 }
 
 export interface SentryProjectReference {

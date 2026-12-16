@@ -445,18 +445,22 @@ pi can stop mid-task to ask the requester a question when the task is ambiguous 
 
 ## Requester tools
 
-A one-off Implement Change task lets pi act for its requester with the harness's requester tools, which `RequesterToolServices.offer` takes from `RequesterServices.networkTools`, and pi's system prompt lists with their JSON Schemas. The harness applies every offering rule, such as filling `{}` for a skill input pi leaves out.
+A one-off Implement Change task lets pi act for its requester with the harness's requester and network tools, which `RequesterToolServices.offer` takes from `CatalogServices.networkTools` and `RequesterServices.networkTools`, the latter with a clock started from the run's budget (`RUN_BUDGETS`) and the task's model, and pi's system prompt lists with their JSON Schemas. The harness applies every offering rule, such as filling `{}` for a skill input pi leaves out.
 
+- `searchTools` and `callTool` reach the requester's GitHub through GitHub's MCP server (`GITHUB_MCP_SERVER`), on the agent's own GitHub App connection, so a tool is named like `github-app.list_issues`. Only these tools of it are offered: `search_code`, `get_file_contents`, `list_issues`, `search_issues`, `issue_read`, `list_pull_requests`, `search_pull_requests`, `pull_request_read`, `list_commits`, `get_commit`, `list_workflow_runs` and `get_job_logs` to read, and `issue_write` and `add_issue_comment` to write. A tool listed without a schema loads it from the server on its first call, and a long result is cut short rather than spilled to a file.
 - `runSkill` runs Plan Change, Explore Repository, Review Pull Request, Investigate, Manage Repository Secrets or Maintain Repository (`RUNNABLE_SKILL_NAMES`) as a subtask the agent proposes to itself, and returns its result.
 - `forwardArtifact` delivers a file a subtask returned, such as Explore Repository's `answer.md`, as a result of the task.
 - `scheduleForRequester` starts a schedule of a schedulable skill for the requester, on a cron or a trigger, such as Maintain Repository weekly or Review Pull Request on each new pull request. It never starts a follow-up (`then`), and it's left out when the task opted out of schedules.
-- pi calls one by writing `{"tool": string, "input": object}` to `/home/user/question.json`, the file the finish gate already stops for, and ending its turn. `CodingSandbox.code` returns the call, and `RunServices.code` runs it with `RequesterToolServices.call`, then runs pi again in the same session with `PiServices.calledPrompt`, up to 5 times per prompt (`MAX_REQUESTER_CALLS`). A call after the last fails the run.
-- A scheduled run gets no tools, since its request comes from a schedule's standing text or an untrusted issue or CI log.
+- `findAgents`, `getAgent`, `prepareDelegates`, `sendMessage`, `delegateTask`, `waitForTasks` and `cancelTask` find, message and delegate to other agents. To run several delegations at once, pi starts each with `wait` off and waits for them with one `waitForTasks` call.
+- pi calls one by writing `{"tool": string, "input": object}` to `/home/user/question.json`, the file the finish gate already stops for, and ending its turn. `CodingSandbox.code` returns the call, and `RunServices.code` runs it with `RequesterToolServices.call`, then runs pi again in the same session with `PiServices.calledPrompt`, up to 30 times per prompt (`MAX_REQUESTER_CALLS`). A call after the last fails the run.
+- A scheduled run gets no tools, since its request comes from a schedule's standing text or an untrusted issue or CI log, and neither does the blind review of a change or a Review Pull Request or Monitor Pull Request Reviews task.
 
 ### Known limits
 
 - The sandbox keeps running, and billing, while a subtask runs, and a subtask longer than the sandbox's 75-minute timeout outlives it.
 - Each call costs a pi restart in the same session.
+- The requester's GitHub writes, `issue_write` and `add_issue_comment`, are limited to what the request asks for by pi's prompt alone.
+- pi's model cost is billed as its run reports it, not to the clock the network tools are given, so that clock's spend stays at zero and `delegateTask` caps each delegated task's price at the run's whole cost ceiling rather than what is left of it.
 
 ## Typed output
 
@@ -540,6 +544,7 @@ pi calls the model provider from inside the sandbox, but the provider's API key 
   - `utils.ts` holds the report and artifact builders, and the description fragment and proposal checks several skills share.
   - `constants.ts` holds the skill names, prices and artifact keys.
 - `src/connections/constants.ts` declares `githubOAuth`, the GitHub App connection every skill and entity imports.
+- `src/catalog/constants.ts` declares `GITHUB_MCP_SERVER`, the GitHub MCP server and tool allowlist the requester tools search and call.
 - `src/auth/`, `src/checkpoints/`, `src/conversations/`, `src/credentials/`, `src/github/`, `src/pi/`, `src/requesterTools/`, `src/reviews/`, `src/runs/`, `src/sandbox/`, `src/sessionBackups/`, `src/snapshots/`, `src/splits/`, `src/steering/`, `src/task/`, `src/traces/`, `src/triggers/`, `src/watermarks/` and `src/webhooks/` are entities following the root `AGENTS.md` layout:
   - `auth/` serves the GitHub App's callback URL, which finishes `githubOAuth`'s connections, whose grants AgentJam keeps, and confirms repository access changes on the secret pages' `messagePage`, in the same theme as the SDK's OAuth pages, and its webhook URL.
   - `checkpoints/` stores how far each task got, so a resumed attempt can reconnect to its sandbox and skip finished steps.

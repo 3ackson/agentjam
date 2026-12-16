@@ -1,5 +1,8 @@
+import { clockGuard, type LoopClock } from "@agentjam/lib-harness";
 import { artifact, attachment, type Delegate } from "@agentjam/sdk";
-import { tool, type ToolSet } from "ai";
+import { tool, type Tool, type ToolSet } from "ai";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { EMAIL_ATTACHMENT_NAME } from "../bugReports/constants.js";
 import {
   CODER_AGENT_NAME,
@@ -11,15 +14,20 @@ import {
 import { CoderServices } from "../coder/services.js";
 import { IncidentServices } from "../incidents/services.js";
 import { pullRequestReport } from "../incidents/utils.js";
-import { MAX_LISTED_INCIDENTS, REVIEW_REPORT_NAME } from "./constants.js";
+import {
+  MAX_LISTED_INCIDENTS,
+  MAX_READ_CHARS,
+  REVIEW_REPORT_NAME,
+} from "./constants.js";
 import {
   exploreRepositoryToolSchema,
   implementChangeToolSchema,
   listIncidentsToolSchema,
+  readResultToolSchema,
   reviewPullRequestToolSchema,
   type RequestLoop,
 } from "./types.js";
-import { describeIncident, runTimed } from "./utils.js";
+import { constructToolOutput, describeIncident, runTimed } from "./utils.js";
 
 class Tools {
   /**
@@ -49,8 +57,8 @@ class Tools {
       implementChange: tool({
         description:
           `Has ${CODER_AGENT_NAME} make a change to a repository's code in its own sandbox and open a pull ` +
-          "request with it, or push it to an open pull request. It waits for the pull request's CI and " +
-          `addresses its review feedback for ${REVIEW_SUBSCRIPTION_DAYS} days. The requester gets its ` +
+          "request with it, or push it to an open pull request. It waits for the pull request's CI unless " +
+          `monitorCi is off, and addresses its review feedback for ${REVIEW_SUBSCRIPTION_DAYS} days. The requester gets its ` +
           "pull-request.md, and you get the same report.",
         inputSchema: implementChangeToolSchema,
         execute: ({ request, ...input }) =>
@@ -58,7 +66,7 @@ class Tools {
             const { report } = await CoderServices.implementChange(
               agent,
               task,
-              { ...input, model, monitorCi: true },
+              { ...input, model },
               request,
               { model: loop.model, attachments },
             );
@@ -130,6 +138,47 @@ class Tools {
           }),
       }),
     };
+  }
+
+  public readResultTool(directory: string, loop: LoopClock): Tool {
+    const guard = clockGuard(loop);
+
+    return tool({
+      description:
+        "Reads lines of a file a tool's result was written to because it was too long to show, such as a " +
+        "callTool result. A list's file holds one JSON row per line.",
+      inputSchema: readResultToolSchema,
+      execute: async ({ file, offset, limit }) => {
+        const { message } = await guard(async () =>
+          constructToolOutput(
+            await this.readResult(directory, file, offset, limit),
+          ),
+        );
+
+        return message;
+      },
+    });
+  }
+
+  private async readResult(
+    directory: string,
+    file: string,
+    offset: number,
+    limit: number,
+  ) {
+    const path = resolve(directory, file);
+
+    if (dirname(path) !== directory) {
+      return `${file} holds no tool result, so read only the files tool results name.`;
+    }
+
+    const lines = (await readFile(path, "utf8")).split("\n");
+    const shown = lines.slice(offset, offset + limit).join("\n");
+    const end = Math.min(offset + limit, lines.length);
+
+    return shown.length > MAX_READ_CHARS
+      ? `${shown.slice(0, MAX_READ_CHARS)}\nThe lines were cut short, so read fewer of them at a time.`
+      : `${shown}\nLines ${offset} to ${end - 1} of ${lines.length}.`;
   }
 }
 

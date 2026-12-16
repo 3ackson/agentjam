@@ -1,6 +1,16 @@
 import { ModelServices } from "@agentjam/lib-models";
-import { MOCK_FINISH_REASON, MOCK_USAGE } from "@agentjam/lib-testing";
-import { create, MemoryRelay, type Agent } from "@agentjam/sdk";
+import {
+  FakeMcpServer,
+  MOCK_FINISH_REASON,
+  MOCK_USAGE,
+} from "@agentjam/lib-testing";
+import {
+  artifact,
+  create,
+  MemoryRelay,
+  type Agent,
+  type IncomingTask,
+} from "@agentjam/sdk";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -11,6 +21,7 @@ import {
 } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { implementChangeInputSchema } from "../src/agent/skills/implementChange.js";
+import { GITHUB_MCP_URL } from "../src/catalog/constants.js";
 import { GitHubServices } from "../src/github/services.js";
 import {
   ANSWER_FILE_PATH,
@@ -70,6 +81,30 @@ const REQUEST = "Trim coupon codes in https://github.com/acme/widgets";
 const PULL_REQUEST_URL = "https://github.com/acme/widgets/pull/12";
 
 const REPOSITORY_REF = { owner: "acme", name: "widgets" };
+
+const CATALOG_TOOL_NAMES = ["searchTools", "callTool"];
+
+const NETWORK_TOOL_NAMES = [
+  "findAgents",
+  "getAgent",
+  "prepareDelegates",
+  "sendMessage",
+  "delegateTask",
+  "waitForTasks",
+  "cancelTask",
+];
+
+const HELPER_NAME = "helper";
+
+const summarize = (part: string): RequesterCall => ({
+  tool: "delegateTask",
+  input: {
+    agent: HELPER_NAME,
+    skill: "Summarize",
+    task: `Summarize the ${part}`,
+    wait: false,
+  },
+});
 
 const WEEKLY_UPKEEP: RequesterCall = {
   tool: "scheduleForRequester",
@@ -254,8 +289,10 @@ describe("The requester tools of a coding run", () => {
     const resumed = sandbox.code.mock.calls[1]?.[0].prompt;
 
     expect(getBootedToolNames()).toEqual([
+      ...CATALOG_TOOL_NAMES,
       "runSkill",
       "scheduleForRequester",
+      ...NETWORK_TOOL_NAMES,
       "forwardArtifact",
     ]);
 
@@ -272,7 +309,109 @@ describe("The requester tools of a coding run", () => {
 
     await task.result();
 
-    expect(getBootedToolNames()).toEqual(["runSkill", "forwardArtifact"]);
+    expect(getBootedToolNames()).toEqual([
+      ...CATALOG_TOOL_NAMES,
+      "runSkill",
+      ...NETWORK_TOOL_NAMES,
+      "forwardArtifact",
+    ]);
+  });
+
+  it("searches the requester's GitHub and calls a tool of it on their token", async () => {
+    const github = await FakeMcpServer.start({
+      tools: [
+        {
+          name: "list_issues",
+          description: "Lists a repository's issues",
+          inputSchema: { type: "object" },
+          call: () => [{ number: 7, title: "Coupons break at checkout" }],
+        },
+      ],
+    });
+
+    const realFetch = globalThis.fetch;
+
+    vi.stubGlobal("fetch", (input: string | URL, init?: RequestInit) =>
+      realFetch(String(input).replace(GITHUB_MCP_URL, github.url), init),
+    );
+
+    sandbox.code
+      .mockResolvedValueOnce(
+        constructRun({ tool: "searchTools", input: { query: "list issues" } }),
+      )
+      .mockResolvedValueOnce(
+        constructRun({
+          tool: "callTool",
+          input: {
+            name: "github-app.list_issues",
+            input: JSON.stringify({ owner: "acme", repo: "widgets" }),
+          },
+        }),
+      );
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      schedules: false,
+    });
+
+    await task.result();
+    await github.close();
+
+    expect(sandbox.code.mock.calls[1]?.[0].prompt).toContain(
+      "github-app.list_issues",
+    );
+
+    expect(sandbox.code.mock.calls[2]?.[0].prompt).toContain(
+      "Coupons break at checkout",
+    );
+
+    expect(github.authorizations).toContain("Bearer gh-test-token");
+  });
+
+  it("delegates parts to another agent without waiting, and hands pi their results after one wait", async () => {
+    const helper = await (
+      await create({
+        name: HELPER_NAME,
+        network,
+        skills: [
+          {
+            name: "Summarize",
+            description: "Summarizes",
+            perform: async ({ text }: IncomingTask) =>
+              artifact(`Done: ${text}`, { name: "summary.md" }),
+          },
+        ],
+      })
+    ).connect();
+
+    const call = vi.spyOn(RequesterToolServices, "call");
+
+    sandbox.code
+      .mockResolvedValueOnce(constructRun(summarize("cart")))
+      .mockResolvedValueOnce(constructRun(summarize("checkout")))
+      .mockImplementationOnce(async () => {
+        const started = await Promise.all(
+          call.mock.results.map(({ value }) => value),
+        );
+
+        return constructRun({
+          tool: "waitForTasks",
+          input: {
+            taskIds: started.map((text) => JSON.parse(text).taskId),
+          },
+        });
+      });
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      schedules: false,
+    });
+
+    await task.result();
+    await helper.close();
+
+    const waited = sandbox.code.mock.calls[3]?.[0].prompt;
+
+    expect(waited).toContain("Done: Summarize the cart");
+    expect(waited).toContain("Done: Summarize the checkout");
   });
 
   it("runs a named skill as a subtask and hands pi its result", async () => {

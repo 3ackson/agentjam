@@ -2,6 +2,7 @@ import { modelChoiceSchema, type SupportedModel } from "@agentjam/lib-models";
 import { z } from "zod";
 import type { LinkedIssue } from "../coder/types.js";
 import { REPOSITORY_PATTERN } from "../github/constants.js";
+import { DEFAULT_BOARD_STATUSES } from "./constants.js";
 
 export type BoardProvider = "github" | "jira";
 
@@ -89,12 +90,12 @@ export const githubProjectSchema = z.object({
   inProgress: z
     .string()
     .min(1)
-    .default("In Progress")
+    .default(DEFAULT_BOARD_STATUSES.inProgress)
     .describe("The status for an issue the coder agent is working on"),
   inReview: z
     .string()
     .min(1)
-    .default("In Review")
+    .default(DEFAULT_BOARD_STATUSES.inReview)
     .describe("The status for an issue whose pull request is open"),
 });
 
@@ -141,12 +142,12 @@ export const jiraIssuesInputSchema = z.object({
   inProgress: z
     .string()
     .min(1)
-    .default("In Progress")
+    .default(DEFAULT_BOARD_STATUSES.inProgress)
     .describe("The status to move an issue to when work on it starts"),
   inReview: z
     .string()
     .min(1)
-    .default("In Review")
+    .default(DEFAULT_BOARD_STATUSES.inReview)
     .describe("The status to move an issue to once its pull request opens"),
   ...modelChoiceSchema().shape,
 });

@@ -19,6 +19,7 @@ import {
   type AssignedJiraIssueEvent,
   type JiraAssignment,
   type JiraHistory,
+  type JiraIssueListing,
   type JiraSearchIssue,
   type JiraSite,
   type JiraTriggerConfig,
@@ -26,6 +27,7 @@ import {
 import {
   assignedJiraIssueEventId,
   isWorkAssignment,
+  jiraIssueUrl,
   quoteJql,
 } from "./utils.js";
 
@@ -153,6 +155,37 @@ class Services {
     return JiraCommands.getIssue(token, cloudId, key);
   }
 
+  public async searchIssues(
+    token: string,
+    { site, cloudId }: JiraSite,
+    jql: string,
+  ): Promise<JiraIssueListing[]> {
+    const issues: JiraIssueListing[] = [];
+    let nextPageToken: string | undefined;
+
+    for (let page = 0; page < MAX_SEARCH_PAGES; page++) {
+      const answer = await JiraCommands.searchIssues(token, cloudId, {
+        jql,
+        nextPageToken,
+        changelog: false,
+      });
+
+      issues.push(
+        ...answer.issues.map(({ key, fields }) => ({
+          key,
+          url: jiraIssueUrl({ site, key }),
+          summary: fields.summary,
+        })),
+      );
+
+      nextPageToken = answer.nextPageToken;
+
+      if (nextPageToken === undefined) break;
+    }
+
+    return issues;
+  }
+
   public async comment(
     token: string,
     { cloudId }: JiraSite,
@@ -201,12 +234,11 @@ class Services {
     let nextPageToken: string | undefined;
 
     for (let page = 0; page < MAX_SEARCH_PAGES; page++) {
-      const answer = await JiraCommands.searchIssues(
-        token,
-        site.cloudId,
+      const answer = await JiraCommands.searchIssues(token, site.cloudId, {
         jql,
         nextPageToken,
-      );
+        changelog: true,
+      });
 
       for (const issue of answer.issues) {
         const histories = issue.changelog?.histories ?? [];

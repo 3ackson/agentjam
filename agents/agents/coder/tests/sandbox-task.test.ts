@@ -6,7 +6,11 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SKILLS_DIRECTORY, SYSTEM_PROMPT_PATH } from "../src/pi/constants.js";
+import {
+  REVIEWER_SYSTEM_PROMPT_PATH,
+  SKILLS_DIRECTORY,
+  SYSTEM_PROMPT_PATH,
+} from "../src/pi/constants.js";
 import { OUTPUTS_DIRECTORY } from "../src/sandbox/constants.js";
 import { CodingSandbox } from "../src/sandbox/services.js";
 import type { SandboxFile } from "../src/sandbox/types.js";
@@ -81,6 +85,46 @@ describe("CodingSandbox's task directory", () => {
     expect(systemPrompt?.data).toContain(
       `Anything you write to ${OUTPUTS_DIRECTORY}/ is delivered`,
     );
+  });
+
+  it("tells the change's own run the requester tools, and its blind review none", async () => {
+    const remote = fakeRemote();
+    vi.mocked(Sandbox.create).mockResolvedValue(remote as unknown as Sandbox);
+
+    const sandbox = await CodingSandbox.boot({
+      ...BOOT_OPTIONS,
+      requesterTools: [
+        {
+          name: "delegateTask",
+          description: "Delegates a task",
+          inputSchema: { type: "object" },
+        },
+      ],
+    });
+
+    await sandbox.checkout("ghu_token");
+
+    await sandbox
+      .review({
+        prompt: "Review the change",
+        signal: new AbortController().signal,
+        onUpdate: () => {},
+        onCostCents: () => {},
+        onEvent: () => {},
+      })
+      .catch(() => undefined);
+
+    const files = writtenFiles(remote);
+    const own = files.find((file) => file.path === SYSTEM_PROMPT_PATH);
+
+    const review = files.find(
+      (file) => file.path === REVIEWER_SYSTEM_PROMPT_PATH,
+    );
+
+    expect(own?.data).toContain("delegateTask");
+    expect(review?.data).toBeDefined();
+    expect(review?.data).not.toContain("delegateTask");
+    expect(review?.data).not.toContain("searchTools");
   });
 
   it("is removed with the outputs directory before the sandbox is snapshotted", async () => {

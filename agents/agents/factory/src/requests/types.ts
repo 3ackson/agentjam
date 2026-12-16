@@ -11,6 +11,7 @@ import type { Agent, Attachment, IncomingTask } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { REPOSITORY_PATTERN } from "../github/constants.js";
+import { MAX_READ_LINES } from "./constants.js";
 
 const repositorySchema = z
   .string()
@@ -71,6 +72,14 @@ export const implementChangeToolSchema = z
       .boolean()
       .exactOptional()
       .describe("Whether a new pull request opens as a draft"),
+    monitorCi: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Whether the coder waits for the pull request's CI and pushes fixes for what fails, after opening it " +
+          "and after each round of review feedback it addresses. Turn it off when the request says not to " +
+          "wait for CI, or the repository has none",
+      ),
   })
   .refine(isOneBase, ONE_BASE_MESSAGE)
   .refine(
@@ -100,6 +109,28 @@ export const reviewPullRequestToolSchema = z.object({
 
 export const listIncidentsToolSchema = z.object({
   repository: repositorySchema,
+});
+
+export const readResultToolSchema = z.object({
+  file: z
+    .string()
+    .min(1)
+    .describe(
+      "The file a tool's result was written to, as that result names it",
+    ),
+  offset: z
+    .number()
+    .int()
+    .nonnegative()
+    .default(0)
+    .describe("The first line to read, counting from 0"),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(MAX_READ_LINES)
+    .default(MAX_READ_LINES)
+    .describe("How many lines to read"),
 });
 
 export const declineToolSchema = z.object({
@@ -134,6 +165,18 @@ export const inputPropertiesSchema = z.object({
 /** A skill call with its input pinned to the request's own, or why it's refused without running. */
 export type PinnedCall = { call: unknown } | { refusal: string };
 
+/** A delegation a loop refuses, to an agent's skill or to any of its skills when `skill` is left out, and why. */
+export interface DelegationRule {
+  agent: string;
+  skill?: string;
+  refusal: string;
+}
+
+export const delegationSchema = z.looseObject({
+  agent: z.string().optional(),
+  skill: z.string().optional(),
+});
+
 /** What every tool of a request's loop works with: the task, the agent, the model and the clock. */
 export interface RequestLoop {
   task: IncomingTask<RequestInput>;
@@ -145,10 +188,13 @@ export interface RequestLoop {
   files: Attachment[];
 }
 
-/** Where the loop works: an offline sandbox holding the request's files and the skill guides, when one is configured. */
+/**
+ * Where the loop works: an offline sandbox holding the request's files and the skill guides, when one is configured,
+ * or else the host, with a directory of its own for the tool results too long to show.
+ */
 export type RequestDesk =
   | { kind: "sandbox"; workspace: Workspace; uploads: Uploads; skills: Skill[] }
-  | { kind: "host" };
+  | { kind: "host"; results: string };
 
 /** How a request's loop ended: the answer its finish handed in, or why it declined. */
 export interface RequestState extends FinishGate {

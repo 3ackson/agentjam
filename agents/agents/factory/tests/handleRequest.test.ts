@@ -1,3 +1,4 @@
+import { WorkspaceCommands } from "@agentjam/lib-harness";
 import { DEFAULT_MODEL } from "@agentjam/lib-models";
 import { stubSandbox, useMemoryMongo } from "@agentjam/lib-testing";
 import {
@@ -6,7 +7,7 @@ import {
   type JsonSchema,
   type LabeledContent,
 } from "@agentjam/sdk";
-import { MockLanguageModelV4 } from "ai/test";
+import type { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -20,13 +21,21 @@ import {
 } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { BugReportServices } from "../src/bugReports/services.js";
-import { MONITOR_REVIEWS_SKILL_NAME } from "../src/coder/constants.js";
+import {
+  CODER_AGENT_NAME,
+  IMPLEMENT_CHANGE_SKILL_NAME,
+  MONITOR_REVIEWS_SKILL_NAME,
+} from "../src/coder/constants.js";
 import { database } from "../src/database/models.js";
 import { FeatureBuildModel } from "../src/features/models.js";
 import { FeatureServices } from "../src/features/services.js";
 import { IncidentModel } from "../src/incidents/models.js";
 import { requestInputSchema } from "../src/requests/types.js";
-import { REQUEST_SANDBOX_TAGS } from "../src/sandbox/constants.js";
+import {
+  REQUEST_SANDBOX_TAGS,
+  SANDBOX_HEARTBEAT_MS,
+  SANDBOX_TIMEOUT_MS,
+} from "../src/sandbox/constants.js";
 import { SandboxServices } from "../src/sandbox/services.js";
 import {
   ANSWER_MARKDOWN,
@@ -34,12 +43,19 @@ import {
   CHANGE_PLAN,
   promptText,
   PULL_REQUEST_REPORT,
-  textStep,
   toolCallStep,
   type ModelCall,
-  type ModelStep,
 } from "./fakes.js";
 import { connectFactoryNetwork, type FactoryNetwork } from "./network.js";
+import {
+  ANSWER,
+  finishStep,
+  loopCalls,
+  loopModel,
+  readLastToolText,
+  toolNames,
+  type LoopStep,
+} from "./requests.js";
 
 const { stubOAuth } = vi.hoisted(() => ({
   stubOAuth: (provider: string) => ({
@@ -66,8 +82,6 @@ const REQUEST = "Let shoppers save products to a wishlist.";
 
 const PULL_REQUEST_URL = "https://github.com/acme/shop/pull/8";
 
-const ANSWER = "The wishlist is built and reviewed.";
-
 const DECLINE_REASON = "Nothing the factory reaches books flights.";
 
 const SUMMARY_SCHEMA: JsonSchema = {
@@ -77,33 +91,10 @@ const SUMMARY_SCHEMA: JsonSchema = {
   additionalProperties: false,
 };
 
-const finishStep = (answer = ANSWER) => toolCallStep("finish", { answer });
-
-const toolNames = (call: ModelCall | undefined) =>
-  (call?.tools ?? []).map(({ name }) => name);
-
-const isLoopCall = (call: ModelCall) => toolNames(call).includes("finish");
-
-const loopCalls = (model: MockLanguageModelV4) =>
-  model.doGenerateCalls.filter(isLoopCall);
-
-type LoopStep = ModelStep | ((call: ModelCall) => ModelStep);
-
 const subtaskSchema = z.object({
   taskId: z.string(),
   artifacts: z.array(z.object({ id: z.string(), name: z.string().optional() })),
 });
-
-const readLastToolText = ({ prompt }: ModelCall) => {
-  const [result] = prompt
-    .flatMap((message) => (message.role === "tool" ? message.content : []))
-    .slice(-1);
-
-  const output = result?.type === "tool-result" ? result.output : undefined;
-  const [part] = output?.type === "content" ? output.value : [];
-
-  return part?.type === "text" ? part.text : "";
-};
 
 const forwardSteps = (names: string[]): LoopStep[] => {
   let subtask: z.infer<typeof subtaskSchema> | undefined;
@@ -121,25 +112,6 @@ const forwardSteps = (names: string[]): LoopStep[] => {
 
 const readFileId = (call: ModelCall, name: string) =>
   new RegExp(`${name}: ([\\w-]+)`).exec(promptText(call))?.[1];
-
-const loopModel = (
-  steps: LoopStep[],
-  answer: () => unknown = () => ({}),
-  modelId = "gpt-6-luna",
-) => {
-  let taken = 0;
-
-  return new MockLanguageModelV4({
-    modelId,
-    doGenerate: async (call) => {
-      if (!isLoopCall(call)) return textStep(JSON.stringify(answer()));
-
-      const step = steps[taken++] ?? finishStep();
-
-      return typeof step === "function" ? step(call) : step;
-    },
-  });
-};
 
 let network: FactoryNetwork;
 
@@ -515,6 +487,55 @@ describe("Handle Request", () => {
     );
   });
 
+  it("lets the model have the coder open a pull request without waiting for its CI", async () => {
+    await connect(
+      loopModel([
+        toolCallStep("implementChange", {
+          repository: REPOSITORY,
+          request: "Fix the README's typo.",
+          monitorCi: false,
+        }),
+      ]),
+    );
+
+    await (
+      await handle("Fix the README's typo, no need to wait for CI.")
+    ).result();
+
+    expect(network.coder.pullRequests()[0]?.input).toEqual({
+      repository: REPOSITORY,
+      model: DEFAULT_MODEL,
+      monitorCi: false,
+    });
+
+    await vi.waitFor(() =>
+      expect(network.coder.reviewMonitors()).toEqual([
+        expect.objectContaining({
+          config: expect.objectContaining({ monitorCi: false }),
+        }),
+      ]),
+    );
+  });
+
+  it("refuses to delegate a change around implementChange, opening no pull request", async () => {
+    const model = loopModel([
+      toolCallStep("delegateTask", {
+        agent: CODER_AGENT_NAME,
+        skill: IMPLEMENT_CHANGE_SKILL_NAME,
+        task: "Rename the cart's total() to subtotal().",
+        input: JSON.stringify({ repository: REPOSITORY }),
+      }),
+    ]);
+
+    await connect(model);
+    await (await handle("Rename the cart's total() to subtotal().")).result();
+
+    const [, afterRefusal] = loopCalls(model);
+
+    expect(promptText(afterRefusal!)).toContain("with implementChange");
+    expect(network.coder.pullRequests()).toEqual([]);
+  });
+
   it("has the coder answer a question about the code, with the request's files but never an email's addresses", async () => {
     const model = loopModel([
       toolCallStep("exploreRepository", {
@@ -702,5 +723,46 @@ describe("Handle Request", () => {
     expect(
       [...sandbox.files.keys()].some((path) => path.endsWith("app.log")),
     ).toBe(true);
+  });
+
+  it("keeps its sandbox running past the sandbox's timeout while the loop works, and stops once it ends", async () => {
+    vi.stubEnv("E2B_API_KEY", "test-e2b-key");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+    stubSandbox();
+    const extend = vi.mocked(WorkspaceCommands.setTimeout);
+    let duringLoop: number[] = [];
+
+    const timeouts = () => extend.mock.calls.map(([, timeoutMs]) => timeoutMs);
+
+    await connect(
+      loopModel([
+        () => {
+          extend.mockClear();
+          vi.advanceTimersByTime(SANDBOX_TIMEOUT_MS * 3);
+          duringLoop = timeouts();
+
+          return finishStep();
+        },
+      ]),
+    );
+
+    await (
+      await handle("Chart the errors in this log.", {
+        attachments: [attachment("ERROR checkout", { name: "app.log" })],
+      })
+    ).result();
+
+    extend.mockClear();
+    vi.advanceTimersByTime(SANDBOX_TIMEOUT_MS);
+
+    expect(duringLoop).toHaveLength(
+      Math.floor((SANDBOX_TIMEOUT_MS * 3) / SANDBOX_HEARTBEAT_MS),
+    );
+
+    expect(new Set(duringLoop)).toEqual(new Set([SANDBOX_TIMEOUT_MS]));
+    expect(timeouts()).toEqual([]);
+
+    vi.useRealTimers();
   });
 });

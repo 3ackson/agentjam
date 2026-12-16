@@ -16,10 +16,13 @@ import { WatermarkCommands } from "../watermarks/commands.js";
 import { SentryCommands } from "./commands.js";
 import {
   MAX_EVENT_PAGES,
+  MAX_ISSUE_PAGES,
   MAX_RELEASE_PAGES,
   SENTRY_COUNT_FIELD,
 } from "./constants.js";
 import type {
+  SentryIssue,
+  SentryIssueQuery,
   SentryIssueReference,
   SentryProjectReference,
   SentryProjectSources,
@@ -118,6 +121,35 @@ class Services {
         return count;
       },
     };
+  }
+
+  public async listIssues(
+    token: string,
+    { region, organization, project, query }: SentryIssueQuery,
+    signal: AbortSignal,
+  ): Promise<SentryIssue[]> {
+    const issues: SentryIssue[] = [];
+    let cursor: string | undefined;
+
+    for (let page = 0; page < MAX_ISSUE_PAGES; page++) {
+      signal.throwIfAborted();
+
+      const { rows, next } = await SentryCommands.listIssues(
+        token,
+        region,
+        organization,
+        project,
+        query,
+        cursor,
+      );
+
+      issues.push(...rows);
+      cursor = next;
+
+      if (cursor === undefined) break;
+    }
+
+    return issues;
   }
 
   private async listEvents(

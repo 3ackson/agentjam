@@ -82,12 +82,20 @@ class Services {
     const adapters: Partial<Record<LogProvider, LogAdapter>> = {};
 
     if (choice !== undefined) {
-      adapters[choice.provider] = {
-        search: (search) => this.searchThroughTask(agent, task, choice, search),
-      };
+      adapters[choice.provider] = this.delegatedAdapter(agent, task, choice);
     }
 
     return adapters;
+  }
+
+  public delegatedAdapter(
+    agent: Agent,
+    task: IncomingTask,
+    choice: LogChoice,
+  ): LogAdapter {
+    return {
+      search: (search) => this.searchThroughTask(agent, task, choice, search),
+    };
   }
 
   public searchDelegates(choice: LogChoice | undefined) {

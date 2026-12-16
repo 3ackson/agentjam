@@ -2240,6 +2240,22 @@ class Services {
           "schedule or another skill is all the task asks for, change and commit nothing.",
       );
 
+      if (tools.some(({ name }) => name === "searchTools")) {
+        subsection.text(
+          "searchTools finds the tools of the requester's GitHub account, such as reading an issue or a CI " +
+            "run's logs, and callTool calls one by the name searchTools listed. Search before you call, and open, " +
+            "change or comment on an issue only when the request asks you to.",
+        );
+      }
+
+      if (tools.some(({ name }) => name === "delegateTask")) {
+        subsection.text(
+          "delegateTask gives a part of the task to another agent's skill, found with findAgents. To run " +
+            "several at once, call it for each with wait set to false, then wait for them all with one " +
+            "waitForTasks call.",
+        );
+      }
+
       subsection.unorderedList("The tools", (list) => {
         for (const { name, description, inputSchema } of tools) {
           list.bullet(

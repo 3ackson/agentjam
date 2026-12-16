@@ -1,5 +1,13 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { CODER_AGENT_NAME } from "../../coder/constants.js";
+import {
+  atlassianOAuth,
+  datadogAlertsConnection,
+  githubOAuth,
+  grafanaAlertsConnection,
+  pagerDutyOAuth,
+  sentryOAuth,
+} from "../../connections/constants.js";
 import { RequestServices } from "../../requests/services.js";
 import { requestInputSchema } from "../../requests/types.js";
 import {
@@ -23,7 +31,16 @@ const description = () => {
             "task that names no skill runs. It runs the factory's own skills as subtasks, such as " +
             `${TRIAGE_BACKLOG_SKILL_NAME} or ${WRITE_POSTMORTEM_SKILL_NAME}, has ${CODER_AGENT_NAME} change, ` +
             "explore or review the code, reads the incidents the factory handled for you, and works on your " +
-            "files. A request nothing it reaches does is declined with the reason.",
+            "files. It delegates what none of those does to other agents, and can split work that covers many " +
+            "things, such as a project's open Sentry issues, among workers that run at the same time. " +
+            "A request nothing it reaches does is declined with the reason.",
+        );
+      })
+      .subsection("Your accounts", (subsection) => {
+        subsection.text(
+          "It reads your GitHub, Sentry, PagerDuty, Jira, Datadog, Grafana, Splunk and PostHog accounts when a " +
+            "request needs them, and asks you to connect one only once it reads it. On GitHub it may also write " +
+            "an issue or a comment, only when the request asks for that.",
         );
       })
       .subsection("Schedules", (subsection) => {
@@ -68,6 +85,14 @@ export const handleRequest = defineSkill({
   default: true,
   input: requestInputSchema,
   runsAs: ["oneOff", "cron"],
+  optionalConnections: [
+    githubOAuth,
+    sentryOAuth,
+    pagerDutyOAuth,
+    atlassianOAuth,
+    datadogAlertsConnection,
+    grafanaAlertsConnection,
+  ],
   price: HANDLE_REQUEST_PRICE,
   perform: (task, { modelFor, agent }) =>
     RequestServices.handleRequest(modelFor(task.input.model), task, agent),

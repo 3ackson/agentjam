@@ -78,6 +78,20 @@ export interface JiraAssignment {
   history: JiraHistory;
 }
 
+export interface JiraSearchRequest {
+  jql: string;
+  nextPageToken?: string | undefined;
+  /** Whether each issue comes with its change history. */
+  changelog: boolean;
+}
+
+/** An issue a JQL search found, as a catalog search of Jira lists it. */
+export interface JiraIssueListing {
+  key: string;
+  url: string;
+  summary: string;
+}
+
 export interface JiraSearchPage {
   issues: JiraSearchIssue[];
   nextPageToken?: string;

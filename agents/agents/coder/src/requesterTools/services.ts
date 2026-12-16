@@ -1,10 +1,17 @@
-import { RequesterServices } from "@agentjam/lib-harness";
+import {
+  CatalogServices,
+  McpServices,
+  RequesterServices,
+  type Clock,
+} from "@agentjam/lib-harness";
 import type { Agent, IncomingTask, NetworkTool } from "@agentjam/sdk";
+import { GITHUB_MCP_SERVER } from "../catalog/constants.js";
 import type { RequesterCall, RequesterToolCard } from "../pi/types.js";
 
 /**
  * Offers a task's pi run the tools it calls for the task's requester, running other skills as
- * subtasks, forwarding their artifacts and starting schedules, and runs each call pi stops to make.
+ * subtasks, forwarding their artifacts, starting schedules, delegating to other agents and calling
+ * the requester's GitHub through the catalog, and runs each call pi stops to make.
  */
 class Services {
   private readonly offered = new WeakMap<IncomingTask, NetworkTool[]>();
@@ -13,12 +20,20 @@ class Services {
     agent: Agent,
     task: IncomingTask,
     runnableSkills: string[],
+    clock: Clock,
   ): RequesterToolCard[] {
-    const tools = RequesterServices.networkTools({
-      agent,
-      task,
-      runnableSkills,
-    });
+    const tools = [
+      ...CatalogServices.networkTools({
+        task,
+        sources: [McpServices.source(GITHUB_MCP_SERVER)],
+      }),
+      ...RequesterServices.networkTools({
+        agent,
+        task,
+        runnableSkills,
+        network: { clock },
+      }),
+    ];
 
     this.offered.set(task, tools);
 

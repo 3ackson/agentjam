@@ -3,6 +3,7 @@ import {
   SENTRY_COUNT_FIELD,
   SENTRY_ERRORS_DATASET,
   SENTRY_PAGE_SIZE,
+  UNRESOLVED_ISSUES_QUERY,
 } from "./constants.js";
 import type {
   SentryEvent,
@@ -30,6 +31,22 @@ class Sentry {
     );
 
     return rows;
+  }
+
+  public listIssues(
+    token: string,
+    region: SentryRegion,
+    organization: string,
+    project: string,
+    query = UNRESOLVED_ISSUES_QUERY,
+    cursor?: string,
+  ): Promise<SentryPage<SentryIssue[]>> {
+    return this.request<SentryIssue[]>(
+      token,
+      region,
+      `/api/0/projects/${organization}/${project}/issues/`,
+      { query, cursor },
+    );
   }
 
   public async getLatestEvent(
