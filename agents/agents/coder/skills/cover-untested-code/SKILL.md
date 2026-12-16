@@ -8,6 +8,7 @@ description: Find code that matters and that no test exercises, and add tests th
 ## Workflow
 
 Take one module, or one behavior that crosses a few:
+
 1. Measure before choosing. Run the repository's own coverage command when it has one, such as a coverage script in its manifest, `pytest --cov` or `go test -cover ./...`, and otherwise look for source files that no test imports or names.
 2. Choose where a missing test costs most rather than where the number is lowest: code that handles money, permissions, deletion or input from outside, code that changes often, which `git log --since='6 months ago' --name-only --format= | sort | uniq -c | sort -rn | head -30` lists, and code whose bugs were fixed before without a test.
 3. Read the code and write down what it promises: each input it accepts, each result, each error and each boundary. Its callers and its documentation say what was meant, and the code shows what happens.
@@ -19,6 +20,7 @@ Take one module, or one behavior that crosses a few:
 ## What to test
 
 Spend the tests on:
+
 - Boundaries: empty, one, many, the largest allowed and just past it.
 - Every error the code raises on purpose, and what it leaves behind when it does.
 - Branches that decide something a user would notice.
@@ -29,6 +31,7 @@ Leave alone what a test can say nothing useful about: generated code, plain data
 ## Rules
 
 While adding tests:
+
 - Don't change the code under test in the same pull request, beyond exporting what was already meant to be public. When it can't be tested as it stands, say what stands in the way.
 - A test that surprises you has found something. When the code does what its callers or its documentation say it shouldn't, don't write a test that pins the wrong behavior down and don't fix it here. Leave that test out, and report the bug in your summary with how to reproduce it.
 - Never write a test to move a number. A test without an assertion, one that asserts what it just mocked, and one that repeats the implementation line by line all add coverage and show nothing.

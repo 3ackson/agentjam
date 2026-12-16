@@ -12,6 +12,7 @@ A stacked pull request is opened against another pull request's branch instead o
 ## Workflow
 
 Build the layer like this:
+
 1. Read the parent layer's changes with `git log --oneline origin/<base> -20` and `git show` before editing, so your layer builds on them instead of redoing them.
 2. Keep your changes to this layer's task. Only touch the parent's code when your layer can't work otherwise, and say why in the pull request body.
 3. Check that only your layer is in the diff with `git diff origin/<base>...HEAD --stat`.
@@ -24,5 +25,6 @@ Once the parent pull request is squash-merged, this pull request's base becomes 
 ## Rules
 
 In a stack:
+
 - While the parent is open, never merge the default branch into a stacked branch. Syncing with it is the parent pull request's job, and merging it here drags unrelated changes into this layer's diff.
 - One task opens one layer, unless your instructions say it may open more than one pull request, when the split-into-pull-requests skill shows how. Otherwise, when the work would be clearer as several layers, finish the bottom one and list the remaining layers in your final summary, so the requester can stack them on this pull request.

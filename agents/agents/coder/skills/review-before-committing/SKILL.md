@@ -8,6 +8,7 @@ description: Review your own changes for bugs, regressions, security problems an
 ## Workflow
 
 Review your work like this:
+
 1. Read the whole change with `git status` and `git diff origin/<base>...HEAD` plus any uncommitted changes.
 2. Review it for correctness, regressions, security problems, and whether it does what the task asked, in that order of priority.
 3. Run the tests covering the changed behavior. When none exist, add focused tests, or name the gap in your summary.
@@ -18,5 +19,6 @@ Review your work like this:
 ## Rules
 
 While reviewing:
+
 - If pre-commit hooks fail, fix the problems instead of bypassing the hooks.
 - Put correctness ahead of style. Don't churn code the task didn't touch.

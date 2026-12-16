@@ -8,6 +8,7 @@ description: Design or change an interface others call, such as an HTTP endpoint
 ## Workflow
 
 Design the interface before the code behind it:
+
 1. Read the interfaces next to it for naming, casing, the error shape, pagination, versioning and authentication. Match them, since a caller learns one convention, and consistency matters more than your preference.
 2. Write the contract first: the request and response types or the schema, each error, and which fields are optional. Callers build on everything they can observe, including ordering, error text and undocumented fields, so expose only what you mean to keep.
 3. Change by adding. A new optional field or a new endpoint is safe. Removing or renaming a field, changing its type or meaning, or making an optional input required breaks callers, and needs a new version or a deprecation step the pull request's description names.

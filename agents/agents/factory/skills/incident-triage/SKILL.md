@@ -11,12 +11,12 @@ Triage turns a report into four facts: what is failing, since when, for whom, an
 
 `evidence/problem.md` is the problem as it was reported. Before pulling anything, write down what it already states and what it leaves open.
 
-| Question | Where a report usually answers it |
-| --- | --- |
-| What fails | The error type and message, the alert's title, the failing endpoint or job |
+| Question   | Where a report usually answers it                                              |
+| ---------- | ------------------------------------------------------------------------------ |
+| What fails | The error type and message, the alert's title, the failing endpoint or job     |
 | Since when | The alert's start time, the first event of an error, the time a person noticed |
-| For whom | A service, a release, a region, one customer, or everyone |
-| How badly | An error rate, a latency, a count of affected orders or users |
+| For whom   | A service, a release, a region, one customer, or everyone                      |
+| How badly  | An error rate, a latency, a count of affected orders or users                  |
 
 A time a person gives is when they noticed, which is later than when it began. An alert's time is when a threshold was crossed, which is also later. Treat both as the latest the onset can be.
 

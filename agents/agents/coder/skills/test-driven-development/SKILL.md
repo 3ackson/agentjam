@@ -8,6 +8,7 @@ description: Write a failing test before the code that makes it pass, one behavi
 ## Workflow
 
 Take one behavior at a time, such as one acceptance row:
+
 1. Write one test that states the behavior through the code's public interface, named for what it shows.
 2. Run it and watch it fail. Read the failure: it must fail because the behavior is missing, not because of a typo, a bad import or broken setup.
 3. Write the least code that makes it pass, and nothing the test doesn't ask for.
@@ -24,6 +25,7 @@ When the change is done, run `dev prove --test <test file or directory> -- <the 
 ## Rules
 
 While working test first:
+
 - A new test that passes on its first run shows nothing new. Find out why before you move on.
 - If you wrote the code first, don't settle for a test that passes at once. Run `dev prove` to see it fail without the code, or take the code out and watch it fail.
 - Never weaken, skip or delete an existing test to get to green. A test that was right and now fails is telling you about the change.

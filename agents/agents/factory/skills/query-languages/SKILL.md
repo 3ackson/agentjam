@@ -9,16 +9,16 @@ Each pull tool takes a query in its provider's own language and passes it throug
 
 ## Which language a tool takes
 
-| Tool | Provider | The query is | Reference |
-| --- | --- | --- | --- |
-| `searchLogs` | datadog | Datadog log search syntax | `references/datadog.md` |
-| `searchLogs` | splunk | The search terms of one Splunk `search` command, without pipes | `references/splunk.md` |
-| `searchLogs` | posthog | Text the message contains | `references/posthog.md` |
-| `queryMetric` | datadog | A Datadog metric query | `references/datadog.md` |
-| `queryMetric` | grafana | PromQL, on the connection's Prometheus data source | The section below |
-| `listDeploys` | datadog | A Datadog event search that finds your deploy events | `references/datadog.md` |
-| `listDeploys` | sentry | Nothing: it lists the project's releases | `references/sentry.md` |
-| `listSentryEvents` | sentry | Nothing: it pulls every event of the issue | `references/sentry.md` |
+| Tool               | Provider | The query is                                                   | Reference               |
+| ------------------ | -------- | -------------------------------------------------------------- | ----------------------- |
+| `searchLogs`       | datadog  | Datadog log search syntax                                      | `references/datadog.md` |
+| `searchLogs`       | splunk   | The search terms of one Splunk `search` command, without pipes | `references/splunk.md`  |
+| `searchLogs`       | posthog  | Text the message contains                                      | `references/posthog.md` |
+| `queryMetric`      | datadog  | A Datadog metric query                                         | `references/datadog.md` |
+| `queryMetric`      | grafana  | PromQL, on the connection's Prometheus data source             | The section below       |
+| `listDeploys`      | datadog  | A Datadog event search that finds your deploy events           | `references/datadog.md` |
+| `listDeploys`      | sentry   | Nothing: it lists the project's releases                       | `references/sentry.md`  |
+| `listSentryEvents` | sentry   | Nothing: it pulls every event of the issue                     | `references/sentry.md`  |
 
 Only the tools your task has connections for are offered, so a row may not apply.
 
@@ -44,13 +44,13 @@ If the broad pull is empty too, say so in the findings: the service logged nothi
 
 `queryMetric` with the grafana provider runs PromQL as a range query.
 
-| To get | Write |
-| --- | --- |
-| Requests a second, by status | `sum(rate(http_requests_total{service="checkout"}[5m])) by (code)` |
+| To get                        | Write                                                                                                                         |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Requests a second, by status  | `sum(rate(http_requests_total{service="checkout"}[5m])) by (code)`                                                            |
 | The share of requests failing | `sum(rate(http_requests_total{service="checkout",code=~"5.."}[5m])) / sum(rate(http_requests_total{service="checkout"}[5m]))` |
-| The 99th percentile latency | `histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service="checkout"}[5m])) by (le))` |
-| A gauge as it is | `process_resident_memory_bytes{service="checkout"}` |
-| How often something restarted | `changes(process_start_time_seconds{service="checkout"}[15m])` |
+| The 99th percentile latency   | `histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service="checkout"}[5m])) by (le))`                   |
+| A gauge as it is              | `process_resident_memory_bytes{service="checkout"}`                                                                           |
+| How often something restarted | `changes(process_start_time_seconds{service="checkout"}[15m])`                                                                |
 
 - A counter only goes up, so always wrap it in `rate(...[window])`. A raw counter's chart is a ramp that shows nothing.
 - `histogram_quantile` needs the `le` label kept in its `by`, and the rate taken before the sum.

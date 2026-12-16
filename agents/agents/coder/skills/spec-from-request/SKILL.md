@@ -8,6 +8,7 @@ description: Turn a loosely worded request into acceptance rows a test or a comm
 ## Workflow
 
 Before editing, work the request into rows like this:
+
 1. Read `/home/user/task/request.md`, what came with it under `/home/user/task/attachments/`, and the rows already in the ledger with `dev ledger list`. Rows already there are the requester's, so keep them as they are.
 2. Restate the request in one sentence: who does what, and what they see afterwards. If you can't, that gap is your first open point.
 3. Walk the request as a tree of decisions. For each behavior, settle what triggers it, what the result is, what happens with empty, repeated, oversized, unauthorized and failing input, and what must stay as it is. Settle a decision before the ones that depend on it.
@@ -18,6 +19,7 @@ Before editing, work the request into rows like this:
 ## Acceptance rows
 
 A row is good when it:
+
 - States one behavior someone outside the code can observe, such as "POST /orders with an empty cart answers 422 and creates no order", and not a chore such as "validate the cart".
 - Names the condition and the result, in the words the repository already uses for its things.
 - Can be shown met or unmet by a test or a command, with no judgment call. Replace "fast", "robust" and "user friendly" with a number or something you can see.
@@ -33,6 +35,7 @@ A task that delivers a plan keeps its rows in the plan: each step lists the rows
 ## Questions
 
 Ask through `/home/user/question.json`, in the shape the task's Questions section gives, and only when the answer changes what you build:
+
 - Ask one decision per question. When several are open, ask the one the others depend on.
 - Write it for someone who hasn't read the code: the situation in a sentence or two, then the choice.
 - Offer the options you see, each with what it leads to, and say which you recommend and why.

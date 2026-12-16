@@ -13,12 +13,12 @@ Start from the alert's own query, which `getAlert` gives you: it is the metric t
 
 For a service that is failing or slow, four signals cover most problems:
 
-| Signal | What it shows | Query for |
-| --- | --- | --- |
-| Traffic | Whether demand changed | Requests a second, by route |
-| Errors | Whether more requests fail | Failed requests as a share of all requests, by status |
-| Latency | Whether requests got slower | A high percentile, such as p95 or p99, and the median beside it |
-| Saturation | Whether a resource ran out | CPU, memory, connections in use against their limit, queue length |
+| Signal     | What it shows               | Query for                                                         |
+| ---------- | --------------------------- | ----------------------------------------------------------------- |
+| Traffic    | Whether demand changed      | Requests a second, by route                                       |
+| Errors     | Whether more requests fail  | Failed requests as a share of all requests, by status             |
+| Latency    | Whether requests got slower | A high percentile, such as p95 or p99, and the median beside it   |
+| Saturation | Whether a resource ran out  | CPU, memory, connections in use against their limit, queue length |
 
 Pull the same query split by one tag at a time: by host, by version, by route, by region. A change that is all in one series is half diagnosed.
 
@@ -30,11 +30,11 @@ A count of errors rises whenever traffic rises. Divide by the requests to get a 
 
 A mean hides a slow tail: one request in a hundred taking ten seconds barely moves it. Read latency as a high percentile with the median beside it.
 
-| Median | High percentile | Reading |
-| --- | --- | --- |
-| Flat | Up | Some requests are slow: one route, one customer, one host, or a slow dependency on one path |
-| Up | Up | Every request is slower: a shared resource, such as the database, the CPU or a lock |
-| Flat | Flat | Latency isn't the problem, whatever the report says |
+| Median | High percentile | Reading                                                                                     |
+| ------ | --------------- | ------------------------------------------------------------------------------------------- |
+| Flat   | Up              | Some requests are slow: one route, one customer, one host, or a slow dependency on one path |
+| Up     | Up              | Every request is slower: a shared resource, such as the database, the CPU or a lock         |
+| Flat   | Flat            | Latency isn't the problem, whatever the report says                                         |
 
 Percentiles of separate series can't be averaged into one. Query the percentile over the group you want instead.
 
@@ -44,11 +44,11 @@ Percentiles of separate series can't be averaged into one. Query the percentile 
 
 Tell three shapes apart, since each points somewhere else:
 
-| Shape | Usual meaning |
-| --- | --- |
-| A step that stays | Something changed and stayed changed: a deploy, a config, a migration |
+| Shape                | Usual meaning                                                               |
+| -------------------- | --------------------------------------------------------------------------- |
+| A step that stays    | Something changed and stayed changed: a deploy, a config, a migration       |
 | A spike that returns | A burst of load, a retry storm, a restart, a slow dependency that recovered |
-| A slope | Something filling up or leaking: memory, disk, a queue, a connection pool |
+| A slope              | Something filling up or leaking: memory, disk, a queue, a connection pool   |
 
 ## Compare against a baseline
 

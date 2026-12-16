@@ -8,6 +8,7 @@ description: Reproduce failing CI jobs locally from their logs and workflow file
 ## Workflow
 
 Fix the failures like this:
+
 1. Find the first actionable error in each failed job's log. Later errors are often caused by the first.
 2. Find the failing step's command in `.github/workflows/` and run the same command locally to reproduce it.
 3. Fix one failure at a time with the smallest safe change, then rerun its command until it passes.
@@ -17,6 +18,7 @@ Fix the failures like this:
 ## Rules
 
 While fixing CI:
+
 - Never skip, delete or weaken tests, and only change CI configuration when the failure is in the configuration itself.
 - If a failure only happens in CI, such as a missing secret, a service the sandbox can't reach, or a flaky network call, don't guess at a code change. Explain it in your summary instead.
 - End your summary with each failing job, its root error, and the fix you made.

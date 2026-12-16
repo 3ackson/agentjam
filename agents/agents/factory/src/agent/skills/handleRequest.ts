@@ -6,6 +6,7 @@ import {
   githubOAuth,
   grafanaAlertsConnection,
   pagerDutyOAuth,
+  posthogApiConnection,
   sentryOAuth,
 } from "../../connections/constants.js";
 import { RequestServices } from "../../requests/services.js";
@@ -39,8 +40,9 @@ const description = () => {
       .subsection("Your accounts", (subsection) => {
         subsection.text(
           "It reads your GitHub, Sentry, PagerDuty, Jira, Datadog, Grafana, Splunk and PostHog accounts when a " +
-            "request needs them, and asks you to connect one only once it reads it. On GitHub it may also write " +
-            "an issue or a comment, only when the request asks for that.",
+            "request needs them, and asks you to connect one only once it reads it. It may also write to them, " +
+            "such as an issue, a comment or a monitor, only when the request asks for that, and only as far as " +
+            "the access you granted allows.",
         );
       })
       .subsection("Schedules", (subsection) => {
@@ -60,7 +62,8 @@ const description = () => {
       })
       .subsection("Attached files", (subsection) => {
         subsection.text(
-          "The files attached to the task and the tasks it follows up on are read in an offline sandbox and go " +
+          "The files attached to the task and the tasks it follows up on are read in an offline sandbox, which " +
+            "also holds the long results and batches of calls it reads your accounts with, and go " +
             `to ${CODER_AGENT_NAME}, all but email.json. A skill it runs gets the files of this task it reads, ` +
             "such as the spec Build Feature builds or the report Investigate Bug Report investigates.",
         );
@@ -92,6 +95,7 @@ export const handleRequest = defineSkill({
     atlassianOAuth,
     datadogAlertsConnection,
     grafanaAlertsConnection,
+    posthogApiConnection,
   ],
   price: HANDLE_REQUEST_PRICE,
   perform: (task, { modelFor, agent }) =>

@@ -32,13 +32,13 @@
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `id` | A short name you choose. `finish` takes the id of the root cause |
-| `statement` | One sentence that the evidence could contradict |
-| `status` | `supported`, `refuted` or `untested` |
-| `query` | The one command, run from the project directory, whose output shows the status. `null` only when untested |
-| `result` | What the command printed, in a sentence, with the numbers |
+| Field       | Meaning                                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `id`        | A short name you choose. `finish` takes the id of the root cause                                          |
+| `statement` | One sentence that the evidence could contradict                                                           |
+| `status`    | `supported`, `refuted` or `untested`                                                                      |
+| `query`     | The one command, run from the project directory, whose output shows the status. `null` only when untested |
+| `result`    | What the command printed, in a sentence, with the numbers                                                 |
 
 The file holds between one and twelve hypotheses.
 

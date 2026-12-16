@@ -8,6 +8,7 @@ description: Prove a change works with compile and type checks plus a before and
 ## Workflow
 
 Prove the change works like this:
+
 1. Run the repository's compile and type-check commands, which `dev check` finds and runs for the projects you changed, group any errors by file, fix the most certain ones first, and rerun until they're clean.
 2. Restate what the change claims to do as something a check could disprove: a condition, what to measure, and the expected result.
 3. Capture a baseline from the base branch without leaving your branch, by checking it out in a worktree with `git worktree add /tmp/baseline origin/<base>`.
@@ -21,6 +22,7 @@ When the change comes with tests, `dev prove --test <path> -- <command>` shows t
 ## Claims
 
 Before you say something works, passes or is fixed:
+
 - Run the command that shows it after your last edit, and read its whole output and its exit code. A run from before the edit shows nothing about the code as it is now.
 - Claim only what that run showed. A clean linter doesn't show that the build passes, and passing unit tests don't show that the page renders.
 - "Should work", "probably fine" and "looks right" mean you haven't run it. Run it, or say that you didn't and why.

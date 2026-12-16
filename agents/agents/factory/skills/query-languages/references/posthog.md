@@ -4,12 +4,12 @@
 
 ## What the query does
 
-| To find | Write |
-| --- | --- |
-| Messages containing a word | `timeout` |
-| Messages containing a phrase | `connection reset by peer` |
-| One trace's logs | Leave the query out and give the trace id as `traceId` |
-| Everything in the range | Leave the query out |
+| To find                      | Write                                                  |
+| ---------------------------- | ------------------------------------------------------ |
+| Messages containing a word   | `timeout`                                              |
+| Messages containing a phrase | `connection reset by peer`                             |
+| One trace's logs             | Leave the query out and give the trace id as `traceId` |
+| Everything in the range      | Leave the query out                                    |
 
 - The whole query is one piece of text. `error timeout` finds messages containing exactly that, not messages with both words, and there is no AND, OR or NOT.
 - Quotes are searched for as quotes, so don't add them around a phrase.

@@ -12,6 +12,8 @@ export const OUTPUTS_DIRECTORY = `${SANDBOX_HOME}/outputs`;
 
 export const TRANSFER_DIRECTORY = `${SANDBOX_HOME}/.agentjam/transfer.git`;
 
+export const CATALOG_DIRECTORY = `${SANDBOX_HOME}/.agentjam/catalog`;
+
 export const REPO_SETUP_SCRIPT = ".agentjam/setup.sh";
 
 // INVARIANT: holds the hash of the setup script that last ran to completion, which a snapshot keeps,

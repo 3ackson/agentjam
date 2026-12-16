@@ -8,6 +8,7 @@ description: Find a test that passes and fails on the same code, make its failur
 ## Workflow
 
 Take one flaky test, or one cause that several tests share:
+
 1. Find the candidates. Look for tests the repository already marks, with retry counts, skip or quarantine markers and comments that say flaky, then for tests the history fixed more than once, with `git log --oneline -i --grep=flak --grep=intermittent --grep=retry`.
 2. Confirm the test is flaky on the code as it is, by running it alone many times, such as `for i in $(seq 1 30); do <the command that runs it> || echo "failed on run $i"; done`. Note how often it fails and what the failure says.
 3. When it never fails alone, run it the ways CI does: with the whole suite, in a random or reversed order, in parallel, and with a second copy of the suite running beside it for load.
@@ -20,6 +21,7 @@ Take one flaky test, or one cause that several tests share:
 ## Rules
 
 While repairing:
+
 - Never fix flakiness with a retry, a longer sleep, a looser assertion, a skip or a quarantine. Each hides the cause, and the next change trips over it.
 - A longer timeout is only a fix when the work is honestly slow and the old limit was a guess. Say so, and wait on the condition rather than the clock wherever you can.
 - A flaky test sometimes means flaky code. When the test caught a real race, state leaking between requests or an order the code doesn't guarantee, fix the code and keep the test.

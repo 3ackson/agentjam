@@ -35,12 +35,6 @@ export const MAX_LISTED_INCIDENTS = 20;
 
 export const RESULTS_DIRECTORY = "results";
 
-export const HOST_RESULTS_PREFIX = "agentjam-request-";
-
-export const MAX_READ_LINES = 200;
-
-export const MAX_READ_CHARS = 8_000;
-
 // INVARIANT: the loop's own tools pin a skill's input, attach the request's files and deliver the reports, so
 // it never delegates the same work around them.
 export const LOOP_DELEGATION_RULES: DelegationRule[] = [
@@ -73,12 +67,12 @@ export const WORKER_DELEGATION_RULES: DelegationRule[] = [
   {
     agent: AGENT_ADDRESS,
     refusal:
-      "A worker runs none of the factory's skills, so hand in what you found and the request's loop runs them.",
+      "Run the factory's own skills with runSkill rather than delegating to the factory.",
   },
   {
     agent: CODER_AGENT_NAME,
     skill: IMPLEMENT_CHANGE_SKILL_NAME,
     refusal:
-      "A worker changes no code, so hand in the fix you propose instead.",
+      "A worker has the coder change no code, so hand in the fix you propose and the request's loop has it made.",
   },
 ];

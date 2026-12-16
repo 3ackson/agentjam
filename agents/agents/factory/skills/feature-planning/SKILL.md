@@ -22,18 +22,18 @@ Name real files and real patterns in the step descriptions. "Add a route beside 
 
 Each step is one pull request that leaves the repository working: it builds, its tests pass, and it could be merged and released without the steps after it.
 
-| Good step | Why |
-| --- | --- |
+| Good step                                | Why                                                  |
+| ---------------------------------------- | ---------------------------------------------------- |
 | Add the wishlist model and its migration | Complete on its own, and the steps after build on it |
-| Add the wishlist API on top of the model | Testable through the API without any interface |
-| Add the wishlist page | Uses the API that the step before finished |
+| Add the wishlist API on top of the model | Testable through the API without any interface       |
+| Add the wishlist page                    | Uses the API that the step before finished           |
 
-| Poor step | Why |
-| --- | --- |
-| Add half the model's fields now, the rest later | Leaves a state nobody would release |
-| Write all the tests | Tests belong in the step whose behaviour they check |
-| Refactor the cart module | Not asked for. If the feature truly needs it, it is its own first step, with the reason given |
-| Set up, scaffold, configure | Fold these into the first step that needs them |
+| Poor step                                       | Why                                                                                           |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Add half the model's fields now, the rest later | Leaves a state nobody would release                                                           |
+| Write all the tests                             | Tests belong in the step whose behaviour they check                                           |
+| Refactor the cart module                        | Not asked for. If the feature truly needs it, it is its own first step, with the reason given |
+| Set up, scaffold, configure                     | Fold these into the first step that needs them                                                |
 
 Order the steps so each depends only on those before it: data first, then behaviour, then what users see. Split a step when a reviewer could reasonably accept one half and reject the other. Merge two when neither could be released without the other.
 
@@ -43,12 +43,12 @@ Stay within the number of steps you are given. When the feature needs more, make
 
 An acceptance row is one behaviour, stated so that someone reading only the diff and the tests can say met or unmet.
 
-| Too vague to judge | A row |
-| --- | --- |
-| Wishlists work correctly | `POST /wishlist` with a product id adds the product to the signed-in shopper's wishlist and returns 201 |
-| Handles errors gracefully | `POST /wishlist` with an unknown product id returns 404 and adds nothing |
-| Good performance | Listing a wishlist of 500 products makes one database query |
-| The code is clean | Leave it out. It isn't a behaviour |
+| Too vague to judge        | A row                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Wishlists work correctly  | `POST /wishlist` with a product id adds the product to the signed-in shopper's wishlist and returns 201 |
+| Handles errors gracefully | `POST /wishlist` with an unknown product id returns 404 and adds nothing                                |
+| Good performance          | Listing a wishlist of 500 products makes one database query                                             |
+| The code is clean         | Leave it out. It isn't a behaviour                                                                      |
 
 - One behaviour a row. A row with "and also" in it is two rows.
 - Observable from outside the code: a response, a stored record, a rendered element, a log line, an exit code.

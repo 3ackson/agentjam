@@ -13,23 +13,23 @@ Every time, number and cause in a postmortem comes from something you can point 
 
 Build it from what the investigation left:
 
-| Section | Comes from |
-| --- | --- |
-| Timeline | `obs timeline`, the deploys, the alerts, the pull request's times |
-| Impact | The error rate and the count of distinct failures before, during and after |
-| Root cause | The supported hypothesis and its query, and what the engineer found in the code |
-| What was ruled out | The refuted hypotheses |
-| Detection | The first error against the first alert against the first human action |
+| Section            | Comes from                                                                      |
+| ------------------ | ------------------------------------------------------------------------------- |
+| Timeline           | `obs timeline`, the deploys, the alerts, the pull request's times               |
+| Impact             | The error rate and the count of distinct failures before, during and after      |
+| Root cause         | The supported hypothesis and its query, and what the engineer found in the code |
+| What was ruled out | The refuted hypotheses                                                          |
+| Detection          | The first error against the first alert against the first human action          |
 
 ## Blameless means systems, not people
 
 Describe what the system allowed, not who erred. People act reasonably on what they can see at the time, so when someone made a mistake, the finding is what made the mistake easy and what failed to catch it.
 
-| Instead of | Write |
-| --- | --- |
-| The developer forgot to handle a missing coupon | The checkout handler assumed every order has a coupon, and no test covered an order without one |
-| The reviewer missed it | The change touched the handler's inputs, and review had no check that prompted a look at callers |
-| The on-call engineer was slow to respond | The alert fired eleven minutes after the first error, since it averaged over ten minutes |
+| Instead of                                      | Write                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| The developer forgot to handle a missing coupon | The checkout handler assumed every order has a coupon, and no test covered an order without one  |
+| The reviewer missed it                          | The change touched the handler's inputs, and review had no check that prompted a look at callers |
+| The on-call engineer was slow to respond        | The alert fired eleven minutes after the first error, since it averaged over ten minutes         |
 
 Name roles and systems, not individuals. This isn't politeness: an account that blames gets less honest input the next time.
 
@@ -57,12 +57,12 @@ An action item is a specific change with an owner and a way to tell it is done. 
 
 Sort each by what it does, and prefer the earlier kinds:
 
-| Kind | Does | Example |
-| --- | --- | --- |
-| Prevent | Makes the failure impossible or caught before release | A test for an order without a coupon |
-| Detect | Shortens the time to knowing | An alert on the error rate of the new release against the old |
-| Mitigate | Shrinks the damage when it happens | A staged rollout that stops at 5% on errors |
-| Respond | Speeds the fix | A runbook step for rolling checkout back |
+| Kind     | Does                                                  | Example                                                       |
+| -------- | ----------------------------------------------------- | ------------------------------------------------------------- |
+| Prevent  | Makes the failure impossible or caught before release | A test for an order without a coupon                          |
+| Detect   | Shortens the time to knowing                          | An alert on the error rate of the new release against the old |
+| Mitigate | Shrinks the damage when it happens                    | A staged rollout that stops at 5% on errors                   |
+| Respond  | Speeds the fix                                        | A runbook step for rolling checkout back                      |
 
 Keep the list short. Three items that get done beat ten that don't. Each item should follow from something the root cause or the detection section showed, and an item with no such link doesn't belong.
 

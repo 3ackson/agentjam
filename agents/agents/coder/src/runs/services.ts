@@ -2123,7 +2123,7 @@ class Services {
   ) {
     await sandbox.keepAlive(SANDBOX_TIMEOUT_MS);
 
-    const result = await RequesterToolServices.call(task, call);
+    const result = await RequesterToolServices.call(task, sandbox, call);
     await sandbox.keepAlive(SANDBOX_TIMEOUT_MS);
 
     return PiServices.calledPrompt({

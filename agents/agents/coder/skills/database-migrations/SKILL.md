@@ -8,6 +8,7 @@ description: Change a database schema, or retire a field, endpoint or code path,
 ## Workflow
 
 Change a schema like this:
+
 1. Find how the repository migrates: the tool, the directory, the naming, and how migrations run in CI and on deploy. Follow it, and never edit a migration that has already shipped. Add a new one.
 2. Split the change into expand, migrate and contract. After each step the code that ran before it and the code that runs after it must both work, because during a deploy both are running.
 3. Expand: add the new column, table or index without touching the old one. New columns are nullable or have a default.
@@ -19,6 +20,7 @@ Change a schema like this:
 ## Operations that break a running system
 
 Each of these needs the expand, migrate and contract steps instead of one statement:
+
 - Renaming a column or a table, since the code still running asks for the old name. Add the new one, copy, switch, then drop.
 - Adding a NOT NULL column without a default, or tightening a column to NOT NULL before every row is filled.
 - Changing a column's type in place.

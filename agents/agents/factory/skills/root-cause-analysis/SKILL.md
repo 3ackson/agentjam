@@ -15,11 +15,11 @@ You see what production did: its logs, metrics, alerts, errors and deploys. You 
 
 A hypothesis names a cause and a consequence the evidence can show or contradict.
 
-| Too vague to test | Testable |
-| --- | --- |
+| Too vague to test          | Testable                                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | The deploy broke something | No request failed with this error before release 4.2.1 was deployed at 05:18, and the first failed within five minutes of it |
-| The database is slow | The p99 of the orders query rose at the same minute the checkout latency did, and not before |
-| It is a traffic problem | Requests a second at the onset were above every earlier peak of the week |
+| The database is slow       | The p99 of the orders query rose at the same minute the checkout latency did, and not before                                 |
+| It is a traffic problem    | Requests a second at the onset were above every earlier peak of the week                                                     |
 
 Write more than one. The first explanation that comes to mind is the one a recent deploy suggests, and it is right often enough to be believed without a test. Hold at least one rival beside it.
 
@@ -27,15 +27,15 @@ Write more than one. The first explanation that comes to mind is the one a recen
 
 Run down this list when you have only one idea. Each kind leaves a different trace.
 
-| Kind | Trace in the evidence |
-| --- | --- |
-| A change: a release, a config, a flag, a migration | A step at the time of the change. The error is absent before it and present after, on the new version only |
-| An input: a new shape of request, a customer, a locale | Failures share a value that successes lack, and began when that input first appeared, with no deploy |
+| Kind                                                              | Trace in the evidence                                                                                                 |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| A change: a release, a config, a flag, a migration                | A step at the time of the change. The error is absent before it and present after, on the new version only            |
+| An input: a new shape of request, a customer, a locale            | Failures share a value that successes lack, and began when that input first appeared, with no deploy                  |
 | A dependency: a database, a queue, another service, a third party | Timeouts and connection errors, the dependency's own latency or errors rising first, several callers failing together |
-| A resource running out: memory, connections, disk, a rate limit | A slope up to a limit, then failures. Restarts clear it for a while |
-| Load | Traffic above its usual peak at the onset. Everything slows together |
-| State: a cache, a stuck job, bad data | Failures tied to particular records, surviving restarts and deploys, often starting at a write rather than a release |
-| Time: a schedule, an expiry, a date boundary | An onset on the hour, at midnight, or at the same time each day or month |
+| A resource running out: memory, connections, disk, a rate limit   | A slope up to a limit, then failures. Restarts clear it for a while                                                   |
+| Load                                                              | Traffic above its usual peak at the onset. Everything slows together                                                  |
+| State: a cache, a stuck job, bad data                             | Failures tied to particular records, surviving restarts and deploys, often starting at a write rather than a release  |
+| Time: a schedule, an expiry, a date boundary                      | An onset on the hour, at midnight, or at the same time each day or month                                              |
 
 ## What counts as support
 

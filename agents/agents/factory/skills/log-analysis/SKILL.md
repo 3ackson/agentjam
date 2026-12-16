@@ -11,12 +11,12 @@ Logs answer three questions, in this order: when did it begin, what is new since
 
 A pull that holds only the failing minutes can't show what changed. Pull from well before the problem began to after it, so the same query runs on both sides.
 
-| Pull | Why |
-| --- | --- |
+| Pull                                                            | Why                                                                                     |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | The failing service, every level, from an hour before the onset | The baseline: what normal looked like, and the last thing logged before the first error |
-| Errors only, over a day or a week | Whether the error is new or has been there all along |
-| The services the failing one calls, around the onset | Whether the failure began upstream |
-| One trace id from an error line | Everything that request did, across services |
+| Errors only, over a day or a week                               | Whether the error is new or has been there all along                                    |
+| The services the failing one calls, around the onset            | Whether the failure began upstream                                                      |
+| One trace id from an error line                                 | Everything that request did, across services                                            |
 
 Each pull tells you its row count and whether it reached the start of the range. When a note says it stopped early, the file holds only the newest lines: narrow the query or the range and pull the rest under another name. Never read a first error off a file that was cut short.
 

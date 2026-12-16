@@ -8,6 +8,7 @@ description: Find how an unfamiliar repository does something, by starting from 
 ## Workflow
 
 Go from the outside in:
+
 1. Get the layout. Read the root README and AGENTS.md, list the top-level directories, and run `dev detect` to see the projects the repository holds and the commands that build, lint and test each one.
 2. Turn the question into names to search for: the words a user sees, a route, a command, a table, a config key, an error message. Search for them with `rg`, and go to where a name is defined before reading where it's used.
 3. Find the way in. Something starts the behavior, such as a route handler, a CLI command, a scheduled job, an event listener or an exported function. Start reading there.
@@ -28,6 +29,7 @@ Go from the outside in:
 ## Rules
 
 While exploring:
+
 - Search before you read, and read before you conclude. A name that looks right may be dead code, so check that something calls it.
 - Trust the code over a comment, a doc or a commit message that describes it. Where they disagree, say so.
 - Generated files, vendored code and build output aren't where the behavior lives. Find what produces them.

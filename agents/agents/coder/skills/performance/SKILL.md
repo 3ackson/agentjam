@@ -8,6 +8,7 @@ description: Make code faster or lighter by measuring first, finding where the t
 ## Workflow
 
 Work from a number:
+
 1. Measure. Reproduce the slowness on realistic data and record a number: time for a request or a run, queries per request, memory, or bundle size. Run it a few times to see the noise.
 2. Find where the cost is with a profiler, the query log, `EXPLAIN`, or timers around each stage. Don't guess, since the slow part is often not where it looks.
 3. Fix the largest cost, and only that one.
@@ -27,6 +28,7 @@ Work from a number:
 ## Rules
 
 While optimizing:
+
 - Don't trade correctness for speed, and run the tests after each change.
 - Add a cache only when you can say what invalidates it, and write a test that it does.
 - Leave code that didn't show up in the measurement alone, even when it looks slow.

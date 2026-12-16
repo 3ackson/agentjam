@@ -8,6 +8,7 @@ description: Find the root cause of a bug, a failing test or unexpected behavior
 ## Workflow
 
 Find the cause before you fix anything:
+
 1. Read the evidence in full: the whole error, the whole stack trace, the exact message, file and line. For failing CI, `dev ci` pulls the failing step and first error out of the logs in the task directory.
 2. Reproduce it with the smallest command that fails every time. If it only fails sometimes, gather more data by rerunning it and logging, and don't guess. If you can't reproduce it, say what you tried.
 3. Find what changed. Read `git log -p` for the files involved, compare dependency versions and configuration, and use `git bisect` when you know a commit that worked.
@@ -25,6 +26,7 @@ After three fixes that didn't hold, stop. Your picture of the problem is wrong, 
 ## Rules
 
 While debugging:
+
 - Don't change code to see what happens before you have a hypothesis.
 - Change one thing at a time, so you know what made the difference.
 - Don't guard the place the failure surfaced, such as a null check where the value is used, when the value should never have been wrong.

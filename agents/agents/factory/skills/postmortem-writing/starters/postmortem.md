@@ -1,11 +1,11 @@
 # Postmortem: <what broke, in a few words>
 
-| | |
-| --- | --- |
-| Date of the incident | <YYYY-MM-DD> |
-| Duration | <from first error to recovery> |
-| Status | Draft |
-| Fix | <link to the pull request> |
+|                      |                                |
+| -------------------- | ------------------------------ |
+| Date of the incident | <YYYY-MM-DD>                   |
+| Duration             | <from first error to recovery> |
+| Status               | Draft                          |
+| Fix                  | <link to the pull request>     |
 
 ## Summary
 
@@ -24,14 +24,14 @@
 
 All times UTC.
 
-| Time | Event | Source |
-| --- | --- | --- |
-| <HH:MM> | <The change that caused it> | <deploy record, commit> |
-| <HH:MM> | <First error> | <log file and query> |
-| <HH:MM> | <First alert> | <alert> |
-| <HH:MM> | <Each action taken, and what it did> | |
-| <HH:MM> | <Fix released> | <pull request> |
-| <HH:MM> | <Recovery: the rate back at its baseline> | <metric> |
+| Time    | Event                                     | Source                  |
+| ------- | ----------------------------------------- | ----------------------- |
+| <HH:MM> | <The change that caused it>               | <deploy record, commit> |
+| <HH:MM> | <First error>                             | <log file and query>    |
+| <HH:MM> | <First alert>                             | <alert>                 |
+| <HH:MM> | <Each action taken, and what it did>      |                         |
+| <HH:MM> | <Fix released>                            | <pull request>          |
+| <HH:MM> | <Recovery: the rate back at its baseline> | <metric>                |
 
 ## Root cause
 
@@ -54,11 +54,11 @@ All times UTC.
 
 ## Action items
 
-| Action | Kind | Owner | Done when |
-| --- | --- | --- | --- |
-| <A specific change> | Prevent | <owner, or "needs assigning"> | <how to tell> |
-| | Detect | | |
-| | Mitigate | | |
+| Action              | Kind     | Owner                         | Done when     |
+| ------------------- | -------- | ----------------------------- | ------------- |
+| <A specific change> | Prevent  | <owner, or "needs assigning"> | <how to tell> |
+|                     | Detect   |                               |               |
+|                     | Mitigate |                               |               |
 
 ## Not known
 

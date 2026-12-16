@@ -8,6 +8,7 @@ description: Plan a change that spans several files before editing, by mapping t
 ## Workflow
 
 Plan before the first edit:
+
 1. Map the files. List each file you'll create or change and the one job it has. Follow the layout the repository already uses, and don't restructure what the task doesn't need.
 2. Fix the seams first. Write down the names and shapes the pieces share, such as types, function signatures, routes and table columns, so later steps agree with earlier ones.
 3. Cut the work into steps. Each step is small, leaves the build and the tests passing, and ends in one check: a test that goes from failing to passing, or a command and the output you expect from it.
@@ -29,6 +30,7 @@ A task that only plans ends at the plan. Write it where the task's instructions 
 ## Rules
 
 While planning and following the plan:
+
 - Leave out anything the request doesn't need, however tidy it would be.
 - When a step turns out wrong, change the plan and say what changed. Don't force the code to fit it.
 - When the plan shows the task is too large for one pull request, do the first part that stands alone and name the rest in your summary.

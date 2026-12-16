@@ -1,4 +1,4 @@
-import { WorkspaceCommands } from "@agentjam/lib-harness";
+import { Workbench, WorkspaceCommands } from "@agentjam/lib-harness";
 import { DEFAULT_MODEL } from "@agentjam/lib-models";
 import { stubSandbox, useMemoryMongo } from "@agentjam/lib-testing";
 import {
@@ -37,6 +37,7 @@ import {
   SANDBOX_TIMEOUT_MS,
 } from "../src/sandbox/constants.js";
 import { SandboxServices } from "../src/sandbox/services.js";
+import { TraceCommands } from "../src/traces/commands.js";
 import {
   ANSWER_MARKDOWN,
   artifactText,
@@ -684,10 +685,74 @@ describe("Handle Request", () => {
     });
   });
 
-  it("opens no sandbox for a request without files, even when one is configured", async () => {
+  it("opens its sandbox when the loop first runs a sandbox tool, and reuses it for the rest of the request", async () => {
     vi.stubEnv("E2B_API_KEY", "test-e2b-key");
 
     stubSandbox();
+    const forTask = vi.spyOn(SandboxServices, "forTask");
+
+    const model = loopModel([
+      toolCallStep("bash", { command: "ls", timeoutSeconds: null }),
+      toolCallStep("bash", { command: "pwd", timeoutSeconds: null }),
+    ]);
+
+    await connect(model);
+    await (await handle("Which skills fit a flaky checkout?")).result();
+
+    expect(forTask).toHaveBeenCalledOnce();
+    expect(WorkspaceCommands.shell).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the sandbox an earlier request kept before a follow-up's loop starts, telling it the files are still there", async () => {
+    vi.stubEnv("E2B_API_KEY", "test-e2b-key");
+
+    const sandbox = stubSandbox();
+    const adopt = vi.spyOn(Workbench.prototype, "adopt");
+    let adoptedBeforeLoop = false;
+
+    const model = loopModel([
+      finishStep(),
+      () => {
+        adoptedBeforeLoop = adopt.mock.calls.length > 0;
+
+        return finishStep();
+      },
+    ]);
+
+    await connect(model);
+
+    const first = await handle("Which skills fit a flaky checkout?");
+    await first.result();
+
+    await vi.waitFor(async () => {
+      expect((await TraceCommands.trace(first.id))?.endedAt).toBeDefined();
+    });
+
+    adopt.mockResolvedValue(sandbox.workspace);
+
+    const followUp = await network.requester.propose(
+      AGENT_ADDRESS,
+      "And which fit a slow one?",
+      { input: { repository: REPOSITORY }, follows: first.id },
+    );
+
+    await followUp.result();
+
+    expect(adoptedBeforeLoop).toBe(true);
+
+    expect(adopt).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      first.id,
+      followUp.id,
+      expect.objectContaining({ tags: REQUEST_SANDBOX_TAGS }),
+    );
+
+    expect(promptText(loopCalls(model).at(-1)!)).toContain(
+      "The files it wrote are still in your workspace",
+    );
+  });
+
+  it("opens no sandbox when none is configured", async () => {
     const forTask = vi.spyOn(SandboxServices, "forTask");
     const model = loopModel([]);
 

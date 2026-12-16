@@ -13,6 +13,7 @@
     "dev": "pnpm build && node -r dotenv/config dist/index.js",
     "typecheck": "tsc --noEmit -p tests",
     "test": "vitest run",
+    "operations": "sh scripts/generateOperations.sh",
     "template:build": "tsx template/build.ts"
   },
   "keywords": [],

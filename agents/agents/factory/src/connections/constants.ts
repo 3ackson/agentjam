@@ -1,4 +1,4 @@
-import type { SecretConnection } from "@agentjam/sdk";
+import type { AllowedRequest, SecretConnection } from "@agentjam/sdk";
 import { atlassianConnection } from "@agentjam/sdk/atlassian";
 import { datadogConnection } from "@agentjam/sdk/datadog";
 import { githubConnection } from "@agentjam/sdk/github";
@@ -15,13 +15,6 @@ import {
 } from "../auth/constants.js";
 import { SPLUNK_SEARCH_PATH } from "../logs/constants.js";
 import type { LogProvider } from "../logs/types.js";
-import {
-  DATADOG_CUSTOM_VARIABLES_PATH,
-  DATADOG_NOTIFICATION_RULES_PATH,
-  DATADOG_WEBHOOKS_PATH,
-  GRAFANA_CONTACT_POINTS_PATH,
-  GRAFANA_POLICIES_PATH,
-} from "../telemetry/constants.js";
 import type { TelemetryProvider } from "../telemetry/types.js";
 
 export const githubOAuth = githubConnection({ scopes: GITHUB_SCOPES });
@@ -32,33 +25,23 @@ export const sentryOAuth = sentryConnection({ scopes: SENTRY_SCOPES });
 
 export const pagerDutyOAuth = pagerdutyConnection({ scopes: PAGERDUTY_SCOPES });
 
+// INVARIANT: every request of a provider's API is allowed, so the key's own permissions decide what it reaches.
+export const API_REQUESTS: AllowedRequest[] = (
+  ["GET", "POST", "PUT", "PATCH", "DELETE"] as const
+).map((method) => ({ method, path: "/api/**" }));
+
 const DATADOG_DESCRIPTIONS = {
   apiKey: "An API key named after the factory agent",
   applicationKey:
     "An application key of a service account. Fixing alerts needs monitors_read, events_read, metrics_read, " +
     "manage_integrations and monitor_notification_rules_write, the last two to add the webhook and the " +
-    "notification rule routing alerts to it. Searching logs needs logs_read_data",
+    "notification rule routing alerts to it. Searching logs needs logs_read_data. A request reaches " +
+    "whatever else the key's permissions allow",
 };
 
 export const datadogAlertsConnection = datadogConnection({
   descriptions: DATADOG_DESCRIPTIONS,
-  allow: [
-    { method: "GET", path: "/api/v1/monitor/*" },
-    { method: "GET", path: "/api/v2/events" },
-    { method: "GET", path: "/api/v1/query" },
-    { method: "POST", path: DATADOG_WEBHOOKS_PATH },
-    { method: "GET", path: `${DATADOG_WEBHOOKS_PATH}/*` },
-    { method: "PUT", path: `${DATADOG_WEBHOOKS_PATH}/*` },
-    { method: "DELETE", path: `${DATADOG_WEBHOOKS_PATH}/*` },
-    { method: "POST", path: DATADOG_CUSTOM_VARIABLES_PATH },
-    { method: "GET", path: `${DATADOG_CUSTOM_VARIABLES_PATH}/*` },
-    { method: "PUT", path: `${DATADOG_CUSTOM_VARIABLES_PATH}/*` },
-    { method: "DELETE", path: `${DATADOG_CUSTOM_VARIABLES_PATH}/*` },
-    { method: "GET", path: DATADOG_NOTIFICATION_RULES_PATH },
-    { method: "POST", path: DATADOG_NOTIFICATION_RULES_PATH },
-    { method: "PATCH", path: `${DATADOG_NOTIFICATION_RULES_PATH}/*` },
-    { method: "DELETE", path: `${DATADOG_NOTIFICATION_RULES_PATH}/*` },
-  ],
+  allow: API_REQUESTS,
 });
 
 export const datadogLogsConnection = datadogConnection({
@@ -71,19 +54,10 @@ export const grafanaAlertsConnection = grafanaConnection({
     token:
       "A service account token. The account needs to read alert rules, alerts and the Prometheus data " +
       "source, and to write contact points and notification policies, which the Editor role allows, " +
-      "so the factory can add the webhook contact point and policy routing alerts to it",
+      "so the factory can add the webhook contact point and policy routing alerts to it. A request " +
+      "reaches whatever else the account's role allows",
   },
-  allow: [
-    { method: "GET", path: "/api/v1/provisioning/alert-rules/*" },
-    { method: "GET", path: "/api/alertmanager/grafana/api/v2/alerts" },
-    { method: "GET", path: "/api/datasources/proxy/uid/*/api/v1/query_range" },
-    { method: "GET", path: GRAFANA_CONTACT_POINTS_PATH },
-    { method: "POST", path: GRAFANA_CONTACT_POINTS_PATH },
-    { method: "PUT", path: `${GRAFANA_CONTACT_POINTS_PATH}/*` },
-    { method: "DELETE", path: `${GRAFANA_CONTACT_POINTS_PATH}/*` },
-    { method: "GET", path: GRAFANA_POLICIES_PATH },
-    { method: "PUT", path: GRAFANA_POLICIES_PATH },
-  ],
+  allow: API_REQUESTS,
 });
 
 export const splunkLogsConnection = splunkConnection({
@@ -100,6 +74,15 @@ export const posthogLogsConnection = posthogConnection({
       "A personal API key limited to the project whose logs the factory reads, with the query:read scope",
   },
   allow: [{ method: "POST", path: "/api/projects/*/logs/query/" }],
+});
+
+export const posthogApiConnection = posthogConnection({
+  descriptions: {
+    apiKey:
+      "A personal API key limited to the projects a request reads, with the scopes of what it may do, " +
+      "such as query:read, error_tracking:read and logs:read",
+  },
+  allow: API_REQUESTS,
 });
 
 export const ALERT_CONNECTIONS: Record<TelemetryProvider, SecretConnection> = {

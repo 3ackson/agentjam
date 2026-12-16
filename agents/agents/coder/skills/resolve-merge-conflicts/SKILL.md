@@ -8,6 +8,7 @@ description: Bring the current branch up to date with its base branch, rebasing 
 ## Workflow
 
 Resolve the conflicts like this:
+
 1. Your instructions say whether the branch may be rewritten. If it may, rebase it onto the base branch with `git rebase origin/<base>`. If it may not, merge the base branch in with `git merge origin/<base>`, and never rebase, since rewritten history can't be pushed to it.
 2. List the conflicting files with `git diff --name-only --diff-filter=U`.
 3. Read both sides of each conflict and the commits behind them, such as with `git log --oneline --merge -- <file>` during a merge, then make the smallest edit that keeps both intents. When both can't be kept, keep the variant that compiles and preserves public behavior.
@@ -19,6 +20,7 @@ Resolve the conflicts like this:
 ## Rules
 
 While resolving:
+
 - Never refactor beyond what the conflict needs.
 - If git reports no merge base, say so in your summary instead of forcing the merge with --allow-unrelated-histories.
 - Never abandon a rebase halfway: finish it, or run `git rebase --abort` and merge instead.

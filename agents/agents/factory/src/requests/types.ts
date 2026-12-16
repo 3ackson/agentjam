@@ -1,17 +1,15 @@
 import type {
   Clock,
   FinishGate,
-  Skill,
   StepCount,
   Uploads,
-  Workspace,
 } from "@agentjam/lib-harness";
 import { modelChoiceSchema } from "@agentjam/lib-models";
 import type { Agent, Attachment, IncomingTask } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { REPOSITORY_PATTERN } from "../github/constants.js";
-import { MAX_READ_LINES } from "./constants.js";
+import type { RequestSandbox } from "./sandbox.js";
 
 const repositorySchema = z
   .string()
@@ -111,28 +109,6 @@ export const listIncidentsToolSchema = z.object({
   repository: repositorySchema,
 });
 
-export const readResultToolSchema = z.object({
-  file: z
-    .string()
-    .min(1)
-    .describe(
-      "The file a tool's result was written to, as that result names it",
-    ),
-  offset: z
-    .number()
-    .int()
-    .nonnegative()
-    .default(0)
-    .describe("The first line to read, counting from 0"),
-  limit: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_READ_LINES)
-    .default(MAX_READ_LINES)
-    .describe("How many lines to read"),
-});
-
 export const declineToolSchema = z.object({
   reason: z
     .string()
@@ -189,12 +165,13 @@ export interface RequestLoop {
 }
 
 /**
- * Where the loop works: an offline sandbox holding the request's files and the skill guides, when one is configured,
- * or else the host, with a directory of its own for the tool results too long to show.
+ * Where the loop works: a sandbox that opens on first need, holding the request's files, the skill guides and the
+ * tool results too long to show, when one is configured, or else the host. Its uploads are set when the request
+ * came with files, which open the sandbox before the loop starts.
  */
 export type RequestDesk =
-  | { kind: "sandbox"; workspace: Workspace; uploads: Uploads; skills: Skill[] }
-  | { kind: "host"; results: string };
+  | { kind: "sandbox"; sandbox: RequestSandbox; uploads: Uploads | undefined }
+  | { kind: "host" };
 
 /** How a request's loop ended: the answer its finish handed in, or why it declined. */
 export interface RequestState extends FinishGate {

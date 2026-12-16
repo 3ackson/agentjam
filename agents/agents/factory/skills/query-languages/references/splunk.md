@@ -10,19 +10,19 @@ Do that work in the sandbox instead: pull the events with search terms, then cou
 
 ## Search terms
 
-| To find | Write |
-| --- | --- |
-| A word anywhere in the event | `timeout` |
-| A phrase | `"connection reset by peer"` |
-| A field with a value | `status=500` |
-| A field that isn't a value | `status!=200` |
-| A numeric comparison | `status>=500` |
-| One of several values | `status IN (500, 502, 503)` |
-| Either of two terms | `error OR exception` |
-| Everything but something | `error NOT healthcheck` |
-| A prefix | `host=web-*` |
-| A source or a type of log | `sourcetype=access_combined`, `source="/var/log/app.log"` |
-| Two conditions grouped | `(status>=500 OR "timed out") service=checkout` |
+| To find                      | Write                                                     |
+| ---------------------------- | --------------------------------------------------------- |
+| A word anywhere in the event | `timeout`                                                 |
+| A phrase                     | `"connection reset by peer"`                              |
+| A field with a value         | `status=500`                                              |
+| A field that isn't a value   | `status!=200`                                             |
+| A numeric comparison         | `status>=500`                                             |
+| One of several values        | `status IN (500, 502, 503)`                               |
+| Either of two terms          | `error OR exception`                                      |
+| Everything but something     | `error NOT healthcheck`                                   |
+| A prefix                     | `host=web-*`                                              |
+| A source or a type of log    | `sourcetype=access_combined`, `source="/var/log/app.log"` |
+| Two conditions grouped       | `(status>=500 OR "timed out") service=checkout`           |
 
 - Terms side by side are joined with AND. `OR`, `AND` and `NOT` are written in capitals.
 - Bare words match whole tokens of the raw event, without regard to case. `time` doesn't match `timeout`, and `time*` does.

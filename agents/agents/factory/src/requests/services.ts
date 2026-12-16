@@ -1,18 +1,22 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import {
+  clockGuard,
   clockNote,
   CrewServices,
   DefaultLoopServices,
   FinishServices,
   followUpSession,
   LARGE_UPLOAD_LIMITS,
+  RequesterServices,
   skillLines,
   startClock,
   UploadServices,
   uploadsNote,
   WorkspaceCommands,
+  type DefaultLoopContext,
   type DirectorSession,
   type FinishGate,
+  type RequesterGuard,
   type ToolOutput,
   type ToolScope,
 } from "@agentjam/lib-harness";
@@ -31,9 +35,6 @@ import {
   type Tool,
   type ToolSet,
 } from "ai";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   BUILD_FEATURE_SKILL_NAME,
   FIX_SENTRY_ERRORS_SKILL_NAME,
@@ -46,18 +47,13 @@ import { CatalogSourceServices } from "../catalog/services.js";
 import { CODER_AGENT_NAME } from "../coder/constants.js";
 import { FINISH_TOOL_NAME } from "../investigation/constants.js";
 import { PlaybookServices } from "../playbooks/services.js";
-import {
-  REQUEST_SANDBOX_TAGS,
-  WORKSPACE_LAYOUT,
-} from "../sandbox/constants.js";
+import { WORKSPACE_LAYOUT } from "../sandbox/constants.js";
 import { SandboxServices } from "../sandbox/services.js";
-import { keepSandboxRunning } from "../sandbox/utils.js";
 import { ToolboxServices } from "../toolbox/services.js";
 import { TraceCommands } from "../traces/commands.js";
 import {
   ANSWER_REPORT_NAME,
   DECLINE_TOOL_NAME,
-  HOST_RESULTS_PREFIX,
   LOOP_DELEGATION_RULES,
   MAX_REQUEST_NUDGES,
   MAX_REQUEST_REFUSALS,
@@ -67,6 +63,7 @@ import {
   RESULTS_DIRECTORY,
   WORKER_DELEGATION_RULES,
 } from "./constants.js";
+import { RequestSandbox } from "./sandbox.js";
 import { RequestTools } from "./tools.js";
 import {
   declineToolSchema,
@@ -82,7 +79,7 @@ import {
   findLastAnswer,
   listRunnableSkills,
   pinSkillInput,
-  runTimed,
+  toSandboxPath,
 } from "./utils.js";
 
 class Services {
@@ -112,63 +109,37 @@ class Services {
   ): Promise<LabeledContent[]> {
     const files = await UploadServices.chainFiles(task, agent);
 
-    if (files.length === 0 || !WorkspaceCommands.isConfigured()) {
-      return this.workOnHost(model, task, agent, files);
+    if (!WorkspaceCommands.isConfigured()) {
+      return this.work(model, task, agent, files, { kind: "host" }, false);
     }
 
-    const { workspace, origin } = await SandboxServices.forTask(
-      task,
-      undefined,
-      { tags: REQUEST_SANDBOX_TAGS },
-    );
+    const sandbox = new RequestSandbox(task, await PlaybookServices.all());
 
     try {
-      const skills = await PlaybookServices.all();
-      await SandboxServices.uploadSkills(workspace, skills);
+      const opened =
+        files.length > 0 ? await sandbox.open() : await sandbox.openKept();
 
-      const uploads = await SandboxServices.upload(workspace, files, {
-        limits: LARGE_UPLOAD_LIMITS,
-        signal: task.signal,
-      });
+      const uploads =
+        opened &&
+        (await SandboxServices.upload(opened.workspace, files, {
+          limits: LARGE_UPLOAD_LIMITS,
+          signal: task.signal,
+        }));
 
-      const answer = await keepSandboxRunning(workspace, () =>
-        this.work(
-          model,
-          task,
-          agent,
-          files,
-          { kind: "sandbox", workspace, uploads, skills },
-          origin !== "opened",
-        ),
-      );
-
-      await SandboxServices.deliverOutputs(workspace, task);
-
-      return answer;
-    } finally {
-      await SandboxServices.release(workspace, task);
-    }
-  }
-
-  private async workOnHost(
-    model: LanguageModel,
-    task: IncomingTask<RequestInput>,
-    agent: Agent,
-    files: RequestLoop["files"],
-  ) {
-    const results = await mkdtemp(join(tmpdir(), HOST_RESULTS_PREFIX));
-
-    try {
-      return await this.work(
+      const answer = await this.work(
         model,
         task,
         agent,
         files,
-        { kind: "host", results },
-        false,
+        { kind: "sandbox", sandbox, uploads },
+        opened !== undefined && opened.origin !== "opened",
       );
+
+      await sandbox.deliverOutputs();
+
+      return answer;
     } finally {
-      await rm(results, { recursive: true, force: true });
+      await sandbox.release();
     }
   }
 
@@ -262,7 +233,7 @@ class Services {
         });
       }
 
-      if (desk.kind === "sandbox") {
+      if (desk.kind === "sandbox" && desk.uploads) {
         const attached = uploadsNote(desk.uploads, WORKSPACE_LAYOUT.project);
 
         if (attached !== "") {
@@ -322,24 +293,26 @@ class Services {
     task: IncomingTask,
     { directory, loop }: ToolScope,
   ): ToolSet {
-    if (desk.kind === "host") {
-      return { readResult: RequestTools.readResultTool(desk.results, loop) };
-    }
+    if (desk.kind === "host") return {};
 
-    return ToolboxServices.tools({
-      workspace: desk.workspace,
-      signal: task.signal,
-      ...loop,
-      skills: desk.skills,
-      read: [],
-      scope: directory,
-    });
+    const { sandbox } = desk;
+
+    return sandbox.offerTools((workspace) =>
+      ToolboxServices.tools({
+        workspace,
+        signal: task.signal,
+        ...loop,
+        skills: sandbox.skills,
+        read: [],
+        scope: directory,
+      }),
+    );
   }
 
   private defaultLoopTools(loop: RequestLoop, desk: RequestDesk): ToolSet {
     const { agent, task, model, clock, steps } = loop;
 
-    const tools = DefaultLoopServices.tools({
+    return DefaultLoopServices.tools({
       agent,
       task,
       model,
@@ -349,54 +322,79 @@ class Services {
       runnableSkills: listRunnableSkills(agent.card.skills),
       network: true,
       sources: CatalogSourceServices.sources(agent),
-      spill: (name, content) => this.spill(desk, name, content),
+      ...(desk.kind === "sandbox" && this.sandboxCatalog(desk.sandbox)),
       guard: constructDelegationGuard(LOOP_DELEGATION_RULES),
-      ownTools: (scope) => this.deskTools(desk, task, scope),
+      ownTools: (scope) => ({
+        ...this.pinnedTools(loop, scope),
+        ...this.deskTools(desk, task, scope),
+      }),
       subagents: {
         instructions: this.workerBrief(desk),
         guard: constructDelegationGuard(WORKER_DELEGATION_RULES),
-        withhold: ["runSkill", "forwardArtifact"],
       },
     });
+  }
+
+  private sandboxCatalog(
+    sandbox: RequestSandbox,
+  ): Pick<DefaultLoopContext, "spill" | "files"> {
+    const write = async (path: string, data: string | Uint8Array) => {
+      const absolute = toSandboxPath(path);
+      const { workspace } = await sandbox.open();
+
+      await WorkspaceCommands.write(workspace.sandbox, [
+        { path: absolute, data },
+      ]);
+
+      return absolute;
+    };
 
     return {
-      ...tools,
-      ...(tools.runSkill && { runSkill: this.pinInputs(loop, tools.runSkill) }),
-      ...(tools.scheduleForRequester && {
-        scheduleForRequester: this.pinInputs(loop, tools.scheduleForRequester),
+      spill: (name, content) => write(`${RESULTS_DIRECTORY}/${name}`, content),
+      files: {
+        read: async (path) => {
+          const { workspace } = await sandbox.open();
+
+          return WorkspaceCommands.readText(
+            workspace.sandbox,
+            toSandboxPath(path),
+          );
+        },
+        write,
+        spillBytes: (name, data) => write(`${RESULTS_DIRECTORY}/${name}`, data),
+      },
+    };
+  }
+
+  private pinnedTools(loop: RequestLoop, scope: ToolScope): ToolSet {
+    const { agent, task } = loop;
+    const guard = clockGuard(scope.loop);
+
+    const { runSkill, scheduleForRequester } = RequesterServices.tools(
+      { agent, task, runnableSkills: listRunnableSkills(agent.card.skills) },
+      guard,
+    );
+
+    return {
+      ...(runSkill && { runSkill: this.pinInputs(loop, guard, runSkill) }),
+      ...(scheduleForRequester && {
+        scheduleForRequester: this.pinInputs(loop, guard, scheduleForRequester),
       }),
     };
   }
 
-  private async spill(desk: RequestDesk, name: string, content: string) {
-    if (desk.kind === "host") {
-      const path = join(desk.results, name);
-      await writeFile(path, content);
-
-      return path;
-    }
-
-    const path = `${RESULTS_DIRECTORY}/${name}`;
-    await SandboxServices.writeFile(desk.workspace, path, content);
-
-    return SandboxServices.projectPath(path);
-  }
-
   private pinInputs(
-    loop: RequestLoop,
+    { agent, task }: RequestLoop,
+    guard: RequesterGuard,
     requesterTool: Tool<unknown, ToolOutput>,
   ): Tool<unknown, ToolOutput> {
-    const { agent, task } = loop;
-
     return {
       ...requesterTool,
       execute: (call, options) => {
         const pinned = pinSkillInput(call, agent.card.skills, task);
 
         if ("refusal" in pinned) {
-          return runTimed(loop, async () => pinned.refusal).then(
-            constructToolOutput,
-          );
+          return guard(async () => constructToolOutput(pinned.refusal));
         }
 
         // INVARIANT: every requester tool runs its own work, so each has an execute.
@@ -481,8 +479,8 @@ class Services {
               )
               .bullet(
                 "forwardArtifact delivers a file a subtask returned to the requester, by the taskId and the " +
-                  "artifact's id runSkill's result lists. The requester gets only what you forward, so forward " +
-                  "every report a subtask delivered for them",
+                  "artifact's id runSkill's result lists. The requester gets only what you or a worker forwards, " +
+                  "so forward every report a subtask delivered for them that no worker says it forwarded",
               )
               .bullet(
                 "scheduleForRequester schedules a skill for the requester, for what they want done again and " +
@@ -506,10 +504,8 @@ class Services {
                   "ids and links its skills take",
               )
               .bullet(
-                "searchTools finds the tools of the requester's GitHub, Sentry, PagerDuty, Jira and " +
-                  "observability accounts, and callTool calls one. Reach for them when no skill or tool above " +
-                  "does what the request asks, such as listing a project's open Sentry issues, and search before " +
-                  `you call. ${this.resultsNote(desk)}`,
+                `${this.catalogNote(desk)} Reach for them when no skill or tool above does what the request ` +
+                  "asks, such as listing a project's open Sentry issues",
               )
               .bullet(
                 "delegateTask gives a task to another agent's skill, such as " +
@@ -518,9 +514,10 @@ class Services {
               )
               .bullet(
                 "runSubagents hands independent pieces of work to workers that do them at the same time, each " +
-                  "with searchTools, callTool and delegateTask, and returns what each handed in. How to split the " +
-                  "work is your call: issues or events that likely share a root cause can be one piece, a few " +
-                  "small things are quicker done yourself, and a large backlog can be split into batches",
+                  "with runSkill, forwardArtifact, searchTools, callTool and delegateTask, and returns what each " +
+                  "handed in. Whether and how to split the work is your call: issues or events that likely share " +
+                  "a root cause can be one piece, a few small things are quicker done yourself, and many calls of " +
+                  "one tool are quicker as one batch",
               )
               .bullet(
                 `${DECLINE_TOOL_NAME} declines the request, only when nothing the factory reaches does any of it`,
@@ -530,7 +527,8 @@ class Services {
           if (desk.kind === "sandbox") {
             subsection.text(
               `You also work in an offline sandbox, in ${WORKSPACE_LAYOUT.project}, holding the request's ` +
-                "files, where bash runs Python, DuckDB, jq and obs over them.",
+                "files and the results too long to show, where bash runs Python, DuckDB, jq and obs over them. " +
+                "It opens the first time you use it, so leave it be when small results answer the request.",
             );
 
             subsection.text(SandboxServices.outputsGuide());
@@ -570,7 +568,9 @@ class Services {
       if (desk.kind === "sandbox") {
         taskSection.subsection("Skills", (subsection) => {
           subsection.unorderedList("Read with readSkill", (list) => {
-            skillLines(desk.skills).forEach((line) => list.bullet(line));
+            skillLines(desk.sandbox.skills).forEach((line) =>
+              list.bullet(line),
+            );
           });
         });
       }
@@ -594,9 +594,11 @@ class Services {
         subsection.orderedList("Pick the tool for each part", (tools) => {
           tools
             .bullet(
-              "searchTools finds the tools of the requester's GitHub, Sentry, PagerDuty, Jira and observability " +
-                `accounts, and callTool calls one. ${this.resultsNote(desk)}`,
+              "runSkill runs one of the factory's skills as a subtask, on the request's own repository and " +
+                "model, and forwardArtifact delivers a report it returned to the requester. Say in what you " +
+                "hand in which reports you forwarded",
             )
+            .bullet(this.catalogNote(desk))
             .bullet(
               `delegateTask has another agent's skill do a part, such as ${CODER_AGENT_NAME}'s Investigate ` +
                 "to find a bug's root cause in the code",
@@ -610,8 +612,8 @@ class Services {
           (guidelines) => {
             guidelines
               .bullet(
-                "Only read and investigate: open no pull request, write no issue, and change nothing, since the " +
-                  "request's own loop does what it asks with what you hand in",
+                "Do your piece and no more. Run a skill that changes code, or write to an account, only when " +
+                  "the request asks for that, since the request's loop answers the requester with what you hand in",
               )
               .bullet("Hand in what you found with its evidence and links")
               .bullet(
@@ -625,10 +627,18 @@ class Services {
     return renderer.render();
   }
 
-  private resultsNote(desk: RequestDesk) {
+  private catalogNote(desk: RequestDesk) {
+    const catalog =
+      "searchTools finds the tools of the requester's GitHub, Sentry, PagerDuty, Jira, Datadog, Grafana, " +
+      "PostHog and Splunk accounts, and callTool calls one. Search before you call. A search by query leaves " +
+      "out GitHub and PagerDuty, which list their tools only with the requester's account, so search it by " +
+      "source when the request needs one of them.";
+
     return desk.kind === "host"
-      ? "A result too long to show is written to a file, which readResult reads"
-      : "A result too long to show is written to a file in the sandbox, which you read there";
+      ? `${catalog} A result too long to show is cut short, so ask for only what you need.`
+      : `${catalog} A result too long to show is written to a file in the sandbox, which you read there. For ` +
+          "many calls of one tool, write one input per line to a JSON Lines file in the sandbox and call the " +
+          "tool once with it as inputsFile and an outputFile, then work the results there with bash, jq or DuckDB.";
   }
 }
 

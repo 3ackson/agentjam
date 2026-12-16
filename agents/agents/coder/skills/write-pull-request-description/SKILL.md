@@ -8,6 +8,7 @@ description: Write a pull request title and a Markdown description that follows 
 ## Workflow
 
 Write /home/user/pull_request.json and /home/user/pull_request.md like this:
+
 1. Reread the final diff with `git diff origin/<base>...HEAD --stat` and `git log origin/<base>..HEAD`, so the description matches what actually changed.
 2. Check AGENTS.md, CLAUDE.md and CONTRIBUTING.md for pull request conventions, such as a title format or sections every description needs. They come before the template and the defaults below.
 3. Write a title under 72 characters that says what the change does, in the imperative mood unless the conventions set another format, to /home/user/pull_request.json as {"title": "..."}.
@@ -19,6 +20,7 @@ Write /home/user/pull_request.json and /home/user/pull_request.md like this:
 ## Formatting
 
 Write GitHub Markdown:
+
 - Use real line breaks, a blank line between blocks, `##` headings, `-` bullets, and backticks around paths, symbols and commands.
 - Don't repeat the title as a heading, and don't hard-wrap the lines of a paragraph.
 - Describe the checks you ran and what they showed, and never label them with verdicts such as VERIFIED, NOT VERIFIED or INCONCLUSIVE.
@@ -26,6 +28,7 @@ Write GitHub Markdown:
 ## Testing
 
 Reviewers rerun the checks from their own clone, where this sandbox's tools don't exist:
+
 - List each command as a reviewer would run it from the repository's root, followed by what it showed, such as `cd packages/api && pnpm exec vitest run tests/coupons.test.ts`: the new test fails without the fix and passes with it.
 - Copy the commands from the "Commands run" lines that `dev check` and `dev prove` print, which are already written that way.
 - Never name `dev`, its subcommands or the task directory in the description, not even in a code block.
@@ -33,6 +36,7 @@ Reviewers rerun the checks from their own clone, where this sandbox's tools don'
 ## Rules
 
 In the description:
+
 - Never hide a behavior change inside a cleanup description.
 - Write plain prose. Lead with what changed and why, give names and numbers in place of phrases such as "various improvements", and leave out selling adjectives, filler openers and a closing recap. The remove-ai-slop skill lists the patterns to cut.
 - If the change is too large to review in one pull request, say how to split it.

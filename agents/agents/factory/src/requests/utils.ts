@@ -1,6 +1,7 @@
 import {
   clockNote,
   fillMissingInput,
+  resolvedPath,
   timeIsUp,
   type RequesterCall,
   type RequesterGuard,
@@ -14,6 +15,7 @@ import {
 import type { ModelMessage } from "ai";
 import type { IncidentRecord } from "../incidents/types.js";
 import { FINISH_TOOL_NAME } from "../investigation/constants.js";
+import { WORKSPACE_LAYOUT } from "../sandbox/constants.js";
 import {
   delegationSchema,
   inputPropertiesSchema,
@@ -23,6 +25,18 @@ import {
   type RequestInput,
   type RequestLoop,
 } from "./types.js";
+
+export const toSandboxPath = (path: string) => {
+  const absolute = resolvedPath(
+    path,
+    WORKSPACE_LAYOUT.project,
+    WORKSPACE_LAYOUT.root,
+  );
+
+  if (!absolute) throw new Error(`${path} is outside ${WORKSPACE_LAYOUT.root}`);
+
+  return absolute;
+};
 
 export const runTimed = async (
   { clock, steps }: Pick<RequestLoop, "clock" | "steps">,

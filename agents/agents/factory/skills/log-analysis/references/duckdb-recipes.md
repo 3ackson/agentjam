@@ -124,10 +124,10 @@ duckdb -c "COPY (SELECT time_bucket(INTERVAL 1 MINUTE, timestamp::TIMESTAMP) AS 
 
 ## When a query fails
 
-| Message | Cause | Fix |
-| --- | --- | --- |
-| `Referenced column "release" not found` | No row in the file has the field | Leave the column out, and say the evidence doesn't hold it |
-| `syntax error at or near` a column alias | The alias is a reserved word, such as `at`, `end` or `order` | Pick another alias |
-| `Could not convert string ... to INT32` | `regexp_extract` returned an empty string for a line that doesn't match | Filter to matching lines first with `WHERE message LIKE ...`, or cast with `TRY_CAST` |
-| `No files found that match the pattern` | The pull wrote under another name | `ls evidence/logs` |
-| The timestamps compare wrongly | They were read as text | Cast with `timestamp::TIMESTAMP` |
+| Message                                  | Cause                                                                   | Fix                                                                                   |
+| ---------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `Referenced column "release" not found`  | No row in the file has the field                                        | Leave the column out, and say the evidence doesn't hold it                            |
+| `syntax error at or near` a column alias | The alias is a reserved word, such as `at`, `end` or `order`            | Pick another alias                                                                    |
+| `Could not convert string ... to INT32`  | `regexp_extract` returned an empty string for a line that doesn't match | Filter to matching lines first with `WHERE message LIKE ...`, or cast with `TRY_CAST` |
+| `No files found that match the pattern`  | The pull wrote under another name                                       | `ls evidence/logs`                                                                    |
+| The timestamps compare wrongly           | They were read as text                                                  | Cast with `timestamp::TIMESTAMP`                                                      |

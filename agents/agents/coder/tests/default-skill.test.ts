@@ -3,6 +3,7 @@ import {
   FakeMcpServer,
   MOCK_FINISH_REASON,
   MOCK_USAGE,
+  type FakeMcpTool,
 } from "@agentjam/lib-testing";
 import {
   artifact,
@@ -31,6 +32,7 @@ import {
 } from "../src/pi/constants.js";
 import type { RequesterCall } from "../src/pi/types.js";
 import { RequesterToolServices } from "../src/requesterTools/services.js";
+import { CATALOG_DIRECTORY, REPO_DIRECTORY } from "../src/sandbox/constants.js";
 import { CodingSandbox } from "../src/sandbox/services.js";
 import type { CodingRunResult } from "../src/sandbox/types.js";
 import {
@@ -150,6 +152,39 @@ const constructRun = (call?: RequesterCall): CodingRunResult => ({
   gate: undefined,
 });
 
+const LIST_ISSUES_CALL: RequesterCall = {
+  tool: "callTool",
+  input: {
+    name: "github-app.list_issues",
+    input: JSON.stringify({ owner: "acme", repo: "widgets" }),
+  },
+};
+
+const startGitHub = async (
+  call: Extract<FakeMcpTool, { call: unknown }>["call"],
+) => {
+  const github = await FakeMcpServer.start({
+    tools: [
+      {
+        name: "list_issues",
+        description: "Lists a repository's issues",
+        inputSchema: { type: "object" },
+        call,
+      },
+    ],
+  });
+
+  const realFetch = globalThis.fetch;
+
+  vi.stubGlobal("fetch", (input: string | URL, init?: RequestInit) =>
+    realFetch(String(input).replace(GITHUB_MCP_URL, github.url), init),
+  );
+
+  return github;
+};
+
+const getWrittenFiles = () => sandbox.writeFiles.mock.calls.flat(2);
+
 const getBootedToolNames = (boot = 0) =>
   vi
     .mocked(CodingSandbox.boot)
@@ -194,6 +229,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await requester.close();
   await coder.close();
 });
@@ -318,36 +354,15 @@ describe("The requester tools of a coding run", () => {
   });
 
   it("lists the requester's GitHub tools by source and calls one of them on their token", async () => {
-    const github = await FakeMcpServer.start({
-      tools: [
-        {
-          name: "list_issues",
-          description: "Lists a repository's issues",
-          inputSchema: { type: "object" },
-          call: () => [{ number: 7, title: "Coupons break at checkout" }],
-        },
-      ],
-    });
-
-    const realFetch = globalThis.fetch;
-
-    vi.stubGlobal("fetch", (input: string | URL, init?: RequestInit) =>
-      realFetch(String(input).replace(GITHUB_MCP_URL, github.url), init),
-    );
+    const github = await startGitHub(() => [
+      { number: 7, title: "Coupons break at checkout" },
+    ]);
 
     sandbox.code
       .mockResolvedValueOnce(
         constructRun({ tool: "searchTools", input: { source: "github-app" } }),
       )
-      .mockResolvedValueOnce(
-        constructRun({
-          tool: "callTool",
-          input: {
-            name: "github-app.list_issues",
-            input: JSON.stringify({ owner: "acme", repo: "widgets" }),
-          },
-        }),
-      );
+      .mockResolvedValueOnce(constructRun(LIST_ISSUES_CALL));
 
     const task = await requester.propose(AGENT_NAME, REQUEST, {
       schedules: false,
@@ -365,6 +380,73 @@ describe("The requester tools of a coding run", () => {
     );
 
     expect(github.authorizations).toContain("Bearer gh-test-token");
+  });
+
+  it("writes a GitHub result too long to show to a file in the sandbox, outside the repository", async () => {
+    const github = await startGitHub(() =>
+      [...Array(80).keys()].map((number) => ({
+        number,
+        title: `Coupon issue ${number}`,
+        body: "Coupons break at checkout. ".repeat(10),
+      })),
+    );
+
+    sandbox.code.mockResolvedValueOnce(constructRun(LIST_ISSUES_CALL));
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      schedules: false,
+    });
+
+    await task.result();
+    await github.close();
+
+    const spilled = getWrittenFiles().find(({ path }) =>
+      path.startsWith(`${CATALOG_DIRECTORY}/`),
+    );
+
+    expect(spilled?.data).toEqual(expect.stringContaining("Coupon issue 79"));
+    expect(sandbox.code.mock.calls[1]?.[0].prompt).toContain(spilled?.path);
+  });
+
+  it("calls a GitHub tool once per line of a sandbox file, writing every result to a file there", async () => {
+    const github = await startGitHub(({ state }) => [
+      { number: 7, title: `A ${String(state)} coupon issue` },
+    ]);
+
+    sandbox.readTextFile.mockImplementation(async (path) =>
+      path === `${REPO_DIRECTORY}/states.jsonl`
+        ? [
+            '{"owner":"acme","repo":"widgets","state":"open"}',
+            '{"owner":"acme","repo":"widgets","state":"closed"}',
+          ].join("\n")
+        : undefined,
+    );
+
+    sandbox.code.mockResolvedValueOnce(
+      constructRun({
+        tool: "callTool",
+        input: {
+          name: "github-app.list_issues",
+          inputsFile: "states.jsonl",
+          outputFile: "/tmp/states.out.jsonl",
+        },
+      }),
+    );
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      schedules: false,
+    });
+
+    await task.result();
+    await github.close();
+
+    const written = getWrittenFiles().find(
+      ({ path }) => path === "/tmp/states.out.jsonl",
+    );
+
+    expect([written?.data]).toEqual([
+      expect.stringMatching(/A open coupon issue[\s\S]*A closed coupon issue/),
+    ]);
   });
 
   it("delegates parts to another agent without waiting, and hands pi their results after one wait", async () => {
