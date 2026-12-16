@@ -210,11 +210,8 @@ export const anyOfConnections = <Option extends string>({
     scopes: [],
     options,
 
-    authorize: (grant, { input, account, pinTo } = {}) =>
-      resolveAccount(chooser, grant, {
-        hint: account ?? select?.({ input }),
-        pinTo,
-      }),
+    authorize: (grant, { input, account } = {}) =>
+      resolveAccount(chooser, grant, { hint: account ?? select?.({ input }) }),
 
     constructAccessUrl: async (grant) => {
       const { connection } = await pinnedOf(grant);

@@ -504,20 +504,6 @@ describe("several accounts per provider", () => {
 
       expect(new URL(url ?? "").searchParams.get("login_hint")).toBe("google");
     });
-
-    it("pins a holder to the account another holder uses", async () => {
-      const { connection } = setup();
-      await connectBoth(connection);
-
-      await expect(
-        connection.authorize(grantOf("auto-draft"), {
-          pinTo: grantOf("task-work"),
-        }),
-      ).resolves.toBeUndefined();
-      await expect(connection.token(grantOf("auto-draft"))).resolves.toBe(
-        "access-work",
-      );
-    });
   });
 
   describe("revoking", () => {

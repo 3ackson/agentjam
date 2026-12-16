@@ -85,8 +85,6 @@ export type AuthorizeRequest = {
   input?: unknown;
   /** The id or address of the account to use, which overrides the one `select` reads. */
   account?: string;
-  /** Another task or schedule of the same human whose account to use, such as the task that set up a background job. */
-  pinTo?: ConnectionHolder;
 };
 
 /** What a connection's `select` reads the account to use from. */
@@ -547,11 +545,8 @@ export const oauthConnection = <Token extends string = string>(
     scopes: requested,
     revokeOnEnd,
 
-    authorize: (grant, { input, account, pinTo } = {}) =>
-      resolveAccount(chooser, grant, {
-        hint: account ?? select?.({ input }),
-        pinTo,
-      }),
+    authorize: (grant, { input, account } = {}) =>
+      resolveAccount(chooser, grant, { hint: account ?? select?.({ input }) }),
 
     respond: (url) => answerChooser(chooser, new URL(url, redirectUri)),
 

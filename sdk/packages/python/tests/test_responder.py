@@ -213,6 +213,7 @@ async def test_asks_a_model_to_answer_from_the_card_the_notes_and_the_conversati
 
     assert [first.text, second.text] == ["Answer 1", "Answer 2"]
     assert requests[0].system == requests[1].system
+    assert "call each skill by its name on the card" in requests[0].system
     assert CARD in prompt
     assert "Tunes itself" not in prompt
     assert "Replies within a minute" in prompt

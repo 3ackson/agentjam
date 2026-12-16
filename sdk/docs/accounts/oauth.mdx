@@ -242,11 +242,7 @@ triage = Skill(name="triage", description="Triages your inbox", input=TriageInpu
 
 </CodeGroup>
 
-Each task and schedule uses one account. To work in several of a human's accounts, such as watching each of their inboxes, propose one task or schedule per account and name the account in each. Naming the account is also how a human with one account connects a second, since a proposal that names none is pinned to the account they have.
-
-### Share a task's account
-
-Work your agent starts on its own, outside a proposal, can use the account a task or schedule is pinned to. Call `connection.authorize(holder, { pinTo })` (`connection.authorize(holder, AuthorizeRequest(pin_to=...))` in Python) with the new holder and the one whose account it shares. It returns nothing once the new holder is pinned, or the link that widens the account's grant first.
+Each task and schedule uses one account. To work in several of a human's accounts, such as watching each of their inboxes, propose one task or schedule per account and name the account in each. Naming the account is also how a human with one account connects a second, since a proposal that names none is pinned to the account they have. To keep working in a task's account once it ends, have the task [start a schedule](/automate/started-schedules#schedules-with-connections), which keeps the accounts its task was granted.
 
 ## Let the human pick a provider
 

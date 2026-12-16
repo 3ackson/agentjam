@@ -171,6 +171,7 @@ describe("responder", () => {
     const [request, signal] = model.mock.calls[0]!;
     expect(request.system).toContain(JSON.stringify(logosMarkdown));
     expect(request.system).toContain('<notes>"Closed on Sundays"</notes>');
+    expect(request.system).toContain("call each skill by its name on the card");
     expect(request.system).not.toContain("<task>");
     expect(request.prompt).toBe(
       [

@@ -70,12 +70,10 @@ class Chooser:
 
 @dataclass(frozen=True, kw_only=True)
 class AccountRequest:
-    """What picking a holder's account starts from: an account the proposal names, or a holder to share one with."""
+    """What picking a holder's account starts from: an account the proposal names."""
 
     hint: str | None = None
     """An account's id or address, or an any-of option's key, such as a proposal's `account` input."""
-    pin_to: ConnectionHolder | None = None
-    """A holder of the same principal whose account the holder uses too."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -254,18 +252,9 @@ async def resolve_account(
 ) -> str | None:
     """Pins `grant` to the account its human would pick, or returns where they connect or choose one.
 
-    That's the account `request` names or shares, else the only account of the any-of option it names, else their
-    only account, else a consent link when a plain connection has none, else the chooser.
+    That's the account `request` names, else the only account of the any-of option it names, else their only account,
+    else a consent link when a plain connection has none, else the chooser.
     """
-    shared = (
-        await read_pinned(chooser, request.pin_to)
-        if request.pin_to is not None
-        else None
-    )
-    kept = await pin_choice(shared, grant) if shared is not None else None
-    if kept is not None:
-        return kept.url
-
     plain = chooser.options[0] if len(chooser.options) == 1 else None
     listed = await list_choices(chooser, grant)
 

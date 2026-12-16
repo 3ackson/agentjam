@@ -76,8 +76,6 @@ class AuthorizeRequest(WireModel):
     """The proposal's input, which the connection's `select` reads an account from."""
     account: str | None = None
     """The id or address of the account to use, which overrides the one `select` reads."""
-    pin_to: ConnectionHolder | None = None
-    """Another task or schedule of the same human whose account to use, such as the task that set up a background job."""
 
 
 class AccountSelection(WireModel):
@@ -277,7 +275,7 @@ def construct_account_request(
     selected = select(AccountSelection(input=request.input)) if select else None
     hint = request.account if request.account is not None else selected
 
-    return AccountRequest(hint=hint, pin_to=request.pin_to)
+    return AccountRequest(hint=hint)
 
 
 def bind_grant_vault(source: CredentialSource, agent: str, link: VaultLink) -> bool:

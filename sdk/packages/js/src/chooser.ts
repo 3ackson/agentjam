@@ -42,12 +42,10 @@ export type Chooser = {
   emit: (event: ConnectionEvent) => void;
 };
 
-/** @internal What picking a holder's account starts from: an account the proposal names, or a holder to share one with. */
+/** @internal What picking a holder's account starts from: an account the proposal names. */
 export type AccountRequest = {
   /** An account's id or address, or an any-of option's key, such as a proposal's `account` input. */
   hint?: string | undefined;
-  /** A holder of the same principal whose account the holder uses too. */
-  pinTo?: ConnectionHolder | undefined;
 };
 
 /** @internal An account of one of the chooser's options. */
@@ -220,23 +218,19 @@ const resolveOptionAccount = async (
 
 /**
  * @internal Pins `grant` to the account its human would pick, or returns where they connect or choose one: the
- * account `request` names or shares, else the only account of the any-of option it names, else their only account,
- * else a consent link when a plain connection has none, else the chooser.
+ * account `request` names, else the only account of the any-of option it names, else their only account, else a
+ * consent link when a plain connection has none, else the chooser.
  *
  * @param chooser The connection's chooser.
  * @param grant The task or schedule to pin.
- * @param request The account the proposal names, or the holder whose account `grant` shares.
+ * @param request The account the proposal names.
  * @returns The link the human acts at, or undefined once `grant` is pinned.
  */
 export const resolveAccount = async (
   chooser: Chooser,
   grant: ConnectionGrant,
-  { hint, pinTo }: AccountRequest = {},
+  { hint }: AccountRequest = {},
 ): Promise<string | undefined> => {
-  const shared = pinTo && (await readPinned(chooser, pinTo));
-  const kept = shared && (await pinChoice(shared, grant));
-  if (kept) return kept.url;
-
   const plain = chooser.options.length === 1 ? chooser.options[0] : undefined;
   const listed = await listChoices(chooser, grant);
 

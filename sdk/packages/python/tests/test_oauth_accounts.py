@@ -571,21 +571,6 @@ class TestNamedAccount:
 
         assert httpx.URL(url or "").params["login_hint"] == "google"
 
-    async def test_pins_a_holder_to_the_account_another_holder_uses(self) -> None:
-        started = setup()
-        await connect_both(started.connection)
-
-        request = AuthorizeRequest(pin_to=construct_grant("task-work"))
-
-        assert (
-            await started.connection.authorize(construct_grant("auto-draft"), request)
-            is None
-        )
-        assert (
-            await started.connection.token(construct_grant("auto-draft"))
-            == "access-work"
-        )
-
 
 class TestRevoking:
     async def test_ends_only_the_work_pinned_to_the_revoked_account(self) -> None:
