@@ -32,9 +32,14 @@ export const kindChoiceSchema = z.object({
     .describe(
       "Whether the requester wants something written for them to read. False only when they ask for files alone",
     ),
+  recurring: z
+    .boolean()
+    .describe(
+      "Whether the requester asks for the work to be done again over time, such as every morning or whenever a page changes",
+    ),
 });
 
-/** What a task is for, and whether its requester asked for a report or for files alone. */
+/** What a task is for, whether its requester asked for a report or for files alone, and whether for work that repeats. */
 export type KindChoice = z.infer<typeof kindChoiceSchema>;
 
 /** What the model that chooses a task's kind is given, and what its calls are billed to. */

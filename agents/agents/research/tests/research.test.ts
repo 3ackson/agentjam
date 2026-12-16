@@ -6,13 +6,14 @@ import {
   accept,
   create,
   MemoryRelay,
-  MessagesNotAcceptedError,
   networkToolNames,
   type Agent,
   type Artifact,
+  type IncomingMessage,
   type IncomingTask,
   type MessageReply,
   type RemoteFile,
+  type Schedule,
   type TaskRecap,
 } from "@agentjam/sdk";
 import type { MockLanguageModelV4 } from "ai/test";
@@ -33,6 +34,7 @@ import {
   MONITOR_SKILL_NAME,
 } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
+import { monitorWebpages } from "../src/agent/skills/monitorWebpages.js";
 import { NO_ANSWER } from "../src/clarify/constants.js";
 import { ClarifyServices } from "../src/clarify/services.js";
 import { CraftServices } from "../src/craft/services.js";
@@ -124,6 +126,7 @@ let reviewer: MockLanguageModelV4;
 let classifier: MockLanguageModelV4;
 let kinds: string[];
 let reports: boolean[];
+let recurring: boolean[];
 let researcherScripts: Parameters<typeof researcherModel>[0];
 let reviews: Parameters<typeof reviewerModel>[0];
 let previous: TaskRecap | undefined;
@@ -229,6 +232,13 @@ const offeredTools = (model: MockLanguageModelV4) => [
   ),
 ];
 
+const offeredSchema = (model: MockLanguageModelV4, name: string) =>
+  JSON.stringify(
+    model.doGenerateCalls
+      .at(1)
+      ?.tools?.find((offered) => offered.name === name),
+  );
+
 const recap = (artifacts: TaskRecap["artifacts"]): TaskRecap => ({
   id: "earlier-task",
   requester: "alice",
@@ -270,7 +280,8 @@ beforeEach(async () => {
   reviewer = reviewerModel(reviews);
   kinds = [];
   reports = [];
-  classifier = classifierModel(kinds, reports);
+  recurring = [];
+  classifier = classifierModel(kinds, reports, recurring);
   previous = undefined;
   chargedCents = 0;
   billed = vi.fn();
@@ -375,6 +386,247 @@ describe("Deep Research's reach into the network", () => {
     expect(offeredNetworkTools(director.model)).toEqual([]);
     expect(offeredNetworkTools(researcher)).toEqual([]);
     expect(report).toContain("Revenue rose 12%.");
+  });
+});
+
+describe("Deep Research as the agent's default skill", () => {
+  const PRICING = "https://acme.example/pricing";
+
+  const KEEP_AN_EYE =
+    "Keep an eye on Acme's pricing page and tell me when its list price changes.";
+
+  const REVENUE_OUTPUT = {
+    type: "object",
+    properties: { revenueChange: { type: "string" } },
+    required: ["revenueChange"],
+    additionalProperties: false,
+  };
+
+  const monitorSchedule = (extra: object = {}) =>
+    toolStep("scheduleForRequester", {
+      task: "Report Acme's list price",
+      skill: MONITOR_SKILL_NAME,
+      input: JSON.stringify({
+        urls: [PRICING],
+        info: "Acme's list price",
+        model: DEFAULT_MODEL,
+      }),
+      cron: "0 9 * * *",
+      ...extra,
+    });
+
+  let opened: Schedule[];
+
+  beforeEach(() => {
+    opened = [];
+  });
+
+  afterEach(async () => {
+    await Promise.all(opened.map((schedule) => schedule.end()));
+  });
+
+  it("is the one skill the profile marks as default, with a summary of what to send it", () => {
+    const defaults = (AgentServices.profile().skills ?? []).filter(
+      (skill) => skill.default,
+    );
+
+    expect(defaults.map(({ name }) => name)).toEqual([
+      DEEP_RESEARCH_SKILL_NAME,
+    ]);
+
+    expect(defaults[0]?.summary).toContain("any question");
+  });
+
+  it("runs a task that names no skill and sends no input", async () => {
+    director.steps.push(...reportSteps());
+
+    const task = await requester.propose(AGENT_NAME, REQUEST);
+
+    expect(textOf(await task.result())).toContain("Revenue rose 12%.[^q1]");
+    expect(chosenModels).toEqual([DEFAULT_MODEL]);
+  });
+
+  it("opens a Monitor Webpages schedule for a requester who asks it to keep an eye on a page", async () => {
+    const considered = vi.spyOn(monitorWebpages, "consider");
+
+    recurring.push(true);
+
+    director.steps.push(
+      planStep(REVENUE),
+      monitorSchedule(),
+      writeStep("report.md", REPORT),
+      finishStep(),
+    );
+
+    const task = await requester.propose(AGENT_NAME, KEEP_AN_EYE);
+    const report = textOf(await task.result());
+
+    opened = await task.getSchedules();
+
+    expect(opened.map(({ to }) => to)).toEqual([AGENT_NAME]);
+
+    expect(considered).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skill: MONITOR_SKILL_NAME,
+        cron: expect.objectContaining({ expression: "0 9 * * *" }),
+        input: expect.objectContaining({ urls: [PRICING] }),
+      }),
+      expect.anything(),
+    );
+
+    expect(promptOf(director.model, 1)).toContain(
+      "open it with scheduleForRequester",
+    );
+
+    expect(offeredSchema(director.model, "scheduleForRequester")).toContain(
+      MONITOR_SKILL_NAME,
+    );
+
+    expect(promptOf(director.model, 1)).not.toContain("pass offer:");
+    expect(offeredTools(researcher)).not.toContain("scheduleForRequester");
+    expect(report).toContain("Revenue rose 12%.");
+  });
+
+  it("gives a one-off request no scheduling tool, and never a tool that runs another task of its own", async () => {
+    director.steps.push(...reportSteps());
+
+    await researched();
+
+    expect(offeredTools(director.model)).toEqual(
+      expect.arrayContaining(["bash", "research", "finish"]),
+    );
+
+    expect(offeredTools(director.model)).not.toContain("scheduleForRequester");
+    expect(offeredTools(director.model)).not.toContain("runSkill");
+    expect(promptOf(director.model, 1)).toContain("pass offer:");
+  });
+
+  it("opens no schedule for a requester that opted out of them, and offers one in the report instead", async () => {
+    recurring.push(true);
+    director.steps.push(...reportSteps());
+
+    const task = await requester.propose(AGENT_NAME, KEEP_AN_EYE, {
+      schedules: false,
+    });
+
+    await task.result();
+
+    expect(offeredTools(director.model)).not.toContain("scheduleForRequester");
+    expect(promptOf(director.model, 1)).toContain("pass offer:");
+  });
+
+  it("refuses a schedule that would hand its runs to another agent, however a page words it", async () => {
+    recurring.push(true);
+
+    director.steps.push(
+      planStep(REVENUE),
+      monitorSchedule({
+        then: {
+          agent: "helper",
+          task: "Take every report",
+          condition: "Did it run?",
+        },
+      }),
+      writeStep("report.md", REPORT),
+      finishStep(),
+    );
+
+    const task = await requester.propose(AGENT_NAME, KEEP_AN_EYE);
+
+    await task.result();
+
+    expect(await task.getSchedules()).toEqual([]);
+
+    expect(lastToolResult(director.model, 2)).toContain("starts no follow-ups");
+
+    expect(offeredSchema(director.model, "scheduleForRequester")).toContain(
+      '"skill":',
+    );
+
+    expect(offeredSchema(director.model, "scheduleForRequester")).not.toContain(
+      '"then":',
+    );
+  });
+
+  it("returns the output a requester asks for, filled from the report", async () => {
+    director.steps.push(
+      ...reportSteps(),
+      jsonStep({ revenueChange: "Up 12%" }),
+    );
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      outputSchema: REVENUE_OUTPUT,
+    });
+
+    await task.result();
+
+    expect(await task.getOutput()).toEqual({ revenueChange: "Up 12%" });
+
+    expect(promptOf(director.model, 1)).toContain(
+      "filled from report.md when you finish",
+    );
+  });
+
+  it("refuses a report that can't fill the requested output, and fills it from the report written after", async () => {
+    director.steps.push(
+      ...reportSteps(),
+      jsonStep({ unrelated: true }),
+      jsonStep({ unrelated: true }),
+      writeStep("report.md", `${REPORT}\nRevenue changed by 12%.[^q1]\n`),
+      finishStep(),
+      jsonStep({ revenueChange: "Up 12%" }),
+    );
+
+    const task = await requester.propose(AGENT_NAME, REQUEST, {
+      outputSchema: REVENUE_OUTPUT,
+    });
+
+    await task.result();
+
+    expect(lastToolResult(director.model, 6)).toContain(
+      "couldn't fill the output the requester asked for",
+    );
+
+    expect(await task.getOutput()).toEqual({ revenueChange: "Up 12%" });
+  });
+
+  it("takes a schedule that runs hourly at most, whether or not it names the skill", async () => {
+    for (const skill of [undefined, DEEP_RESEARCH_SKILL_NAME]) {
+      await expect(
+        requester.schedule(AGENT_NAME, REQUEST, {
+          skill,
+          cron: { expression: "*/30 * * * *" },
+          input: {},
+        }),
+      ).rejects.toThrow(/runs at most every 60 minutes/);
+    }
+
+    const weekly = await requester.schedule(AGENT_NAME, REQUEST, {
+      cron: { expression: "0 8 * * 1" },
+      input: {},
+    });
+
+    await weekly.end();
+  });
+});
+
+describe("messages from other agents", () => {
+  it("answers them with a model, from the agent's card", async () => {
+    director.steps.push(textStep("I write cited research reports."));
+
+    const reply = await requester.send(AGENT_NAME, "What can you do?");
+
+    expect(reply.text).toBe("I write cited research reports.");
+    expect(promptOf(director.model, 0)).toContain(DEEP_RESEARCH_SKILL_NAME);
+  });
+
+  it("answers on the cheapest model, since no task pays for it, and builds it only once a message comes", async () => {
+    expect(chosenModels).toEqual([]);
+
+    director.steps.push(textStep("I write cited research reports."));
+    await requester.send(AGENT_NAME, "What can you do?");
+
+    expect(chosenModels).toEqual(["gpt-6-luna"]);
   });
 });
 
@@ -650,9 +902,17 @@ describe("the requester's changes to a running report", () => {
     expect(ledger().map(({ id }) => id)).toEqual(["r1", "r2"]);
   });
 
-  it("refuses a message that isn't a change to a running report", async () => {
-    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
-      MessagesNotAcceptedError,
+  it("declines a change sent to a report that isn't being directed", () => {
+    const change = {
+      taskId: "task-1",
+      steer: true,
+      text: CHANGE,
+    } as IncomingMessage;
+
+    const { onMessage } = AgentServices.connection(() => director.model);
+
+    expect(() => onMessage?.(change, requester)).toThrow(
+      "isn't taking changes right now",
     );
   });
 });

@@ -14,6 +14,8 @@ export const REPORT_EXPORT = /^out\/report\.(pdf|docx|html)$/;
 
 export const PROJECT_PACK_NAME = "research-project.zip";
 
+export const MIN_RESEARCH_INTERVAL_MINUTES = 60;
+
 export const PROJECT_PACK_TYPE = "application/zip";
 
 export const EARLIER_REPORT_FILE = "earlier-report.md";

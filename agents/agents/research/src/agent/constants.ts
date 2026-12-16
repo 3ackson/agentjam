@@ -3,7 +3,7 @@ import {
   constructModelRates,
   constructSandboxRate,
 } from "@agentjam/lib-costs";
-import { DEFAULT_MODEL } from "@agentjam/lib-models";
+import { DEFAULT_MODEL, type SupportedModel } from "@agentjam/lib-models";
 import {
   SANDBOX_MEMORY_MIB,
   SANDBOX_VCPUS,
@@ -25,6 +25,9 @@ export const DEEP_RESEARCH_SKILL_NAME = "Deep Research";
 export const DIGEST_SKILL_NAME = "Research Digest";
 
 export const MONITOR_SKILL_NAME = "Monitor Webpages";
+
+// WARNING: no task pays for the replies to other agents' messages, so they stay on the cheapest model.
+export const RESPONDER_MODEL: SupportedModel = "gpt-6-luna";
 
 export const DEEP_RESEARCH_HOLD_CENTS = 90;
 

@@ -406,10 +406,18 @@ class Services {
               "When in doubt, it is true. Choose the kind that fits the work either way.",
           );
         })
+        .subsection("Recurring", (subsection) => {
+          subsection.text(
+            "recurring is true when the requester asks for the work to be done again over time: kept up to date, " +
+              "repeated on a cadence such as every morning or each Monday, or watched for changes, such as a " +
+              "page's price. It is false for a question answered once, including one about what changed over a " +
+              "period. When in doubt, it is false.",
+          );
+        })
         .subsection("Follow-ups", (subsection) => {
           subsection.text(
             "A request that follows up on an earlier one keeps the earlier request's kind and report, unless it " +
-              "plainly asks for something different.",
+              "plainly asks for something different. It is recurring only when the follow-up itself asks for repeated work.",
           );
         })
         .subsection("Output", (subsection) => {

@@ -3,6 +3,7 @@ import type {
   DirectorSession,
   FinishGate,
   LedgerRow,
+  RequesterContext,
   Skill,
   Uploads,
   Workspace,
@@ -86,6 +87,9 @@ export interface ResearchContext {
   adopted: boolean;
   // INVARIANT: set only when the director goes on from the earlier task's conversation, which holds what it read on the web.
   restored: RestoredConversation | undefined;
+  // INVARIANT: set only when the request itself asks for repeated work and the task may open schedules, so the
+  // director holds scheduleForRequester and offers no schedule at the end of its report.
+  requester: RequesterContext | undefined;
   clock: Clock;
   searches: SearchTally;
   skills: Skill[];

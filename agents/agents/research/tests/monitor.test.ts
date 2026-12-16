@@ -60,7 +60,7 @@ let research: Agent;
 let summary: ReportDraft;
 let queuedToolCalls: { toolName: string; input: object }[];
 let failsNextCall: boolean;
-let chosenModels: string[];
+let chosenModels: string[] = [];
 let sandbox: FakeSandbox;
 let pages: Values;
 let readings: (Values | string)[];
@@ -613,6 +613,22 @@ describe("Monitor Webpages", () => {
 
     expect(chosenModels).toEqual(["claude-haiku-5-5", "claude-haiku-5-5"]);
     expect(modelCalls()).toBe(callsForFirst + 1);
+  });
+
+  it("returns the output a requester asks for, filled from the report", async () => {
+    const task = await requester.propose(AGENT_NAME, "Check the price now", {
+      skill: MONITOR_SKILL_NAME,
+      input: INPUT,
+      outputSchema: {
+        type: "object",
+        properties: { report: { type: "string" } },
+        required: ["report"],
+      },
+    });
+
+    await task.result();
+
+    expect(await task.getOutput()).toMatchObject({ report: summary.report });
   });
 
   it("refuses a model whose provider has no API key", async () => {

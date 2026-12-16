@@ -10,6 +10,7 @@ import {
 import { ModelServices, type ObjectOutput } from "@agentjam/lib-models";
 import {
   artifact,
+  setStructuredOutput,
   type ArtifactSource,
   type IncomingTask,
 } from "@agentjam/sdk";
@@ -86,6 +87,12 @@ class Services {
             ran?.values ?? (await this.authored(check, previous, ran?.output));
 
           const report = await this.reported(check, values, previous);
+
+          await setStructuredOutput(
+            task,
+            JSON.stringify(report),
+            DraftServices.structuredModel({ model, task, clock }),
+          );
 
           const kept =
             task.scheduleId === undefined

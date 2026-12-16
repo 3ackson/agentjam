@@ -185,12 +185,17 @@ export const researcherModel = (
   });
 };
 
-export const classifierModel = (kinds: string[], reports: boolean[] = []) =>
+export const classifierModel = (
+  kinds: string[],
+  reports: boolean[] = [],
+  recurring: boolean[] = [],
+) =>
   new MockLanguageModelV4({
     doGenerate: async () =>
       jsonStep({
         kind: kinds.shift() ?? "research",
         report: reports.shift() ?? true,
+        recurring: recurring.shift() ?? false,
       }),
   });
 
