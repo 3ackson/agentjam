@@ -2,8 +2,8 @@ export const MAIL_AGENT_NAME = "agentjam/mail";
 export const MANAGE_INBOX_SKILL = "Manage Inbox";
 export const MANAGE_INBOX_MAX_PRICE_CENTS = 300;
 
-// INVARIANT: Manage Inbox is the only skill of the mail agent this agent calls, and the mail agent sends
-// only when draft-outreach's allowSending, which the requester sets, is passed on as on.
+// INVARIANT: Manage Inbox is the only skill of the mail agent this agent sends through, and only when the requester's own
+// allowSending, on draft-outreach or on an open task it proposed directly, is passed on as on.
 export const MANAGE_INBOX_DELEGATE = {
   agent: MAIL_AGENT_NAME,
   skill: MANAGE_INBOX_SKILL,

@@ -39,6 +39,7 @@ export interface OpenRequest {
   limit: number;
   attachments: Attachment[];
   model: SupportedModel;
+  sending: boolean;
 }
 
 export interface ProspectingContext {

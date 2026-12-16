@@ -6,6 +6,7 @@ import {
 } from "@agentjam/lib-harness";
 import { accept, isIntervalAtLeast, reject } from "@agentjam/sdk";
 import { z } from "zod";
+import { MAIL_AGENT_NAME } from "../../outreach/constants.js";
 import { ProspectingServices } from "../../prospecting/services.js";
 import { RESEARCH_AGENT_NAME } from "../../research/constants.js";
 import {
@@ -19,9 +20,22 @@ import {
   REFRESH_LIST_SKILL,
 } from "../constants.js";
 import { defineSkill, researchModelSchema } from "../types.js";
-import { describeSkill, resultArtifact, sandboxRejection } from "../utils.js";
+import {
+  describeSkill,
+  isSendingAllowed,
+  resultArtifact,
+  sandboxRejection,
+} from "../utils.js";
 
-const openInputSchema = z.object({ ...researchModelSchema.shape });
+const openInputSchema = z.object({
+  ...researchModelSchema.shape,
+  allowSending: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Whether the emails the request asks for are sent rather than saved as drafts. Turn it on only when the human asked for them to be sent",
+    ),
+});
 
 export const open = defineSkill({
   name: OPEN_SKILL,
@@ -35,7 +49,9 @@ export const open = defineSkill({
       "Runs a sales request that names no skill, with the same model and sandbox as prospect. It finds " +
       `people itself, at most ${MAX_PROSPECTS} per task, and enriches them like enrich-person, and runs this ` +
       "agent's other skills as subtasks for the rest, such as verify-email, account-brief, export, whose files " +
-      `it delivers to you, or draft-outreach, which saves drafts and never sends. It may ask ${RESEARCH_AGENT_NAME} to research a company in depth. ` +
+      "it delivers to you, or draft-outreach, which saves drafts. With `allowSending` on, it sends the emails the " +
+      `request asks for through ${MAIL_AGENT_NAME}, and sent mail can't be recalled, so confirm with your human ` +
+      `first. A schedule's runs never send. It may ask ${RESEARCH_AGENT_NAME} to research a company in depth. ` +
       `A request to do something regularly, such as refreshing a list every week, starts a ${REFRESH_LIST_SKILL} ` +
       "schedule for you once the task completes, unless you opted out of schedules. Scheduled with a cron itself, " +
       `it runs at most every ${MIN_OPEN_INTERVAL_MINUTES} minutes. Pass an output schema to get ` +
@@ -88,6 +104,7 @@ export const open = defineSkill({
           limit: MAX_PROSPECTS,
           attachments: await UploadServices.chainFiles(task, context.agent),
           model: task.input.model,
+          sending: isSendingAllowed(task, context.agent.name),
         },
         { ...context, task },
       ),

@@ -8,6 +8,7 @@ import {
   VERIFY_EMAIL_SKILL,
 } from "../agent/constants.js";
 import { ICP_SKILL, LEAD_SCORING_SKILL } from "../craft/constants.js";
+import { MAIL_AGENT_NAME, MANAGE_INBOX_SKILL } from "../outreach/constants.js";
 import type { SelectionPreset } from "./types.js";
 
 export const SELECTION_BUDGET: Budget = {
@@ -44,6 +45,10 @@ export const SENDING_FIELD = "allowSending";
 export const SEND_REFUSAL =
   `Error: a task this one starts never sends email, so start it with ${SENDING_FIELD} off. Sending needs ` +
   "the requester to ask for it directly, once their human confirms it.";
+
+export const MAIL_ONLY_REFUSAL =
+  `Error: this task sends email only by delegating to ${MAIL_AGENT_NAME}'s ${MANAGE_INBOX_SKILL} with ${SENDING_FIELD} on, so start ` +
+  "any other skill or task with it off. draft-outreach only saves drafts when this agent runs it.";
 
 export const DEFAULT_SEARCH_RESULTS = 10;
 export const MAX_SEARCH_RESULTS = 25;

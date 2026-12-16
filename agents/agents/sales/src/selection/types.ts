@@ -138,6 +138,9 @@ export interface SelectionBrief {
   customers: CustomerList | undefined;
   attachments: Attachment[];
   model: SupportedModel;
+  // INVARIANT: true only for an open task whose requester proposed it directly with allowSending on, and then only a
+  // delegation to the mail agent may send.
+  sending: boolean;
 }
 
 /** The sandbox a task's search works in, and whether it holds the files of the attempt or task the search picks up from. */

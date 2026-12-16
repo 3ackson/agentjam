@@ -20,6 +20,7 @@ class Services {
         preset: "prospect",
         request: request ?? LOOKALIKE_REQUEST,
         customers,
+        sending: false,
       },
       context,
     );

@@ -1,3 +1,4 @@
+import { priceRatio } from "@agentjam/lib-costs";
 import {
   unmetRows,
   uploadsNote,
@@ -6,17 +7,23 @@ import {
   type Remark,
   type Uploads,
 } from "@agentjam/lib-harness";
+import type { SupportedModel } from "@agentjam/lib-models";
 import { posix } from "node:path";
 import type { DeliverableGuide } from "../kinds/types.js";
 import type { ResearchOrder, ResearcherOutcome } from "../researcher/types.js";
 import { PROJECT_DIR } from "../sandbox/constants.js";
 import {
   DEFAULT_FILE_TYPE,
+  DELEGATION_CENTS,
   FILE_TYPES,
   PROJECT_PACK_NAME,
+  RESEARCH_BUDGET,
   UNVERIFIED_MARK,
 } from "./constants.js";
 import type { Concession, Standing, UndeliveredFile } from "./types.js";
+
+export const computeDelegationCents = (model: SupportedModel) =>
+  Math.round(DELEGATION_CENTS * priceRatio(model, RESEARCH_BUDGET.pricedAt));
 
 export const briefText = (request: string) =>
   `# Research brief\n\n${request.trim()}\n`;

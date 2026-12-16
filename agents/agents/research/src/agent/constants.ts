@@ -40,8 +40,8 @@ const SKILL_RATES = [
 ];
 
 const SKILL_PRICE_NOTE =
-  "Raw model, sandbox and search cost, with no markup. The rates are the default model's, and other " +
-  "models bill at their own token prices.";
+  "Raw model, sandbox and search cost, plus what any task it delegates to another agent charges, with no " +
+  "markup. The rates are the default model's, and other models bill at their own token prices.";
 
 export const DEEP_RESEARCH_PRICE = constructMeteredPrice({
   holdCents: DEEP_RESEARCH_HOLD_CENTS,

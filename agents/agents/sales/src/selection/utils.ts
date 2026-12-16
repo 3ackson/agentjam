@@ -3,6 +3,7 @@ import type { Attachment } from "@agentjam/sdk";
 import type { ModelMessage } from "ai";
 import type { CustomerList, Lead, ReadRows } from "../leads/types.js";
 import { linkedinKey } from "../leads/utils.js";
+import { MAIL_AGENT_NAME, MANAGE_INBOX_SKILL } from "../outreach/constants.js";
 import type { PersonQuery } from "../people/types.js";
 import {
   CUSTOMER_LIST_EXTENSIONS,
@@ -229,6 +230,12 @@ const parseInput = (input: unknown): unknown => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+export const isInboxDelegation = (call: RequesterCall | undefined) =>
+  call?.name === "delegateTask" &&
+  isRecord(call.input) &&
+  call.input.agent === MAIL_AGENT_NAME &&
+  call.input.skill === MANAGE_INBOX_SKILL;
 
 export const isSendingCall = (call: RequesterCall | undefined) => {
   if (call === undefined || !isRecord(call.input)) return false;

@@ -26,16 +26,20 @@ export const DIRECTOR_LOG_FILE = "log/director.json";
 
 // WARNING: on gpt-6-luna a task must cost less than the 90 cents the skill holds up front
 // (`DEEP_RESEARCH_HOLD_CENTS`), so a requester who authorized no more is never asked for more.
-// Models and searches together may spend 55, the calls and searches in flight when that is reached and
-// the last review add a few, and the sandbox costs under half a cent a minute, which stays under the
-// hold. Raise one only with the other.
-// On a dearer model the 55 scales with its prices, and the relay grows the hold as the cost does.
+// Models and searches together may spend 55, the tasks the director delegates 15 (`DELEGATION_CENTS`),
+// the calls and searches in flight when that is reached and the last review add a few, and the sandbox
+// costs under half a cent a minute, which stays under the hold. Raise one only with the others.
+// On a dearer model the 55 and the 15 scale with its prices, and the relay grows the hold as the cost does.
 export const RESEARCH_BUDGET: Budget = {
   targetMs: 10 * 60_000,
   ceilingMs: 20 * 60_000,
   maxCents: 55,
   pricedAt: "gpt-6-luna",
 };
+
+export const DELEGATION_CENTS = 15;
+
+export const WEB_CONTENT_BOUNDARY = "web_content";
 
 export const MAX_DIRECTOR_STEPS = 60;
 

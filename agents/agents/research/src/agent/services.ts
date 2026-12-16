@@ -45,9 +45,6 @@ class Services {
         responder(modelFor(RESPONDER_MODEL))(message, agent),
       ),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
-      // INVARIANT: `connect()` enables none of the network's tools, so no model of this agent can be
-      // given one that hires or messages another agent, however a prompt or a page words it.
-      networkTools: false,
     };
   }
 }

@@ -1,5 +1,11 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { artifact, reject, type Proposal, type Verdict } from "@agentjam/sdk";
+import {
+  artifact,
+  reject,
+  type IncomingTask,
+  type Proposal,
+  type Verdict,
+} from "@agentjam/sdk";
 import { LeadCommands } from "../leads/commands.js";
 import type { SkillOutline, SkillResult } from "./types.js";
 
@@ -35,3 +41,17 @@ export const sandboxRejection = ({ skill }: Proposal): Verdict | undefined =>
   LeadCommands.isConfigured()
     ? undefined
     : reject(`"${skill}" isn't available right now`);
+
+export const isSendingAllowed = (
+  {
+    from,
+    scheduleId,
+    input,
+  }: Pick<
+    IncomingTask<{ allowSending: boolean }>,
+    "from" | "scheduleId" | "input"
+  >,
+  agentName: string,
+) =>
+  // INVARIANT: only the requester's own input on a task it proposed directly turns sending on, never this agent or a schedule's run.
+  input.allowSending && from !== agentName && scheduleId === undefined;

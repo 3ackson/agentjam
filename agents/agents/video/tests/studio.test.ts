@@ -674,9 +674,9 @@ describe("StudioServices", () => {
         "edit",
         "view",
         "readSkill",
+        "speak",
         "runSubagents",
         "buildShots",
-        "speak",
         "finish",
       ],
     );
@@ -739,6 +739,7 @@ describe("StudioServices", () => {
       "edit",
       "view",
       "readSkill",
+      "speak",
       "handIn",
     ]);
 
@@ -2222,6 +2223,41 @@ describe("StudioServices", () => {
     expect(saveSession.mock.calls.at(-1)![1].forwarded).toEqual(
       edit.quality.forwarded,
     );
+
+    expect(deliveredNames(delivered)).toEqual(["edit-project.zip"]);
+  });
+
+  it("finishes an edit that asked for no video once a worker forwards a file a skill it ran returned", async () => {
+    stubVid(stubStudio());
+
+    const { task, delivered } = fakeTask();
+    const { agent } = forwardingAgent();
+
+    const director = crewModel(
+      [
+        briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),
+        toolCallStep("runSubagents", {
+          pieces: [{ title: "Explain gravity", brief: "Make the explainer" }],
+        }),
+        finish(),
+      ],
+      {
+        "Explain gravity": [
+          ...forwardExplainer(),
+          toolCallStep("handIn", { result: "Forwarded the explainer" }),
+        ],
+      },
+    );
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }, agent),
+    );
+
+    expect(edit.quality.forwarded).toEqual([
+      { taskId: "explainer-1", artifactId: "video-1" },
+    ]);
 
     expect(deliveredNames(delivered)).toEqual(["edit-project.zip"]);
   });
