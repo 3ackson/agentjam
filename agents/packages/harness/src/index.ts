@@ -126,7 +126,7 @@ export type {
   RequesterTools,
   SchedulableSkill,
 } from "./requester/types.js";
-export { schedulesNote } from "./requester/utils.js";
+export { getSchedulableSkills, schedulesNote } from "./requester/utils.js";
 export { MAX_REMARKS, REVIEW_NAME, REVIEW_NOUN } from "./review/constants.js";
 export { ReviewServices } from "./review/services.js";
 export { reviewSchema } from "./review/types.js";

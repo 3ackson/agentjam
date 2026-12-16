@@ -59,7 +59,7 @@ export interface ToolboxContext {
   closingTool: string;
   /** What every string in every tool's result passes through before the model sees it, such as a redaction of the task's secrets. */
   filter?: ResultFilter;
-  /** Who the loop acts for, which gives it `runSkill` and `scheduleForRequester`, or undefined for neither. */
+  /** Who the loop acts for, which gives it `runSkill`, `forwardArtifact` and `scheduleForRequester`, or undefined for none. */
   requester?: RequesterContext;
 }
 

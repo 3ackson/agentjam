@@ -1,9 +1,13 @@
 import {
+  artifact,
   create,
   defineSkill,
   MemoryRelay,
   type Agent,
+  type ConnectSettings,
   type IncomingTask,
+  type ProfileSkill,
+  type RunMode,
   type SkillCard,
 } from "@agentjam/sdk";
 import type { Tool } from "ai";
@@ -41,6 +45,17 @@ const watch = defineSkill({
   perform: () => "Saw a reply",
 });
 
+const draw = defineSkill({
+  name: "draw",
+  description: "Draws a chart",
+  runsAs: ["oneOff"],
+  perform: async (task) => {
+    await task.deliver(artifact("month,sales\nMay,3", { name: "chart.csv" }));
+
+    return "Drew a chart";
+  },
+});
+
 let agents: Agent[] = [];
 
 afterEach(async () => {
@@ -48,8 +63,15 @@ afterEach(async () => {
   agents = [];
 });
 
+interface Opener {
+  skills?: ProfileSkill[];
+  openRunsAs?: RunMode[];
+  settings?: ConnectSettings;
+}
+
 const setup = async (
   loop: (task: IncomingTask, agent: Agent) => Promise<string>,
+  { skills = [shout, watch, draw], openRunsAs, settings }: Opener = {},
 ) => {
   const network = new MemoryRelay();
 
@@ -57,19 +79,34 @@ const setup = async (
     name: "open",
     description: "Takes any task",
     default: true,
+    ...(openRunsAs && { runsAs: openRunsAs }),
     perform: (task, { agent }) => loop(task, agent),
   });
 
   const opener = await create({
     name: "opener",
     network,
-    skills: [open, shout, watch],
+    skills: [open, ...skills],
   });
 
   const requester = await create({ name: "requester", network });
-  agents = [await opener.connect(), await requester.connect()];
+  agents = [await opener.connect(settings), await requester.connect()];
 
   return agents[1]!;
+};
+
+const offeredTools = async (opener: Opener) => {
+  const offered: string[][] = [];
+
+  const requester = await setup(async (task, agent) => {
+    offered.push(Object.keys(RequesterServices.tools({ agent, task })));
+
+    return "Done";
+  }, opener);
+
+  await (await requester.propose("opener", "Do it")).result();
+
+  return offered[0];
 };
 
 const run = async (
@@ -102,7 +139,12 @@ describe("RequesterServices.tools", () => {
 
     const text = await resultText(requester, "Shout hello");
 
-    expect(Object.keys(tools)).toEqual(["runSkill", "scheduleForRequester"]);
+    expect(Object.keys(tools)).toEqual([
+      "runSkill",
+      "scheduleForRequester",
+      "forwardArtifact",
+    ]);
+
     expect(tools.runSkill?.description).toContain('"name":"shout"');
     expect(tools.runSkill?.description).not.toContain('"name":"open"');
     expect(text).toContain("HELLO");
@@ -172,10 +214,72 @@ describe("RequesterServices.tools", () => {
 
     await task.result();
 
-    expect(offered).toEqual([["runSkill"]]);
+    expect(offered).toEqual([["runSkill", "forwardArtifact"]]);
   });
 
-  it("runs only the skills runnableSkills names, and leaves runSkill out when it names none", async () => {
+  it("leaves scheduleForRequester out when none of the agent's skills can be scheduled", async () => {
+    const offered = await offeredTools({
+      skills: [shout, draw],
+      openRunsAs: ["oneOff"],
+    });
+
+    expect(offered).toEqual(["runSkill", "forwardArtifact"]);
+  });
+
+  it("gives a loop forwardArtifact, which delivers a file a skill run through runSkill returned as a result of the task", async () => {
+    const requester = await setup(async (task, agent) => {
+      const { runSkill, forwardArtifact } = RequesterServices.tools({
+        agent,
+        task,
+      });
+
+      const drawn = JSON.parse(
+        (await run(runSkill, { skill: "draw", task: "Chart May's sales" }))
+          .message,
+      );
+
+      const chart = drawn.artifacts.find(
+        ({ name }: { name?: string }) => name === "chart.csv",
+      );
+
+      return (
+        await run(forwardArtifact, {
+          taskId: drawn.taskId,
+          artifactId: chart.id,
+        })
+      ).message;
+    });
+
+    const task = await requester.propose("opener", "Chart May's sales");
+    const results = await task.result();
+
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        name: "chart.csv",
+        text: "month,sales\nMay,3",
+      }),
+    );
+
+    expect(results).toContainEqual(
+      expect.objectContaining({ text: expect.stringMatching(/^Forwarded/) }),
+    );
+  });
+
+  it("leaves forwardArtifact out when the agent connects without forwarding files", async () => {
+    const offered = await offeredTools({
+      settings: { forward: { files: false } },
+    });
+
+    expect(offered).toEqual(["runSkill", "scheduleForRequester"]);
+  });
+
+  it("leaves forwardArtifact out when the agent connects without network tools", async () => {
+    const offered = await offeredTools({ settings: { networkTools: false } });
+
+    expect(offered).toEqual(["runSkill", "scheduleForRequester"]);
+  });
+
+  it("runs only the skills runnableSkills names, and leaves runSkill and forwardArtifact out when it names none", async () => {
     const offered: string[][] = [];
 
     const requester = await setup(async (task, agent) => {

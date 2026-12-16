@@ -1,4 +1,4 @@
-import type { NetworkTool } from "@agentjam/sdk";
+import type { Agent, IncomingTask, NetworkTool } from "@agentjam/sdk";
 import { jsonSchema, tool, type Tool } from "ai";
 import type { ToolOutput } from "../toolbox/types.js";
 import { toModelContent } from "../toolbox/utils.js";
@@ -8,7 +8,7 @@ import type {
   RequesterGuard,
   RequesterTools,
 } from "./types.js";
-import { schedulesNote } from "./utils.js";
+import { getSchedulableSkills, schedulesNote } from "./utils.js";
 
 class Services {
   public tools(
@@ -16,15 +16,19 @@ class Services {
     guard: RequesterGuard = (work) => work(),
   ): RequesterTools {
     const open = agent.getOpenSkillTools(task, { runnableSkills });
+    const isRunningSkills = open.some(({ name }) => name === "run_skill");
+
+    const forwarding = isRunningSkills
+      ? agent.tools.filter(({ name }) => name === "forward_artifact")
+      : [];
 
     return Object.fromEntries(
-      open.flatMap((networkTool) => {
+      [...open, ...forwarding].flatMap((networkTool) => {
         const name = REQUESTER_TOOL_NAMES[networkTool.name];
 
-        const isRefused =
-          name === "scheduleForRequester" && task.schedules === false;
-
-        if (name === undefined || isRefused) return [];
+        if (name === undefined || !this.isOffered(name, agent, task)) {
+          return [];
+        }
 
         const description =
           name === "scheduleForRequester"
@@ -34,6 +38,30 @@ class Services {
         return [[name, this.tool(networkTool, description, guard)]];
       }),
     );
+  }
+
+  private isOffered(
+    name: keyof RequesterTools,
+    { card }: Agent,
+    task: IncomingTask,
+  ): boolean {
+    switch (name) {
+      case "runSkill":
+      case "forwardArtifact":
+        return true;
+
+      case "scheduleForRequester":
+        return (
+          task.schedules !== false &&
+          getSchedulableSkills(card.skills).length > 0
+        );
+
+      default: {
+        const unhandled: never = name;
+
+        throw new Error(`Unknown requester tool ${String(unhandled)}`);
+      }
+    }
   }
 
   private tool(
@@ -46,8 +74,8 @@ class Services {
       inputSchema: jsonSchema(inputSchema),
       execute: (input, { abortSignal }) =>
         guard(async () => {
-          // INVARIANT: the SDK's tools resolve with the relay's refusal as text, so a refused schedule reaches the
-          // model as a result it can correct, and neither tool receives files, which `runSkill` describes in its text.
+          // INVARIANT: the SDK's tools resolve with the relay's refusal as text, so a refused call reaches the model
+          // as a result it can correct, and none receives files, which `runSkill` describes and `forwardArtifact` delivers.
           const { text } = await execute(input, { signal: abortSignal });
 
           return { message: text, images: [] };

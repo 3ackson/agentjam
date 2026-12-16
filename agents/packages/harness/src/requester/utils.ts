@@ -32,5 +32,8 @@ const schedulableSkill = ({
   ];
 };
 
+export const getSchedulableSkills = (skills: SkillCard[]) =>
+  skills.flatMap(schedulableSkill);
+
 export const schedulesNote = (skills: SkillCard[]) =>
-  `The skills a schedule can run, each with how it runs, the triggers it offers and the input it takes: ${JSON.stringify(skills.flatMap(schedulableSkill))}`;
+  `The skills a schedule can run, each with how it runs, the triggers it offers and the input it takes: ${JSON.stringify(getSchedulableSkills(skills))}`;

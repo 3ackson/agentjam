@@ -27,6 +27,7 @@ export type RequesterGuard = (
 export type RequesterTools = {
   runSkill?: Tool<unknown, ToolOutput>;
   scheduleForRequester?: Tool<unknown, ToolOutput>;
+  forwardArtifact?: Tool<unknown, ToolOutput>;
 };
 
 /** A skill a schedule can run, as the scheduling tool's description lists it. */
