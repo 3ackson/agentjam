@@ -1,6 +1,10 @@
 import { Workbench, WorkspaceCommands } from "@agentjam/lib-harness";
 import { DEFAULT_MODEL } from "@agentjam/lib-models";
-import { stubSandbox, useMemoryMongo } from "@agentjam/lib-testing";
+import {
+  readToolData,
+  stubSandbox,
+  useMemoryMongo,
+} from "@agentjam/lib-testing";
 import {
   attachment,
   type JsonObject,
@@ -101,8 +105,7 @@ const forwardSteps = (names: string[]): LoopStep[] => {
   let subtask: z.infer<typeof subtaskSchema> | undefined;
 
   return names.map((name) => (call) => {
-    const [result = ""] = readLastToolText(call).split("\n");
-    subtask ??= subtaskSchema.parse(JSON.parse(result));
+    subtask ??= subtaskSchema.parse(readToolData(readLastToolText(call)));
 
     return toolCallStep("forwardArtifact", {
       taskId: subtask.taskId,

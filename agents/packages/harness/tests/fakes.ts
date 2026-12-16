@@ -73,6 +73,17 @@ export const promptText = ({ prompt }: LanguageModelV4CallOptions) =>
 
 export const projectPath = (path: string) => `${LAYOUT.project}/${path}`;
 
+export const readToolData = (text: string) => {
+  const [, json] =
+    /<network_data>\n# [^\n]*\n([\s\S]*?)\n<\/network_data>/.exec(text) ?? [];
+
+  if (json === undefined) {
+    throw new Error(`Expected network data in the tool result: ${text}`);
+  }
+
+  return JSON.parse(json) as Record<string, unknown>;
+};
+
 export const clockAt = (elapsedMs = 0): Clock =>
   startClock(
     {

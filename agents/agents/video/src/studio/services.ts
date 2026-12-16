@@ -8,6 +8,7 @@ import {
   DefaultLoopServices,
   elapsedMs,
   FinishServices,
+  hasField,
   isApplied,
   resolvedPath,
   skillLines,
@@ -65,7 +66,6 @@ import { ToolboxServices } from "../toolbox/services.js";
 import { StudioCommands } from "./commands.js";
 import {
   CAPTIONS_FILE,
-  FORWARDED_TEXT,
   MAX_ASKS,
   MAX_DIRECTOR_NUDGES,
   MAX_DIRECTOR_STEPS,
@@ -620,12 +620,9 @@ class Services {
   ) {
     const output = await work();
 
-    // WARNING: the SDK resolves a refused forward with its reason as text, so only its success text
-    // means the requester got the file.
-    if (
-      call?.name === "forwardArtifact" &&
-      output.message.startsWith(FORWARDED_TEXT)
-    ) {
+    // WARNING: the SDK resolves a refused forward with `{ error }` as its data rather than throwing, so only
+    // a forward without one means the requester got the file.
+    if (call?.name === "forwardArtifact" && !hasField(output.data, "error")) {
       session.forwarded.push(forwardedArtifactSchema.parse(call.input));
     }
 

@@ -39,6 +39,7 @@ import {
   MENTIONED_SKILL_FILE,
   METHOD_NOT_FOUND,
   MIN_SKILL_DESCRIPTION_CHARS,
+  NETWORK_DATA_SECTION,
 } from "./constants.js";
 import type {
   ConnectableDatabase,
@@ -99,6 +100,16 @@ export const artifactText = (artifacts: Artifact[], name: string) => {
   }
 
   return found.text;
+};
+
+export const readToolData = (text: string) => {
+  const [, json] = NETWORK_DATA_SECTION.exec(text) ?? [];
+
+  if (json === undefined) {
+    throw new Error(`Expected network data in the tool result: ${text}`);
+  }
+
+  return JSON.parse(json) as Record<string, unknown>;
 };
 
 export const watchUpdates = (task: OutgoingTask) => {

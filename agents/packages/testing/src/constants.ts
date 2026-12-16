@@ -19,6 +19,9 @@ export const MAX_SKILL_DESCRIPTION_CHARS = 3000;
 
 export const MIN_SKILL_DESCRIPTION_CHARS = 40;
 
+export const NETWORK_DATA_SECTION =
+  /<network_data>\n# [^\n]*\n([\s\S]*?)\n<\/network_data>/;
+
 // INVARIANT: a skill's guide names its other files in backticks, by their path in the skill or, for
 // another skill's file, with that skill's name in front.
 export const MENTIONED_SKILL_FILE =

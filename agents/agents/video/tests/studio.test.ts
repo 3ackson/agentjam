@@ -1,4 +1,5 @@
 import { startClock, type Skill } from "@agentjam/lib-harness";
+import { readToolData } from "@agentjam/lib-testing";
 import {
   artifact,
   create,
@@ -182,11 +183,14 @@ const runSkillText = ({ prompt }: LanguageModelV4CallOptions) => {
 
 const forwardExplainerFile =
   (forwarded: ForwardedArtifact[]) => (options: LanguageModelV4CallOptions) => {
-    const ran = JSON.parse(runSkillText(options).split("\n")[0]!);
+    const ran = readToolData(runSkillText(options)) as {
+      taskId: string;
+      artifacts: { id: string; name: string }[];
+    };
 
-    const file = ran.artifacts.find(
-      ({ name }: { name: string }) => name === "explainer.mp4",
-    );
+    const file = ran.artifacts.find(({ name }) => name === "explainer.mp4");
+
+    if (file === undefined) throw new Error("runSkill returned no video");
 
     const forward = { taskId: ran.taskId, artifactId: file.id };
 
@@ -2505,9 +2509,14 @@ describe("StudioServices", () => {
 
     const { task } = fakeTask();
 
-    const { agent } = forwardingAgent(
-      'Error: Task "explainer-1" returned no artifact "video-1" while you worked on the current task',
-    );
+    const error =
+      'Task "explainer-1" returned no artifact "video-1" while you worked on the current task';
+
+    const { agent } = forwardingAgent({
+      text: `Error: ${error}`,
+      data: { error },
+      files: [],
+    });
 
     const director = directorModel([
       briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),

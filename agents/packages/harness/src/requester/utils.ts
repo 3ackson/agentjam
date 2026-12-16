@@ -60,14 +60,6 @@ export const schedulesNote = (skills: SkillCard[]) =>
 export const isToolInput = (input: unknown): input is ToolInput =>
   typeof input === "object" && input !== null;
 
-const parseObject = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
-
 const toReportedTask = (reported: unknown): ReportedTask[] =>
   isToolInput(reported) && typeof reported.taskId === "string"
     ? [
@@ -78,13 +70,10 @@ const toReportedTask = (reported: unknown): ReportedTask[] =>
       ]
     : [];
 
-export const listReportedTasks = ({ text }: ToolResult): ReportedTask[] => {
-  const reported = parseObject(text);
-
-  return isToolInput(reported) && Array.isArray(reported.tasks)
-    ? reported.tasks.flatMap(toReportedTask)
-    : toReportedTask(reported);
-};
+export const listReportedTasks = ({ data }: ToolResult): ReportedTask[] =>
+  isToolInput(data) && Array.isArray(data.tasks)
+    ? data.tasks.flatMap(toReportedTask)
+    : toReportedTask(data);
 
 export const hasField = (input: unknown, field: string) =>
   isToolInput(input) && (input[field] ?? undefined) !== undefined;
@@ -167,9 +156,11 @@ export const constructGuardedTool = (
         async () => {
           // INVARIANT: the SDK's tools resolve with the relay's refusal as text, so a refused call reaches the model
           // as a result it can correct, and none receives files, which `runSkill` describes and `forwardArtifact` delivers.
-          const { text } = await execute(input, { signal: abortSignal });
+          const { text, data } = await execute(input, {
+            signal: abortSignal,
+          });
 
-          return { message: text, images: [] };
+          return { message: text, images: [], data };
         },
         name === undefined ? undefined : { name, input },
       ),

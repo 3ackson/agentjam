@@ -168,8 +168,8 @@ catalogs:
       specifier: ^1.0.10
       version: 1.0.10
     '@agentjam/sdk':
-      specifier: ^0.23.0
-      version: 0.23.0
+      specifier: ^0.26.0
+      version: 0.26.0
     '@ai-sdk/anthropic':
       specifier: ^4.0.100
       version: 4.0.107
@@ -287,7 +287,7 @@ importers:
         version: link:../../packages/traces
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -348,7 +348,7 @@ importers:
         version: link:../../packages/traces
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@octokit/rest':
         specifier: ^22.0.1
         version: 22.0.1
@@ -421,7 +421,7 @@ importers:
         version: link:../../packages/utils
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -494,7 +494,7 @@ importers:
         version: link:../../packages/utils
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@ai-sdk/openai':
         specifier: 'catalog:'
         version: 4.0.121(zod@4.6.7)
@@ -582,7 +582,7 @@ importers:
         version: link:../../packages/utils
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -655,7 +655,7 @@ importers:
         version: link:../../packages/utils
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -734,7 +734,7 @@ importers:
         version: link:../../packages/utils
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -792,7 +792,7 @@ importers:
         version: link:../../packages/traces
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@duffel/api':
         specifier: ^4.31.0
         version: 4.32.0
@@ -859,7 +859,7 @@ importers:
         version: link:../../packages/utils
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@ai-sdk/anthropic':
         specifier: 'catalog:'
         version: 4.0.107(zod@4.6.7)
@@ -926,7 +926,7 @@ importers:
         version: link:../packages/testing
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@ai-sdk/anthropic':
         specifier: 'catalog:'
         version: 4.0.107(zod@4.6.7)
@@ -986,7 +986,7 @@ importers:
     devDependencies:
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -1004,7 +1004,7 @@ importers:
     devDependencies:
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -1056,7 +1056,7 @@ importers:
     devDependencies:
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@ai-sdk/provider':
         specifier: 'catalog:'
         version: 4.0.39
@@ -1080,7 +1080,7 @@ importers:
     devDependencies:
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -1124,7 +1124,7 @@ importers:
     devDependencies:
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -1142,7 +1142,7 @@ importers:
     devDependencies:
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -1164,7 +1164,7 @@ importers:
         version: link:../database
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -1198,7 +1198,7 @@ importers:
         version: link:../testing
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@ai-sdk/provider':
         specifier: 'catalog:'
         version: 4.0.39
@@ -1249,7 +1249,7 @@ importers:
         version: link:../packages/traces
       '@agentjam/sdk':
         specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+        version: 0.26.0(ai@7.0.177(zod@4.6.7))
       '@typegoose/typegoose':
         specifier: 'catalog:'
         version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
@@ -1283,8 +1283,8 @@ packages:
   '@4arch/strompt@1.0.10':
     resolution: {integrity: sha512-6vqNnTrfC7fjZePlrZn7gjwFsneN5qRKbl3y2thgnv45QC0D78ODgH+sQ3tRAm8vGBHGKveJE/bhABnpLaHrgQ==}
 
-  '@agentjam/sdk@0.23.0':
-    resolution: {integrity: sha512-NG0m1kqk/mueMWhytWcHAGlRDtvd6XD119XsDeQreRfM5XveAhMJsu+RtFwDbJfHz2BZgfEcmCRYKk6ExVcJgw==}
+  '@agentjam/sdk@0.26.0':
+    resolution: {integrity: sha512-xiadPMEQz0OejIu7pRU+qnzWLaEVhBzgJbxO0fyx5hKUnrqjsmSgkcjdkUeXQ3T+mKGlf+rYIAFYln4gUtL+LA==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -3186,8 +3186,9 @@ snapshots:
 
   '@4arch/strompt@1.0.10': {}
 
-  '@agentjam/sdk@0.23.0(ai@7.0.177(zod@4.6.7))':
+  '@agentjam/sdk@0.26.0(ai@7.0.177(zod@4.6.7))':
     dependencies:
+      '@4arch/strompt': 1.0.10
       ajv: 8.20.0
       ajv-formats: 3.0.1
       croner: 11.0.1

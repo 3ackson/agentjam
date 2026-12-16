@@ -31,7 +31,7 @@ import {
   schedulesNote,
 } from "../src/requester/utils.js";
 import type { ToolboxContext, ToolOutput } from "../src/toolbox/types.js";
-import { CEILING_MS, clockAt, fakeSandbox } from "./fakes.js";
+import { CEILING_MS, clockAt, fakeSandbox, readToolData } from "./fakes.js";
 
 const postConfig = {
   type: "object",
@@ -234,14 +234,43 @@ describe("RequesterServices.tools", () => {
       return `${found.message} ${shouted.message}`;
     });
 
-    const text = await resultText(requester, "Shout hi");
+    const text = (await resultText(requester, "Shout hi")) ?? "";
 
-    expect(text).toMatch(/^Refused .*"text":"HI"/);
+    expect(text).toMatch(/^Refused /);
+    expect(JSON.stringify(readToolData(text))).toContain('"text":"HI"');
 
     expect(calls).toEqual([
       { name: "findAgents", input: { query: "flights" } },
       { name: "runSkill", input: { skill: "shout", task: "hi" } },
     ]);
+  });
+
+  it("hands the guard the data the network returned beside the text the model reads", async () => {
+    const outputs: ToolOutput[] = [];
+
+    const guard: RequesterGuard = async (work) => {
+      const output = await work();
+      outputs.push(output);
+
+      return output;
+    };
+
+    const requester = await setup(async (task, agent) => {
+      const tools = RequesterServices.tools({ agent, task }, guard);
+      await run(tools.runSkill, { skill: "shout", task: "hi" });
+      await run(tools.forwardArtifact, { taskId: "missing", artifactId: "a" });
+
+      return "Done";
+    });
+
+    await resultText(requester, "Shout hi");
+
+    expect(outputs.map(({ message }) => readToolData(message))).toEqual(
+      outputs.map(({ data }) => data),
+    );
+
+    expect(outputs[0]?.data).toMatchObject({ status: "completed" });
+    expect(outputs[1]?.data).toEqual({ error: expect.any(String) });
   });
 
   it("describes the skills a schedule can run with their triggers, and starts one for the requester", async () => {
@@ -267,7 +296,7 @@ describe("RequesterServices.tools", () => {
     expect(description).toContain('"name":"reply"');
     expect(description).not.toContain('"name":"shout"');
 
-    expect(JSON.parse(text ?? "")).toMatchObject({
+    expect(readToolData(text ?? "")).toMatchObject({
       scheduleId: expect.any(String),
       skill: "watch",
       requiresAction: false,
@@ -288,9 +317,9 @@ describe("RequesterServices.tools", () => {
       ).message;
     });
 
-    expect(await resultText(requester, "Watch my mentions")).toMatch(
-      /^Error: /,
-    );
+    const text = (await resultText(requester, "Watch my mentions")) ?? "";
+
+    expect(readToolData(text)).toEqual({ error: expect.any(String) });
   });
 
   it("leaves scheduleForRequester out when the requester opted out of schedules", async () => {
@@ -327,19 +356,17 @@ describe("RequesterServices.tools", () => {
         task,
       });
 
-      const drawn = JSON.parse(
+      const drawn = readToolData(
         (await run(runSkill, { skill: "draw", task: "Chart May's sales" }))
           .message,
-      );
+      ) as { taskId: string; artifacts: { id: string; name?: string }[] };
 
-      const chart = drawn.artifacts.find(
-        ({ name }: { name?: string }) => name === "chart.csv",
-      );
+      const chart = drawn.artifacts.find(({ name }) => name === "chart.csv");
 
       return (
         await run(forwardArtifact, {
           taskId: drawn.taskId,
-          artifactId: chart.id,
+          artifactId: chart?.id,
         })
       ).message;
     });
@@ -355,7 +382,7 @@ describe("RequesterServices.tools", () => {
     );
 
     expect(results).toContainEqual(
-      expect.objectContaining({ text: expect.stringMatching(/^Forwarded/) }),
+      expect.objectContaining({ text: expect.stringContaining("Forwarded") }),
     );
   });
 
@@ -392,10 +419,13 @@ describe("RequesterServices.tools", () => {
       return (await run(runSkill, { skill: "shout", task: "hi" })).message;
     });
 
-    const text = await resultText(requester, "Shout hi");
+    const text = (await resultText(requester, "Shout hi")) ?? "";
 
     expect(offered).toEqual([["scheduleForRequester"]]);
-    expect(text).toBe('Error: "skill" must be one of watch');
+
+    expect(readToolData(text)).toEqual({
+      error: '"skill" must be one of watch',
+    });
   });
 
   it("refuses a follow-up passed to scheduleForRequester, as a result the model can read", async () => {
@@ -441,10 +471,10 @@ describe("RequesterServices.tools", () => {
 
     const [ran, scheduled] = JSON.parse(
       (await resultText(requester, "Digest the news")) ?? "",
-    );
+    ) as [string, string];
 
-    expect(JSON.parse(ran)).toMatchObject({ status: "completed" });
-    expect(JSON.parse(scheduled)).toMatchObject({ skill: "digest" });
+    expect(readToolData(ran)).toMatchObject({ status: "completed" });
+    expect(readToolData(scheduled)).toMatchObject({ skill: "digest" });
   });
 });
 
@@ -631,7 +661,7 @@ describe("delegateTask", () => {
       });
 
       const started = await run(delegateTask, { ...SHOUT_TASK, wait: false });
-      const { taskId } = JSON.parse(started.message) as { taskId: string };
+      const { taskId } = readToolData(started.message);
 
       await run(delegateTask, SHOUT_TASK);
       await run(waitForTasks, { taskIds: [taskId] });
@@ -652,7 +682,7 @@ describe("delegateTask", () => {
       expect.objectContaining({ maxPriceCents: 60 }),
     ]);
 
-    expect(texts[0]).not.toContain("Error");
+    expect(readToolData(texts[0] ?? "")).not.toHaveProperty("error");
   });
 
   it("keeps a delegation's whole cap reserved when its charge is unknown", async () => {
@@ -697,7 +727,7 @@ describe("delegateTask", () => {
         const delegations = ["opener", "researcher"].map(async (name) => {
           const input = { agent: name, skill: "digest", task: "Digest" };
 
-          return JSON.parse((await run(delegateTask, input)).message);
+          return readToolData((await run(delegateTask, input)).message);
         });
 
         return JSON.stringify(await Promise.all(delegations));

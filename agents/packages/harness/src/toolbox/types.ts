@@ -77,6 +77,8 @@ export type ResultFilter = (text: string) => string;
 export interface ToolOutput {
   message: string;
   images: ViewedImage[];
+  /** The data a network tool returned, which `message` renders, such as `{ error }` for a refused call. */
+  data?: unknown;
 }
 
 export interface ViewedImage {

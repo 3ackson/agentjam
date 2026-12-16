@@ -47,8 +47,6 @@ export const ASK_FILE_TYPES: Record<string, string> = {
 
 export const MESSAGE_ROLES = ["system", "user", "assistant", "tool"];
 
-export const FORWARDED_TEXT = "Forwarded artifact";
-
 export const INGEST_TIMEOUT_MS = 15 * 60_000;
 export const UNPACK_TIMEOUT_MS = 20 * 60_000;
 export const PACK_TIMEOUT_MS = 5 * 60_000;

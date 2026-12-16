@@ -192,7 +192,7 @@ describe("proposals", () => {
     });
 
     await expect(proposal).rejects.toThrow(
-      /"enrich-person" skill has an input schema, so the proposal must include input/,
+      /"enrich-person" skill needs input matching its schema/,
     );
   });
 

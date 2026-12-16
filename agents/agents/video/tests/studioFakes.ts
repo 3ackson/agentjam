@@ -6,6 +6,7 @@ import type {
   IncomingTask,
   LabeledContent,
   NetworkTool,
+  ToolResult,
 } from "@agentjam/sdk";
 import type {
   LanguageModelV4CallOptions,
@@ -502,14 +503,21 @@ export const fakeAgent = (
   }) as unknown as Agent;
 
 export const forwardingAgent = (
-  forwarded = 'Forwarded artifact "video-1".',
+  forwarded: ToolResult = { text: 'Forwarded artifact "video-1".', files: [] },
 ) => {
-  const runSkill = vi.fn(async () => ({
-    text: '{"status":"completed","taskId":"explainer-1","artifacts":[{"id":"video-1"}]}',
+  const ran = {
+    status: "completed",
+    taskId: "explainer-1",
+    artifacts: [{ id: "video-1" }],
+  };
+
+  const runSkill = vi.fn(async (): Promise<ToolResult> => ({
+    text: JSON.stringify(ran),
+    data: ran,
     files: [],
   }));
 
-  const forwardArtifact = vi.fn(async () => ({ text: forwarded, files: [] }));
+  const forwardArtifact = vi.fn(async () => forwarded);
 
   const agent = fakeAgent(
     [

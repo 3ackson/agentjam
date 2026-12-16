@@ -10,7 +10,7 @@ allowBuilds:
 
 catalog:
   "@4arch/strompt": ^1.0.10
-  "@agentjam/sdk": ^0.23.0
+  "@agentjam/sdk": ^0.26.0
   "@ai-sdk/anthropic": ^4.0.100
   "@ai-sdk/mcp": 2.0.101
   "@ai-sdk/openai": ^4.0.118
@@ -39,4 +39,4 @@ catalog:
   zod: ^4.6.7
 
 minimumReleaseAgeExclude:
-  - "@agentjam/sdk@0.23.0"
+  - "@agentjam/sdk@0.26.0"

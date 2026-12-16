@@ -3,6 +3,7 @@ import {
   FakeMcpServer,
   MOCK_FINISH_REASON,
   MOCK_USAGE,
+  readToolData,
   type FakeMcpTool,
 } from "@agentjam/lib-testing";
 import {
@@ -478,7 +479,7 @@ describe("The requester tools of a coding run", () => {
         return constructRun({
           tool: "waitForTasks",
           input: {
-            taskIds: started.map((text) => JSON.parse(text).taskId),
+            taskIds: started.map((text) => readToolData(text).taskId),
           },
         });
       });
@@ -519,15 +520,18 @@ describe("The requester tools of a coding run", () => {
       .mockResolvedValueOnce(constructRun(EXPLORE_COUPONS))
       .mockResolvedValueOnce(constructRun())
       .mockImplementationOnce(async () => {
-        const explored = JSON.parse(await call.mock.results[0]?.value);
+        const explored = readToolData(await call.mock.results[0]?.value) as {
+          taskId: string;
+          artifacts: { id: string; name: string }[];
+        };
 
         const answer = explored.artifacts.find(
-          ({ name }: { name: string }) => name === "answer.md",
+          ({ name }) => name === "answer.md",
         );
 
         return constructRun({
           tool: "forwardArtifact",
-          input: { taskId: explored.taskId, artifactId: answer.id },
+          input: { taskId: explored.taskId, artifactId: answer?.id },
         });
       });
 

@@ -319,7 +319,7 @@ describe("proposals", () => {
       skill: EXPLAINER_SKILL,
     });
 
-    await expect(proposal).rejects.toThrow(/must include input/);
+    await expect(proposal).rejects.toThrow(/needs input matching its schema/);
   });
 
   it("refuses a duration outside the supported range", async () => {
