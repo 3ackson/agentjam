@@ -19,6 +19,7 @@ import {
 import type { Sandbox } from "e2b";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { readFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { basename, join } from "node:path";
 import {
   afterAll,
@@ -30,18 +31,25 @@ import {
   vi,
 } from "vitest";
 import {
+  FAKE_MCP_PROTOCOL_VERSION,
+  FAKE_MCP_SERVER_INFO,
   FENCED_CODE,
   MAX_AGENT_DESCRIPTION_CHARS,
   MAX_SKILL_DESCRIPTION_CHARS,
   MENTIONED_SKILL_FILE,
+  METHOD_NOT_FOUND,
   MIN_SKILL_DESCRIPTION_CHARS,
 } from "./constants.js";
 import type {
   ConnectableDatabase,
   FakeCommandHandler,
+  FakeMcpCall,
+  FakeMcpTool,
   FakeSandbox,
   FakeSandboxOptions,
   IssuedGrant,
+  JsonRpcAnswer,
+  JsonRpcRequest,
   LinkAuthorization,
   MemoryMongoOptions,
   OAuthChannel,
@@ -512,4 +520,100 @@ export const memoryGrants = (): OAuthChannel => {
     revokeAccount: unsupported("revokeAccount"),
     listHolders: unsupported("listHolders"),
   };
+};
+
+const callFakeMcpTool = async (
+  { params }: JsonRpcRequest,
+  tools: FakeMcpTool[],
+  calls: FakeMcpCall[],
+) => {
+  const name = String(params?.name);
+  const input = (params?.arguments ?? {}) as Record<string, unknown>;
+  const tool = tools.find((offered) => offered.name === name);
+
+  calls.push({ name, input });
+
+  try {
+    if (!tool) throw new Error(`Unknown tool ${name}`);
+
+    const value: unknown = await tool.call(input);
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: typeof value === "string" ? value : JSON.stringify(value),
+        },
+      ],
+    };
+  } catch (error) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: error instanceof Error ? error.message : String(error),
+        },
+      ],
+      isError: true,
+    };
+  }
+};
+
+/**
+ * Answers one JSON-RPC request the way an MCP server offering only tools does, recording each tool call.
+ *
+ * @param request The request, which carries an id.
+ * @param tools The tools the server offers, whose `call` answers `tools/call` or throws the error it returns.
+ * @param calls The tool calls answered so far, which this call's is added to.
+ * @return The request's result, or a method-not-found error for any method but initialize, the tool methods and ping.
+ */
+export const answerMcpRequest = async (
+  request: JsonRpcRequest,
+  tools: FakeMcpTool[],
+  calls: FakeMcpCall[],
+): Promise<JsonRpcAnswer> => {
+  switch (request.method) {
+    case "initialize":
+      return {
+        result: {
+          protocolVersion:
+            request.params?.protocolVersion ?? FAKE_MCP_PROTOCOL_VERSION,
+          capabilities: { tools: {} },
+          serverInfo: FAKE_MCP_SERVER_INFO,
+        },
+      };
+
+    case "tools/list":
+      return {
+        result: {
+          tools: tools.map(({ name, description, inputSchema }) => ({
+            name,
+            description,
+            inputSchema,
+          })),
+        },
+      };
+
+    case "tools/call":
+      return { result: await callFakeMcpTool(request, tools, calls) };
+
+    case "ping":
+      return { result: {} };
+
+    default:
+      return {
+        error: {
+          code: METHOD_NOT_FOUND,
+          message: `Method not found: ${request.method}`,
+        },
+      };
+  }
+};
+
+export const readRequestBody = async (request: IncomingMessage) => {
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+
+  return Buffer.concat(chunks).toString("utf8");
 };

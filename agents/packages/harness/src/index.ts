@@ -1,4 +1,24 @@
 export {
+  CALL_TOOL_NAME,
+  MAX_RESULT_CHARS,
+  MAX_SEARCH_RESULTS,
+  SEARCH_TOOL_NAME,
+} from "./catalog/constants.js";
+export { CatalogServices } from "./catalog/services.js";
+export type {
+  CallInput,
+  CatalogCallOptions,
+  CatalogContext,
+  CatalogEntry,
+  CatalogExecutor,
+  CatalogSource,
+  CatalogSourceKind,
+  CatalogTools,
+  SchemaLoader,
+  SearchInput,
+  SpillWriter,
+} from "./catalog/types.js";
+export {
   OVERSPEND_GRACE_CENTS,
   OVERSPEND_GRACE_PRICED_AT,
   OVERTIME_GRACE_MS,
@@ -45,6 +65,12 @@ export type {
   DirectorSteering,
   WorkerJob,
 } from "./crew/types.js";
+export { DefaultLoopServices } from "./defaultLoop/services.js";
+export type {
+  DefaultLoopContext,
+  DefaultLoopSubagents,
+  DefaultLoopTools,
+} from "./defaultLoop/types.js";
 export { DRAFT_NAME, MAX_OUTPUT_DRAFTS } from "./draft/constants.js";
 export { DraftServices } from "./draft/services.js";
 export { DraftError } from "./draft/types.js";
@@ -103,6 +129,9 @@ export {
   seededRows,
   unmetRows,
 } from "./ledger/utils.js";
+export { DEFAULT_MCP_AUTH } from "./mcp/constants.js";
+export { McpServices } from "./mcp/services.js";
+export type { McpAuth, McpServer, McpTool } from "./mcp/types.js";
 export {
   DEFAULT_OUTPUT_LIMITS,
   OUTPUT_ARTIFACT_KEY_PREFIX,
@@ -128,11 +157,16 @@ export {
   EMPTY_INPUT,
   FOLLOW_UP_FIELD,
   FOLLOW_UP_REFUSAL,
+  NETWORK_TOOL_NAMES,
+  PRICE_CAP_FIELD,
   REQUESTER_TOOL_NAMES,
   SCHEDULED_RUN_MODES,
+  SPENT_BUDGET_REFUSAL,
 } from "./requester/constants.js";
 export { RequesterServices } from "./requester/services.js";
 export type {
+  NetworkAccess,
+  RequesterCall,
   RequesterContext,
   RequesterGuard,
   RequesterTools,
@@ -140,6 +174,8 @@ export type {
   ToolInput,
 } from "./requester/types.js";
 export {
+  composeGuards,
+  constructGuardedTool,
   fillMissingInput,
   getSchedulableSkills,
   hasField,
@@ -190,6 +226,22 @@ export {
   countChanges,
   isApplied,
 } from "./steering/utils.js";
+export {
+  DEFAULT_SUBAGENT_STEPS,
+  HAND_IN_TOOL,
+  MAX_SUBAGENT_PIECES,
+  RUN_SUBAGENTS_TOOL,
+  SUBAGENT_CONCURRENCY,
+} from "./subagents/constants.js";
+export { SubagentServices } from "./subagents/services.js";
+export type {
+  RunSubagentsInput,
+  SubagentContext,
+  SubagentPiece,
+  SubagentReport,
+  SubagentStatus,
+  SubagentTools,
+} from "./subagents/types.js";
 export { TemplateCommands } from "./template/commands.js";
 export { BUILT_TAG_FILE, TEMPLATE_TAG_LENGTH } from "./template/constants.js";
 export { TemplateServices } from "./template/services.js";
@@ -205,6 +257,8 @@ export { Toolbox } from "./toolbox/services.js";
 export type {
   BashInput,
   EditInput,
+  GuardedLoop,
+  LoopClock,
   LoopTools,
   ReadSkillInput,
   ResultFilter,
@@ -218,7 +272,7 @@ export type {
   ViewedImage,
   WriteInput,
 } from "./toolbox/types.js";
-export { resolvedPath } from "./toolbox/utils.js";
+export { clockGuard, resolvedPath } from "./toolbox/utils.js";
 export {
   CHAIN_FILES_NOTE,
   DEFAULT_UPLOAD_LIMITS,

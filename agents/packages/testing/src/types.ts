@@ -1,5 +1,33 @@
 import type { CommandOutcome, Workspace } from "@agentjam/lib-harness";
-import type { CredentialChannel, TaskEvent } from "@agentjam/sdk";
+import type { CredentialChannel, JsonSchema, TaskEvent } from "@agentjam/sdk";
+
+/** A tool the fake MCP server offers, whose `call` resolves with its result as text or a JSON value, or throws its error. */
+export interface FakeMcpTool {
+  name: string;
+  description: string;
+  inputSchema: JsonSchema;
+  call: (input: Record<string, unknown>) => unknown;
+}
+
+export interface FakeMcpOptions {
+  tools: FakeMcpTool[];
+  /** The request header the server records each request's credentials from. */
+  authHeader?: string;
+}
+
+export interface FakeMcpCall {
+  name: string;
+  input: Record<string, unknown>;
+}
+
+export interface JsonRpcRequest {
+  id?: number | string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export type JsonRpcAnswer =
+  { result: unknown } | { error: { code: number; message: string } };
 
 export type OAuthChannel = NonNullable<CredentialChannel["oauth"]>;
 

@@ -5,6 +5,14 @@ export const MOCK_USAGE = {
 
 export const MOCK_FINISH_REASON = { unified: "stop", raw: undefined } as const;
 
+export const FAKE_MCP_PATH = "/mcp";
+
+export const FAKE_MCP_SERVER_INFO = { name: "fake-mcp", version: "1.0.0" };
+
+export const FAKE_MCP_PROTOCOL_VERSION = "2025-06-18";
+
+export const METHOD_NOT_FOUND = -32601;
+
 export const MAX_AGENT_DESCRIPTION_CHARS = 2000;
 
 export const MAX_SKILL_DESCRIPTION_CHARS = 3000;

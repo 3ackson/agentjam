@@ -1,21 +1,27 @@
-import type { Agent, IncomingTask, NetworkTool } from "@agentjam/sdk";
-import { jsonSchema, tool, type Tool } from "ai";
-import type { ToolOutput } from "../toolbox/types.js";
-import { toModelContent } from "../toolbox/utils.js";
+import type { Agent, NetworkTool, SkillCard } from "@agentjam/sdk";
 import {
   FOLLOW_UP_FIELD,
   FOLLOW_UP_REFUSAL,
+  NETWORK_TOOL_NAMES,
   REQUESTER_TOOL_NAMES,
+  SPENT_BUDGET_REFUSAL,
 } from "./constants.js";
 import type {
+  NetworkAccess,
   RequesterContext,
   RequesterGuard,
   RequesterTools,
 } from "./types.js";
 import {
+  capPrice,
+  computeBudgetLeft,
+  constructGuardedTool,
+  constructPriceCapNote,
   fillMissingInput,
   getSchedulableSkills,
   hasField,
+  isNetworkTool,
+  isToolInput,
   omitField,
   schedulesNote,
 } from "./utils.js";
@@ -26,38 +32,57 @@ class Services {
     guard: RequesterGuard = (work) => work(),
   ): RequesterTools {
     return Object.fromEntries(
-      this.networkTools(context).map((networkTool) => [
-        networkTool.name,
-        this.tool(networkTool, guard),
+      this.adaptTools(context).map(([name, networkTool]) => [
+        name,
+        constructGuardedTool(networkTool, guard, name),
       ]),
     );
   }
 
-  public networkTools({
-    agent,
-    task,
-    runnableSkills,
-  }: RequesterContext): NetworkTool[] {
-    const open = agent.getOpenSkillTools(task, { runnableSkills });
-    const isRunningSkills = open.some(({ name }) => name === "run_skill");
+  public networkTools(context: RequesterContext): NetworkTool[] {
+    return this.adaptTools(context).map(([, networkTool]) => networkTool);
+  }
 
-    const forwarding = isRunningSkills
+  private adaptTools(
+    context: RequesterContext,
+  ): [keyof RequesterTools, NetworkTool][] {
+    const { agent, task, runnableSkills, network } = context;
+    const open = agent.getOpenSkillTools(task, { runnableSkills });
+    const delegating = agent.tools.filter(isNetworkTool);
+
+    const isForwarding =
+      open.some(({ name }) => name === "run_skill") ||
+      (network !== undefined && delegating.length > 0);
+
+    const forwarding = isForwarding
       ? agent.tools.filter(({ name }) => name === "forward_artifact")
       : [];
 
-    return [...open, ...forwarding].flatMap((networkTool) => {
+    return [...open, ...delegating, ...forwarding].flatMap((networkTool) => {
       const name = REQUESTER_TOOL_NAMES[networkTool.name];
 
-      if (name === undefined || !this.isOffered(name, agent, task)) return [];
+      if (name === undefined || !this.isOffered(name, context)) return [];
 
-      return [this.adaptTool(name, networkTool, agent)];
+      return [[name, this.adaptTool(name, networkTool, context)]];
     });
+  }
+
+  public delegatingTools(
+    context: RequesterContext,
+    guard?: RequesterGuard,
+  ): RequesterTools {
+    const tools = this.tools(context, guard);
+
+    return Object.fromEntries(
+      NETWORK_TOOL_NAMES.flatMap((name) =>
+        tools[name] === undefined ? [] : [[name, tools[name]]],
+      ),
+    );
   }
 
   private isOffered(
     name: keyof RequesterTools,
-    { card }: Agent,
-    task: IncomingTask,
+    { agent, task, network }: RequesterContext,
   ): boolean {
     switch (name) {
       case "runSkill":
@@ -67,8 +92,17 @@ class Services {
       case "scheduleForRequester":
         return (
           task.schedules !== false &&
-          getSchedulableSkills(card.skills).length > 0
+          getSchedulableSkills(agent.card.skills).length > 0
         );
+
+      case "findAgents":
+      case "getAgent":
+      case "prepareDelegates":
+      case "sendMessage":
+      case "delegateTask":
+      case "waitForTasks":
+      case "cancelTask":
+        return network !== undefined;
 
       default: {
         const unhandled: never = name;
@@ -81,9 +115,10 @@ class Services {
   private adaptTool(
     name: keyof RequesterTools,
     networkTool: NetworkTool,
-    { card }: Agent,
+    { agent, network }: RequesterContext,
   ): NetworkTool {
     const { description, inputSchema, execute } = networkTool;
+    const { skills } = agent.card;
 
     switch (name) {
       case "runSkill":
@@ -91,23 +126,40 @@ class Services {
           ...networkTool,
           name,
           execute: (input, options) =>
-            execute(fillMissingInput(input, card.skills), options),
+            execute(fillMissingInput(input, skills), options),
         };
 
       case "forwardArtifact":
+      case "findAgents":
+      case "getAgent":
+      case "prepareDelegates":
+      case "sendMessage":
+      case "waitForTasks":
+      case "cancelTask":
         return { ...networkTool, name };
+
+      case "delegateTask":
+        return {
+          ...networkTool,
+          name,
+          description: `${description} ${constructPriceCapNote(network?.maxPriceCents)}`,
+          execute: this.withinBudget(
+            this.withMissingInput(execute, agent),
+            network,
+          ),
+        };
 
       // WARNING: a follow-up hands each run's results to any agent the model names, so a model a task's text
       // misleads could send them anywhere, which is why this tool never starts one.
       case "scheduleForRequester":
         return {
           name,
-          description: `${description} ${schedulesNote(card.skills)}`,
+          description: `${description} ${schedulesNote(skills)}`,
           inputSchema: omitField(inputSchema, FOLLOW_UP_FIELD),
           execute: async (input, options) =>
             hasField(input, FOLLOW_UP_FIELD)
               ? { text: FOLLOW_UP_REFUSAL, files: [] }
-              : execute(fillMissingInput(input, card.skills), options),
+              : execute(fillMissingInput(input, skills), options),
         };
 
       default: {
@@ -118,23 +170,55 @@ class Services {
     }
   }
 
-  private tool(
-    { description, inputSchema, execute }: NetworkTool,
-    guard: RequesterGuard,
-  ): Tool<unknown, ToolOutput> {
-    return tool({
-      description,
-      inputSchema: jsonSchema(inputSchema),
-      execute: (input, { abortSignal }) =>
-        guard(async () => {
-          // INVARIANT: the SDK's tools resolve with the relay's refusal as text, so a refused call reaches the model
-          // as a result it can correct, and none receives files, which `runSkill` describes and `forwardArtifact` delivers.
-          const { text } = await execute(input, { signal: abortSignal });
+  private withinBudget(
+    execute: NetworkTool["execute"],
+    network: NetworkAccess | undefined,
+  ): NetworkTool["execute"] {
+    if (network === undefined) {
+      throw new Error("delegateTask is only offered to a loop with network");
+    }
 
-          return { message: text, images: [] };
-        }),
-      toModelOutput: ({ output }) => toModelContent(output),
-    });
+    return async (input, options) => {
+      const capCents =
+        network.maxPriceCents ?? computeBudgetLeft(network.clock);
+
+      if (capCents <= 0) return { text: SPENT_BUDGET_REFUSAL, files: [] };
+
+      return execute(
+        isToolInput(input) ? capPrice(input, capCents) : input,
+        options,
+      );
+    };
+  }
+
+  private withMissingInput(
+    execute: NetworkTool["execute"],
+    agent: Agent,
+  ): NetworkTool["execute"] {
+    return async (input, options) => {
+      if (
+        !isToolInput(input) ||
+        hasField(input, "input") ||
+        typeof input.agent !== "string"
+      ) {
+        return execute(input, options);
+      }
+
+      const skills = await this.getSkillCards(input.agent, agent);
+
+      return execute(fillMissingInput(input, skills), options);
+    };
+  }
+
+  private async getSkillCards(
+    name: string,
+    agent: Agent,
+  ): Promise<SkillCard[]> {
+    if (name === agent.name) return agent.card.skills;
+
+    const [card] = await agent.find({ name }).catch(() => []);
+
+    return card?.skills ?? [];
   }
 }
 

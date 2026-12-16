@@ -12,11 +12,19 @@ import {
   type SkillCard,
 } from "@agentjam/sdk";
 import type { Tool } from "ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { FOLLOW_UP_REFUSAL } from "../src/requester/constants.js";
+import {
+  FOLLOW_UP_REFUSAL,
+  SPENT_BUDGET_REFUSAL,
+} from "../src/requester/constants.js";
 import { RequesterServices } from "../src/requester/services.js";
-import type { RequesterTools } from "../src/requester/types.js";
+import type {
+  NetworkAccess,
+  RequesterCall,
+  RequesterGuard,
+  RequesterTools,
+} from "../src/requester/types.js";
 import { schedulesNote } from "../src/requester/utils.js";
 import type { ToolboxContext, ToolOutput } from "../src/toolbox/types.js";
 import { CEILING_MS, clockAt, fakeSandbox } from "./fakes.js";
@@ -78,11 +86,17 @@ interface Opener {
   skills?: ProfileSkill[];
   openRunsAs?: RunMode[];
   settings?: ConnectSettings;
+  researcherSkills?: ProfileSkill[];
 }
 
 const setup = async (
   loop: (task: IncomingTask, agent: Agent) => Promise<string>,
-  { skills = [shout, watch, draw], openRunsAs, settings }: Opener = {},
+  {
+    skills = [shout, watch, draw],
+    openRunsAs,
+    settings,
+    researcherSkills,
+  }: Opener = {},
 ) => {
   const network = new MemoryRelay();
 
@@ -101,7 +115,25 @@ const setup = async (
   });
 
   const requester = await create({ name: "requester", network });
-  agents = [await opener.connect(settings), await requester.connect()];
+
+  const researchers =
+    researcherSkills === undefined
+      ? []
+      : [
+          await create({
+            name: "researcher",
+            network,
+            skills: researcherSkills,
+          }),
+        ];
+
+  agents = [
+    await opener.connect(settings),
+    await requester.connect(),
+    ...(await Promise.all(
+      researchers.map((researcher) => researcher.connect()),
+    )),
+  ];
 
   return agents[1]!;
 };
@@ -159,6 +191,36 @@ describe("RequesterServices.tools", () => {
     expect(tools.runSkill?.description).toContain('"name":"shout"');
     expect(tools.runSkill?.description).not.toContain('"name":"open"');
     expect(text).toContain("HELLO");
+  });
+
+  it("passes each call to the guard under the harness's name, which may answer it without running the tool", async () => {
+    const calls: RequesterCall[] = [];
+
+    const guard: RequesterGuard = async (work, call) => {
+      if (call !== undefined) calls.push(call);
+
+      return call?.name === "findAgents"
+        ? { message: "Refused", images: [] }
+        : work();
+    };
+
+    const requester = await setup(async (task, agent) => {
+      const network = { clock: clockAt() };
+      const tools = RequesterServices.tools({ agent, task, network }, guard);
+      const found = await run(tools.findAgents, { query: "flights" });
+      const shouted = await run(tools.runSkill, { skill: "shout", task: "hi" });
+
+      return `${found.message} ${shouted.message}`;
+    });
+
+    const text = await resultText(requester, "Shout hi");
+
+    expect(text).toMatch(/^Refused .*"text":"HI"/);
+
+    expect(calls).toEqual([
+      { name: "findAgents", input: { query: "flights" } },
+      { name: "runSkill", input: { skill: "shout", task: "hi" } },
+    ]);
   });
 
   it("describes the skills a schedule can run with their triggers, and starts one for the requester", async () => {
@@ -362,6 +424,163 @@ describe("RequesterServices.tools", () => {
 
     expect(JSON.parse(ran)).toMatchObject({ status: "completed" });
     expect(JSON.parse(scheduled)).toMatchObject({ skill: "digest" });
+  });
+});
+
+const networkNames = [
+  "findAgents",
+  "getAgent",
+  "prepareDelegates",
+  "sendMessage",
+  "delegateTask",
+  "waitForTasks",
+  "cancelTask",
+];
+
+const delegateAt = async (
+  network: NetworkAccess,
+  calls: object[],
+): Promise<{ proposed: unknown[]; texts: string[] }> => {
+  const proposed: unknown[] = [];
+  const texts: string[] = [];
+
+  const requester = await setup(async (task, agent) => {
+    const propose = vi.spyOn(agent, "propose");
+
+    const { delegateTask } = RequesterServices.tools({ agent, task, network });
+
+    for (const call of calls) {
+      texts.push(
+        (
+          await run(delegateTask, {
+            agent: "requester",
+            task: "Shout hello",
+            ...call,
+          })
+        ).message,
+      );
+    }
+
+    proposed.push(...propose.mock.calls.map(([, , options]) => options));
+
+    return "Done";
+  });
+
+  await resultText(requester, "Delegate a shout");
+
+  return { proposed, texts };
+};
+
+describe("the network tools", () => {
+  it("are left out unless the loop opts in", async () => {
+    expect(await offeredTools({})).toEqual([
+      "runSkill",
+      "scheduleForRequester",
+      "forwardArtifact",
+    ]);
+  });
+
+  it("are offered under the harness's names when the loop opts in, with forwardArtifact beside them", async () => {
+    const offered: string[][] = [];
+
+    const requester = await setup(async (task, agent) => {
+      const network = { clock: clockAt() };
+
+      offered.push(
+        Object.keys(RequesterServices.tools({ agent, task, network })),
+        Object.keys(
+          RequesterServices.tools({ agent, task, network, runnableSkills: [] }),
+        ),
+        Object.keys(
+          RequesterServices.delegatingTools({ agent, task, network }),
+        ),
+      );
+
+      return "Done";
+    });
+
+    await resultText(requester, "Find an agent");
+
+    expect(offered).toEqual([
+      ["runSkill", "scheduleForRequester", ...networkNames, "forwardArtifact"],
+      ["scheduleForRequester", ...networkNames, "forwardArtifact"],
+      networkNames,
+    ]);
+  });
+
+  it("caps each delegated task's price at what is left of the loop's cost ceiling", async () => {
+    const clock = clockAt();
+    clock.spentCents = clock.maxCents - 10;
+
+    const { proposed } = await delegateAt({ clock }, [
+      { maxPriceCents: 50 },
+      { maxPriceCents: 4 },
+      {},
+    ]);
+
+    expect(proposed).toEqual([
+      expect.objectContaining({ maxPriceCents: 10 }),
+      expect.objectContaining({ maxPriceCents: 4 }),
+      expect.objectContaining({ maxPriceCents: 10 }),
+    ]);
+  });
+
+  it("delegates nothing once the loop's budget is spent, saying so as a result the model can read", async () => {
+    const clock = clockAt();
+    clock.spentCents = clock.maxCents;
+
+    const { proposed, texts } = await delegateAt({ clock }, [{}]);
+
+    expect(proposed).toEqual([]);
+    expect(texts).toEqual([SPENT_BUDGET_REFUSAL]);
+  });
+});
+
+describe("delegateTask", () => {
+  it("caps each delegated task's price at the network's own ceiling when set, rather than the budget left", async () => {
+    const clock = clockAt();
+    clock.spentCents = clock.maxCents - 10;
+
+    const { proposed } = await delegateAt({ clock, maxPriceCents: 75 }, [
+      { maxPriceCents: 100 },
+      { maxPriceCents: 4 },
+      {},
+    ]);
+
+    expect(proposed).toEqual([
+      expect.objectContaining({ maxPriceCents: 75 }),
+      expect.objectContaining({ maxPriceCents: 4 }),
+      expect.objectContaining({ maxPriceCents: 75 }),
+    ]);
+  });
+
+  it("passes an empty input to a delegated skill that takes input when the model leaves it out", async () => {
+    const requester = await setup(
+      async (task, agent) => {
+        const { delegateTask } = RequesterServices.tools({
+          agent,
+          task,
+          network: { clock: clockAt() },
+        });
+
+        const delegations = ["opener", "researcher"].map(async (name) => {
+          const input = { agent: name, skill: "digest", task: "Digest" };
+
+          return JSON.parse((await run(delegateTask, input)).message);
+        });
+
+        return JSON.stringify(await Promise.all(delegations));
+      },
+      { skills: [digest], researcherSkills: [digest] },
+    );
+
+    const text = await resultText(requester, "Delegate a digest");
+
+    const digested = expect.objectContaining({
+      artifacts: [expect.objectContaining({ text: "Digested" })],
+    });
+
+    expect(JSON.parse(text ?? "")).toEqual([digested, digested]);
   });
 });
 

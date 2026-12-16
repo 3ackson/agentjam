@@ -16,6 +16,7 @@ import {
 } from "../src/conversation/utils.js";
 import type { Skill } from "../src/skill/types.js";
 import type { ToolboxContext, ToolOutput } from "../src/toolbox/types.js";
+import { clockGuard } from "../src/toolbox/utils.js";
 import {
   clockAt,
   FAKE_JPEG,
@@ -411,6 +412,24 @@ describe("task clock", () => {
     expect(timeIsUp({ ...clockAt(), spentCents: 1000 })).toBe(true);
     expect(timeIsUp(clockAt(60_000))).toBe(false);
     expect(timeIsUp(pauseClock(clockAt(31 * 60_000), 5 * 60_000))).toBe(false);
+  });
+
+  it("tells a loop without a closing tool to answer once time is up, without running the tool", async () => {
+    const steps = { used: 3, max: 40 };
+    const clock = clockAt(31 * 60_000);
+    let ran = false;
+
+    const { message } = await clockGuard({ clock, steps })(async () => {
+      ran = true;
+
+      return { message: "ran", images: [] };
+    });
+
+    expect(message).toBe(
+      `Time is up. Answer now with what you have.\n${clockNote(clock, steps)}`,
+    );
+
+    expect(ran).toBe(false);
   });
 });
 

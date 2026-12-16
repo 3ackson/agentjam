@@ -4,10 +4,13 @@ export {
   MOCK_FINISH_REASON,
   MOCK_USAGE,
 } from "./constants.js";
-export { MemoryOAuthRelay } from "./services.js";
+export { FakeMcpServer, MemoryOAuthRelay } from "./services.js";
 export type {
   ConnectableDatabase,
   FakeCommandHandler,
+  FakeMcpCall,
+  FakeMcpOptions,
+  FakeMcpTool,
   FakeSandbox,
   FakeSandboxOptions,
   MemoryMongoOptions,

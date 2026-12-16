@@ -12,3 +12,9 @@ export interface FakeSandbox {
   toolbox: Toolbox;
   on: (pattern: RegExp, handler: FakeHandler) => void;
 }
+
+export interface FakeStep {
+  text: string;
+  group: string | undefined;
+  failed: boolean;
+}

@@ -1,7 +1,6 @@
 import { truncate } from "@agentjam/lib-utils";
 import { tool, type ToolSet } from "ai";
 import { posix } from "node:path";
-import { clockNote, timeIsUp } from "../clock/utils.js";
 import { RequesterServices } from "../requester/services.js";
 import type { RequesterTools } from "../requester/types.js";
 import {
@@ -28,6 +27,7 @@ import {
 } from "./types.js";
 import {
   bashInputSchema,
+  clockGuard,
   filteredTools,
   imageMediaType,
   readSkillInputSchema,
@@ -111,27 +111,14 @@ export class Toolbox {
 
     if (requester === undefined) return {};
 
-    return RequesterServices.tools(requester, (work) =>
-      this.guarded(context, work),
-    );
+    return RequesterServices.tools(requester, clockGuard(context));
   }
 
-  private async guarded(
+  private guarded(
     context: ToolboxContext,
     work: () => Promise<ToolOutput>,
   ): Promise<ToolOutput> {
-    const { clock, steps, closingTool } = context;
-
-    if (timeIsUp(clock)) {
-      return {
-        message: `Time is up. Call ${closingTool} now with what you have.\n${clockNote(clock, steps)}`,
-        images: [],
-      };
-    }
-
-    const { message, images } = await work();
-
-    return { message: `${message}\n${clockNote(clock, steps)}`, images };
+    return clockGuard(context)(work);
   }
 
   private async bash(

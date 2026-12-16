@@ -1,6 +1,8 @@
 import type { ToolSet } from "ai";
 import { posix } from "node:path";
 import { z } from "zod";
+import { clockNote, timeIsUp } from "../clock/utils.js";
+import type { RequesterGuard } from "../requester/types.js";
 import {
   IMAGE_MEDIA_TYPES,
   MAX_SHELL_SECONDS,
@@ -8,11 +10,30 @@ import {
 } from "./constants.js";
 import type {
   BashInput,
+  GuardedLoop,
   ReadSkillInput,
   ResultFilter,
   ToolboxWording,
   ToolOutput,
 } from "./types.js";
+
+export const clockGuard =
+  ({ clock, steps, closingTool }: GuardedLoop): RequesterGuard =>
+  async (work) => {
+    if (timeIsUp(clock)) {
+      const next =
+        closingTool === undefined ? "Answer now" : `Call ${closingTool} now`;
+
+      return {
+        message: `Time is up. ${next} with what you have.\n${clockNote(clock, steps)}`,
+        images: [],
+      };
+    }
+
+    const { message, images } = await work();
+
+    return { message: `${message}\n${clockNote(clock, steps)}`, images };
+  };
 
 export const resolvedPath = (path: string, project: string, root: string) => {
   const absolute = posix.resolve(project, path.trim());

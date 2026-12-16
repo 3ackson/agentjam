@@ -63,6 +63,14 @@ export interface ToolboxContext {
   requester?: RequesterContext;
 }
 
+/** What a loop's tools are guarded by: its clock and steps, and the closing tool all of them point at once time is up. */
+export type LoopClock = Pick<ToolboxContext, "clock" | "steps" | "closingTool">;
+
+/** What `clockGuard` guards a loop's tools by, for a loop that may have no closing tool, such as one that answers in text. */
+export type GuardedLoop = Pick<LoopClock, "clock" | "steps"> & {
+  closingTool?: string;
+};
+
 export type ResultFilter = (text: string) => string;
 
 export interface ToolOutput {

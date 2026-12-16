@@ -27,6 +27,8 @@
     "@agentjam/lib-errors": "workspace:*",
     "@agentjam/lib-models": "workspace:*",
     "@agentjam/lib-utils": "workspace:*",
+    "@ai-sdk/mcp": "catalog:",
+    "ajv": "catalog:",
     "zod": "catalog:"
   },
   "peerDependencies": {

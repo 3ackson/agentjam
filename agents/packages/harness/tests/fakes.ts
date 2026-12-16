@@ -3,19 +3,20 @@ import type {
   LanguageModelV4CallOptions,
   LanguageModelV4GenerateResult,
 } from "@ai-sdk/provider";
+import type { Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Sandbox } from "e2b";
 import { vi, type Mock } from "vitest";
 import type { Clock } from "../src/clock/types.js";
 import { startClock } from "../src/clock/utils.js";
 import { Toolbox } from "../src/toolbox/services.js";
-import type { ToolboxCommands } from "../src/toolbox/types.js";
+import type { ToolboxCommands, ToolOutput } from "../src/toolbox/types.js";
 import type {
   CommandOutcome,
   Workspace,
   WorkspaceLayout,
 } from "../src/workspace/types.js";
-import type { FakeHandler, FakeSandbox } from "./types.js";
+import type { FakeHandler, FakeSandbox, FakeStep } from "./types.js";
 
 export const TEST_MODEL = "claude-opus-5-5";
 export const FAKE_JPEG = new Uint8Array([0xff, 0xd8, 0xff]);
@@ -87,6 +88,54 @@ export const fakeTask = () => {
 
   return { task: { incrementCost }, incrementCost };
 };
+
+export const loopTask = (token = "fake-token") => {
+  const credentials: Mock<() => Promise<string>> = vi.fn(async () => token);
+  const incrementCost: Mock<(costCents: number) => void> = vi.fn();
+  const controller = new AbortController();
+  const steps: FakeStep[] = [];
+
+  const step: IncomingTask["step"] = async (text, run, { group } = {}) => {
+    const recorded: FakeStep = { text, group, failed: false };
+    steps.push(recorded);
+
+    const fail = async () => {
+      recorded.failed = true;
+    };
+
+    try {
+      return await run({
+        key: text,
+        update: async () => {},
+        complete: async () => {},
+        fail,
+      });
+    } catch (error) {
+      await fail();
+      throw error;
+    }
+  };
+
+  const task = {
+    id: "task-1",
+    signal: controller.signal,
+    credentials,
+    incrementCost,
+    step,
+  } as unknown as IncomingTask;
+
+  return { task, credentials, controller, steps };
+};
+
+export const executeTool = async <Input>(
+  tool: Tool<Input, ToolOutput> | undefined,
+  input: Input,
+) =>
+  (await tool!.execute!(input, {
+    toolCallId: "call",
+    messages: [],
+    context: {},
+  })) as ToolOutput;
 
 export const steeredTask = () => {
   const queued: IncomingMessage[] = [];

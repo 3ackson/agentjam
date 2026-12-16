@@ -6,6 +6,7 @@ import type {
   TriggerCard,
 } from "@agentjam/sdk";
 import type { Tool } from "ai";
+import type { Clock } from "../clock/types.js";
 import type { ToolOutput } from "../toolbox/types.js";
 
 /** Who a loop acts for: the agent, the task its requester assigned it, and the skills `runSkill` may run. */
@@ -14,11 +15,27 @@ export interface RequesterContext {
   task: IncomingTask;
   /** The skills `runSkill` may run, all of the agent's but its default skill and the task's own unless it names fewer. */
   runnableSkills?: string[];
+  /** Opts the loop into the SDK's network tools, which find, message and delegate to other agents. Off unless set. */
+  network?: NetworkAccess;
 }
 
-/** Runs a requester tool's work, such as against a toolbox's clock. */
+/** What a loop's network tools need: the clock whose cost ceiling caps each task it delegates, unless `maxPriceCents` does. */
+export interface NetworkAccess {
+  clock: Clock;
+  /** The most each delegated task may cost, in cents, in place of what is left of the clock's budget. */
+  maxPriceCents?: number;
+}
+
+/** A requester tool call a guard decides on, under the harness's name for the tool. */
+export interface RequesterCall {
+  name: keyof RequesterTools;
+  input: unknown;
+}
+
+/** Runs a tool's work, such as against a toolbox's clock, and may answer a requester tool's `call` without running it. */
 export type RequesterGuard = (
   work: () => Promise<ToolOutput>,
+  call?: RequesterCall,
 ) => Promise<ToolOutput>;
 
 // WARNING: this is a type alias and not an interface, since only an alias can be spread into what
@@ -27,6 +44,13 @@ export type RequesterGuard = (
 export type RequesterTools = {
   runSkill?: Tool<unknown, ToolOutput>;
   scheduleForRequester?: Tool<unknown, ToolOutput>;
+  findAgents?: Tool<unknown, ToolOutput>;
+  getAgent?: Tool<unknown, ToolOutput>;
+  prepareDelegates?: Tool<unknown, ToolOutput>;
+  sendMessage?: Tool<unknown, ToolOutput>;
+  delegateTask?: Tool<unknown, ToolOutput>;
+  waitForTasks?: Tool<unknown, ToolOutput>;
+  cancelTask?: Tool<unknown, ToolOutput>;
   forwardArtifact?: Tool<unknown, ToolOutput>;
 };
 

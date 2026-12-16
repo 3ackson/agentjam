@@ -11,12 +11,14 @@ catalog:
   "@4arch/strompt": ^1.0.10
   "@agentjam/sdk": ^0.23.0
   "@ai-sdk/anthropic": ^4.0.100
+  "@ai-sdk/mcp": 2.0.101
   "@ai-sdk/openai": ^4.0.118
   "@ai-sdk/provider": ^4.0.37
   "@oxlint/plugins": ^1.90.0
   "@typegoose/typegoose": ^13.5.0
   "@types/node": ^26.6.6
   ai: ^7.0.173
+  ajv: ^8.20.0
   concurrently: ^10.0.7
   dotenv: ^18.0.10
   e2b: ^2.64.0
