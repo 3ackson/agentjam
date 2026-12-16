@@ -224,6 +224,11 @@ describe("the requester tools", () => {
     );
 
     expect(promptOfCall(0)).toContain("scheduleForRequester");
+
+    expect(promptOfCall(0)).toContain(
+      "Write a schedule's task as what one run does",
+    );
+
     expect(promptOfCall(1)).toContain(`"skill":"${DAILY_BRIEFING_SKILL}"`);
     expect(schedules).toHaveLength(1);
 

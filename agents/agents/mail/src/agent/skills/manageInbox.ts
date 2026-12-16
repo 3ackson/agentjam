@@ -199,6 +199,9 @@ const requesterGuidelines = () => [
     `for what is still waiting for an answer, and ${CATEGORIZE_EMAILS_SKILL} to label each new email by category. ` +
     `Schedule ${MANAGE_INBOX_SKILL} itself, on a cron or on the ${EMAIL_RECEIVED_TRIGGER_NAME} trigger, only for ` +
     "work no other skill does, with a task that says what each run does",
+  'Write a schedule\'s task as what one run does, leaving out when it runs, such as "every minute" or ' +
+    '"from now on", which its cron or trigger already says, and any period the request doesn\'t name, so ' +
+    "each run covers the skill's own default period",
   "Give a cron's timeZone when the request names one or a place, and otherwise say the schedule runs in UTC",
   "A schedule, a skill you run or a task you delegate never does what this task can't, so never turn " +
     "allowSending on in its input unless this task's is on",
