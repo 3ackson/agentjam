@@ -33,6 +33,14 @@ export interface ProspectRequest {
   model: SupportedModel;
 }
 
+/** An open request, as the task's text says it, with the chain's files and the most people it may return. */
+export interface OpenRequest {
+  request: string;
+  limit: number;
+  attachments: Attachment[];
+  model: SupportedModel;
+}
+
 export interface ProspectingContext {
   modelFor: ModelFactory;
   agent: Agent;
@@ -46,5 +54,11 @@ export type Prospect = EnrichedPerson & {
 
 export interface ProspectReport {
   icp: string;
+  prospects: Prospect[];
+}
+
+export interface OpenReport {
+  answer: string;
+  icp: string | null;
   prospects: Prospect[];
 }

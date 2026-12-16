@@ -3,7 +3,7 @@ import {
   constructModelRates,
   constructSandboxRate,
 } from "@agentjam/lib-costs";
-import { DEFAULT_MODEL } from "@agentjam/lib-models";
+import { DEFAULT_MODEL, type SupportedModel } from "@agentjam/lib-models";
 import {
   APOLLO_MATCH_COST_CENTS,
   HUNTER_FINDER_COST_CENTS,
@@ -13,7 +13,9 @@ import {
 import { SANDBOX_MEMORY_MIB, SANDBOX_VCPUS } from "../sandbox/constants.js";
 
 export const AGENT_NAME = "sales";
+export const RESPONDER_MODEL: SupportedModel = "gpt-6-luna";
 
+export const OPEN_SKILL = "open";
 export const ENRICH_PERSON_SKILL = "enrich-person";
 export const PROSPECT_SKILL = "prospect";
 export const VERIFY_EMAIL_SKILL = "verify-email";
@@ -51,6 +53,17 @@ const SKILL_PRICE_NOTE =
   "Raw model, sandbox and data-provider cost, plus what any research or mail task charges, with no " +
   "markup. The rates are the default model's, and other models bill at their own token prices.";
 
+const SUBTASK_PRICE_NOTE = `${SKILL_PRICE_NOTE} It also adds what each of this agent's skills it runs as a subtask charges.`;
+
+export const OPEN_PRICE = constructMeteredPrice({
+  holdCents: 150,
+  rates: SKILL_RATES,
+  typicalCents: { low: 20, high: 500 },
+  note: SUBTASK_PRICE_NOTE,
+});
+
+export const MIN_OPEN_INTERVAL_MINUTES = 60;
+
 export const ENRICH_PERSON_PRICE = constructMeteredPrice({
   holdCents: 50,
   rates: SKILL_RATES,
@@ -62,7 +75,7 @@ export const PROSPECT_PRICE = constructMeteredPrice({
   holdCents: 150,
   rates: SKILL_RATES,
   typicalCents: { low: 50, high: 300 },
-  note: SKILL_PRICE_NOTE,
+  note: SUBTASK_PRICE_NOTE,
 });
 
 export const VERIFY_EMAIL_PRICE = constructMeteredPrice({
@@ -116,6 +129,8 @@ export const ENRICHED_PERSON_FORMAT =
   '"alternateEmails":[...],"enrichmentTrace":[{"step","outcome","detail"}]}';
 
 export const PROSPECT_REPORT_FORMAT = `{"icp":"...","prospects":[${ENRICHED_PERSON_FORMAT} plus "rationale" and "score"]}`;
+
+export const OPEN_REPORT_FORMAT = `{"answer":"...","icp":"..."|null,"prospects":[the same prospects as prospect returns]}`;
 
 export const LISTED_PERSON_FORMAT =
   '{"name","linkedinUrl","title","company","location","headline"}';

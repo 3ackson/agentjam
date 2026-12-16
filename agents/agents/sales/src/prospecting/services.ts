@@ -1,10 +1,9 @@
-import { mapWithConcurrency } from "@agentjam/lib-utils";
-import { ENRICHMENT_CONCURRENCY } from "../enrichment/constants.js";
-import { EnrichmentServices } from "../enrichment/services.js";
+import { NO_ANSWER, NO_ICP_SUMMARY } from "../selection/constants.js";
 import { SelectionServices } from "../selection/services.js";
-import type { ProspectSelection } from "../selection/types.js";
 import { LOOKALIKE_REQUEST } from "./constants.js";
 import type {
+  OpenReport,
+  OpenRequest,
   ProspectingContext,
   ProspectReport,
   ProspectRequest,
@@ -15,34 +14,29 @@ class Services {
     { request, customers, ...brief }: ProspectRequest,
     context: ProspectingContext,
   ): Promise<ProspectReport> {
-    const selection = await SelectionServices.select(
-      { ...brief, request: request ?? LOOKALIKE_REQUEST, customers },
+    const { icp, prospects } = await SelectionServices.select(
+      {
+        ...brief,
+        preset: "prospect",
+        request: request ?? LOOKALIKE_REQUEST,
+        customers,
+      },
       context,
     );
 
-    return this.enrich(selection, context);
+    return { icp: icp ?? NO_ICP_SUMMARY, prospects };
   }
 
-  private async enrich(
-    { icp, prospects: selected }: ProspectSelection,
-    { task }: ProspectingContext,
-  ): Promise<ProspectReport> {
-    const prospects = await task.step(
-      `Enriching ${selected.length} prospects`,
-      () =>
-        mapWithConcurrency(
-          selected,
-          ENRICHMENT_CONCURRENCY,
-          async ({ rationale, score, ...prospect }) => ({
-            ...(await EnrichmentServices.enrich(prospect, task)),
-            rationale,
-            score,
-          }),
-        ),
-      { done: `Enriched ${selected.length} prospects` },
+  public async answer(
+    request: OpenRequest,
+    context: ProspectingContext,
+  ): Promise<OpenReport> {
+    const { answer, icp, prospects } = await SelectionServices.select(
+      { ...request, preset: "open", customers: undefined },
+      context,
     );
 
-    return { icp, prospects };
+    return { answer: answer ?? NO_ANSWER, icp: icp ?? null, prospects };
   }
 }
 

@@ -7,10 +7,12 @@ import type {
 } from "@agentjam/lib-harness";
 import type { SupportedModel } from "@agentjam/lib-models";
 import type { Attachment } from "@agentjam/sdk";
+import type { LanguageModel } from "ai";
 import { z } from "zod";
+import type { EnrichedPerson } from "../enrichment/types.js";
 import { PROSPECTS_FILE } from "../leads/constants.js";
 import type { CustomerList, Lead } from "../leads/types.js";
-import type { ProspectingContext } from "../prospecting/types.js";
+import type { Prospect, ProspectingContext } from "../prospecting/types.js";
 import { DEFAULT_SEARCH_RESULTS, MAX_SEARCH_RESULTS } from "./constants.js";
 
 export const searchInputSchema = z.object({
@@ -38,6 +40,22 @@ export const submissionSchema = z.object({
     .string()
     .describe(
       `The JSONL file of your prospects in the project, which leads select writes to ${PROSPECTS_FILE}`,
+    ),
+});
+
+export const finishSchema = z.object({
+  answer: z
+    .string()
+    .describe(
+      "Your reply to the request as the requester reads it: what you found or did, what the skills you ran " +
+        "returned, and any schedule you started",
+    ),
+  file: z
+    .string()
+    .optional()
+    .describe(
+      `The JSONL file of the people you found in the project, which leads select writes to ${PROSPECTS_FILE}. ` +
+        "They are enriched with email addresses and returned beside your answer. Leave it out when the request isn't for people",
     ),
 });
 
@@ -83,6 +101,11 @@ export type EarlierSelection = z.output<
 
 export type Submission = z.infer<typeof submissionSchema>;
 
+export type Finish = z.infer<typeof finishSchema>;
+
+/** Which brief and closing tool the loop runs with: an open request, or the prospect skill's search for people. */
+export type SelectionPreset = "open" | "prospect";
+
 export interface SelectedProspect {
   name: string;
   linkedinUrl: string;
@@ -93,9 +116,11 @@ export interface SelectedProspect {
   rationale: string;
 }
 
-export interface ProspectSelection {
-  icp: string;
-  prospects: SelectedProspect[];
+/** What a loop hands its requester: the model's answer when its preset asks for one, and the prospects, enriched, with the profile they were chosen by. */
+export interface HandedIn {
+  answer: string | undefined;
+  icp: string | undefined;
+  prospects: Prospect[];
 }
 
 /** The rows of a submitted file that may be handed in, and what is wrong with the rest. */
@@ -105,6 +130,7 @@ export interface CheckedSubmission {
 }
 
 export interface SelectionBrief {
+  preset: SelectionPreset;
   request: string;
   company?: string | undefined;
   companyUrl?: string | undefined;
@@ -124,6 +150,7 @@ export interface SelectionWorkspace {
 export interface SelectionSession {
   context: ProspectingContext;
   brief: SelectionBrief;
+  model: LanguageModel;
   workspace: Workspace;
   clock: Clock;
   steps: StepCount;
@@ -135,8 +162,11 @@ export interface SelectionSession {
   searches: number;
   notes: number;
   researchRequests: number;
+  skillRequests: number;
   gate: FinishGate;
   stepsAtTimeUp: number | undefined;
   abandoned: boolean;
-  selection: ProspectSelection | undefined;
+  // INVARIANT: holds each person enriched so far, by the LinkedIn URL their search returned, so nobody is billed twice.
+  enriched: Map<string, EnrichedPerson>;
+  handedIn: HandedIn | undefined;
 }

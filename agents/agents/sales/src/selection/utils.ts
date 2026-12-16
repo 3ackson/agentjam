@@ -1,6 +1,8 @@
 import type { Attachment } from "@agentjam/sdk";
+import type { ModelMessage } from "ai";
 import type { CustomerList, Lead, ReadRows } from "../leads/types.js";
 import { linkedinKey } from "../leads/utils.js";
+import type { PersonQuery } from "../people/types.js";
 import {
   CUSTOMER_LIST_EXTENSIONS,
   DEFAULT_CUSTOMER_LIST_EXTENSION,
@@ -12,6 +14,7 @@ import {
   submittedRowSchema,
   type CheckedSubmission,
   type EarlierSelection,
+  type HandedIn,
   type SelectedProspect,
 } from "./types.js";
 
@@ -179,6 +182,38 @@ export const earlierSelection = (records: unknown[]): EarlierSelection =>
       }),
       { leads: [], searches: 0, notes: 0, sandboxSeconds: 0 },
     );
+
+export const personOf = ({
+  name,
+  linkedinUrl,
+  title,
+  company,
+  companyDomain,
+}: SelectedProspect): PersonQuery => ({
+  name,
+  linkedinUrl,
+  title,
+  company,
+  companyDomain,
+});
+
+export const lastAnswer = (messages: ModelMessage[]) =>
+  messages
+    .filter(({ role }) => role === "assistant")
+    .map(({ content }) =>
+      typeof content === "string"
+        ? content
+        : content
+            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n"),
+    )
+    .findLast((text) => text.trim() !== "")
+    ?.trim();
+
+export const handedInText = ({ answer, icp, prospects }: HandedIn) =>
+  [answer, prospects.length > 0 ? JSON.stringify({ icp, prospects }) : ""]
+    .filter((part) => part !== undefined && part !== "")
+    .join("\n\n");
 
 export const foundLeads = (leads: Lead[]) =>
   new Map(

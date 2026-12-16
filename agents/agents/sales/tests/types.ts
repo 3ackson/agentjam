@@ -69,6 +69,7 @@ export interface SalesNetwork {
   relay: Relay;
   model: MockLanguageModelV4;
   chosenModels: string[];
+  connectModels: string[];
   sales: Agent;
   requester: Agent;
   researcher: Agent;

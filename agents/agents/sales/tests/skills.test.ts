@@ -4,9 +4,9 @@ import {
   artifact,
   create,
   MemoryRelay,
-  MessagesNotAcceptedError,
   TaskRejectedError,
   type Agent,
+  type IncomingMessage,
   type JsonObject,
   type MessageReply,
 } from "@agentjam/sdk";
@@ -116,12 +116,16 @@ beforeEach(async () => {
     ...AgentServices.profile(),
   });
 
-  sales = await salesHandle.connect({
-    ...AgentServices.connection((choice) => {
-      chosenModels.push(choice);
+  const connection = AgentServices.connection((choice) => {
+    chosenModels.push(choice);
 
-      return model;
-    }),
+    return model;
+  });
+
+  chosenModels = [];
+
+  sales = await salesHandle.connect({
+    ...connection,
     onTaskStarted: (task) => {
       const incrementCost = task.incrementCost.bind(task);
 
@@ -465,9 +469,17 @@ describe("steering", () => {
     expect(JSON.stringify(nextStep)).toContain(CHANGE);
   });
 
-  it("refuses a message that isn't a change to a running task", async () => {
-    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
-      MessagesNotAcceptedError,
+  it("declines a change sent to a task that isn't directing", () => {
+    const change = {
+      taskId: "task-1",
+      steer: true,
+      text: CHANGE,
+    } as IncomingMessage;
+
+    const { onMessage } = AgentServices.connection(() => model);
+
+    expect(() => onMessage?.(change, requester)).toThrow(
+      "isn't taking changes right now",
     );
   });
 });

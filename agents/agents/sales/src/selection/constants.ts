@@ -1,5 +1,14 @@
 import type { Budget } from "@agentjam/lib-harness";
+import {
+  ACCOUNT_BRIEF_SKILL,
+  DRAFT_OUTREACH_SKILL,
+  ENRICH_PERSON_SKILL,
+  EXPORT_SKILL,
+  REFRESH_LIST_SKILL,
+  VERIFY_EMAIL_SKILL,
+} from "../agent/constants.js";
 import { ICP_SKILL, LEAD_SCORING_SKILL } from "../craft/constants.js";
+import type { SelectionPreset } from "./types.js";
 
 export const SELECTION_BUDGET: Budget = {
   targetMs: 4 * 60_000,
@@ -15,6 +24,7 @@ export const GRACE_STEPS = 2;
 export const MAX_LISTED_PROBLEMS = 8;
 
 export const MAX_RESEARCH_REQUESTS = 2;
+export const MAX_SKILL_REQUESTS = 4;
 export const DEFAULT_SEARCH_RESULTS = 10;
 export const MAX_SEARCH_RESULTS = 25;
 export const OVERSAMPLE = 3;
@@ -23,7 +33,21 @@ export const SAMPLE_LEADS = 3;
 export const WEB_SNIPPET_CHARS = 300;
 export const MAX_FINDINGS_CHARS = 6000;
 
-export const CLOSING_TOOL = "submitProspects";
+export const CLOSING_TOOLS: Record<SelectionPreset, string> = {
+  open: "finish",
+  prospect: "submitProspects",
+};
+
+// INVARIANT: never lists prospect, which the loop does itself.
+export const RUNNABLE_SKILLS = [
+  VERIFY_EMAIL_SKILL,
+  ENRICH_PERSON_SKILL,
+  ACCOUNT_BRIEF_SKILL,
+  DRAFT_OUTREACH_SKILL,
+  EXPORT_SKILL,
+  REFRESH_LIST_SKILL,
+];
+
 export const EARLIER_LEADS = "earlier";
 export const SELECTION_SKILLS = [ICP_SKILL, LEAD_SCORING_SKILL];
 
@@ -34,3 +58,6 @@ export const MAX_CUSTOMER_LIST_BYTES = 5 * 1024 * 1024;
 
 export const NO_ICP_SUMMARY =
   "The research ran out of time before its ideal customer profile was summarised.";
+
+export const NO_ANSWER =
+  "The work ran out of time before an answer was written. The people it found are listed with this answer.";

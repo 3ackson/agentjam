@@ -124,8 +124,8 @@ export const stubApollo = () => {
  *
  * Postcondition: the caller must `close()` the network once the test is done.
  *
- * @return The agents, the one mock model every task runs on, the models the tasks chose, and what the
- * sales agent charged and asked the other agents for.
+ * @return The agents, the one mock model every task runs on, the models the tasks chose and the one
+ * the connection chose for messages, and what the sales agent charged and asked the other agents for.
  */
 export const startNetwork = async (): Promise<SalesNetwork> => {
   const relay = new MemoryRelay();
@@ -152,6 +152,8 @@ export const startNetwork = async (): Promise<SalesNetwork> => {
 
     return model;
   });
+
+  const connectModels = chosenModels.splice(0);
 
   const sales = await salesHandle.connect({
     ...connection,
@@ -299,6 +301,7 @@ export const startNetwork = async (): Promise<SalesNetwork> => {
     relay,
     model,
     chosenModels,
+    connectModels,
     sales,
     requester,
     researcher,

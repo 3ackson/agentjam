@@ -5,7 +5,7 @@ import type { AccountBrief } from "../briefs/types.js";
 import type { EnrichedPerson } from "../enrichment/types.js";
 import type { ExportReport } from "../exports/types.js";
 import type { OutreachReport } from "../outreach/types.js";
-import type { ProspectReport } from "../prospecting/types.js";
+import type { OpenReport, ProspectReport } from "../prospecting/types.js";
 import type { RefreshReport } from "../refresh/types.js";
 import { RESEARCH_AGENT_NAME } from "../research/constants.js";
 import type { EmailVerification } from "../verification/types.js";
@@ -77,6 +77,7 @@ export interface SkillOutline {
 }
 
 export type SkillResult =
+  | OpenReport
   | EnrichedPerson
   | ProspectReport
   | { people: EnrichedPerson[] }

@@ -1,3 +1,4 @@
+import { accept, reject } from "@agentjam/sdk";
 import { z } from "zod";
 import {
   MAIL_AGENT_NAME,
@@ -94,6 +95,14 @@ export const draftOutreach = defineSkill({
   delegates: [MANAGE_INBOX_DELEGATE],
   runsAs: ["oneOff"],
   irreversible: true,
+  consider: ({ input, from }, { agent }) =>
+    // INVARIANT: only a requester can turn sending on, after confirming it with its human, so a subtask this agent runs only saves drafts.
+    input.allowSending && from === agent.name
+      ? reject(
+          `"${DRAFT_OUTREACH_SKILL}" only saves drafts when this agent runs it, and sending needs the requester ` +
+            "to propose it directly, once their human confirms it.",
+        )
+      : accept(),
   perform: async (task, context) =>
     resultArtifact(
       DRAFT_OUTREACH_SKILL,
