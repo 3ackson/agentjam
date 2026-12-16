@@ -283,7 +283,11 @@ describe("the skills that work from the date", () => {
       expect(offeredTools().toSorted()).toEqual([...toolNames].toSorted());
 
       expect(promptOfCall(0)).toMatch(
-        /It is now \d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z, in UTC/,
+        /It is now \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z, in UTC/,
+      );
+
+      expect(promptOfCall(0)).toContain(
+        "Search a period that runs to now, such as the last day, with no end bound",
       );
     },
   );

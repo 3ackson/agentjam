@@ -149,7 +149,8 @@ class Services {
 
         if (dated) {
           subsection.text(
-            `It is now ${new Date().toISOString().slice(0, 16)}Z, in UTC. The user's own time zone isn't known.`,
+            `It is now ${new Date().toISOString().slice(0, 19)}Z, in UTC. The user's own time zone isn't known. ` +
+              "Search a period that runs to now, such as the last day, with no end bound, so it keeps the email that just arrived.",
           );
         }
       });
