@@ -1,4 +1,4 @@
-import type { IncomingTask, LabeledContent } from "@agentjam/sdk";
+import type { IncomingTask, JsonSchema, LabeledContent } from "@agentjam/sdk";
 import type {
   CommandOutcome,
   RenderProfile,
@@ -38,6 +38,7 @@ export interface FakeTaskOptions {
   resumed?: boolean;
   handedOver?: boolean;
   replies?: string[];
+  outputSchema?: JsonSchema;
 }
 
 export interface FakeFile {

@@ -39,6 +39,7 @@ import {
   REFERENCE_DIR,
   SESSION_DRAFT_FILE,
   SESSION_FILE,
+  SHOTS_DIR,
   SUBTITLES_TYPE,
   TOKENS_FILE,
   UNPACK_TIMEOUT_MS,
@@ -409,6 +410,15 @@ class Commands {
 
   public listOutputs({ sandbox }: Workspace) {
     return WorkspaceCommands.listFiles(sandbox, OUTPUTS_DIR);
+  }
+
+  public async hasShots({ sandbox }: Workspace) {
+    const files = await WorkspaceCommands.listFiles(
+      sandbox,
+      `${PROJECT_DIR}/${SHOTS_DIR}`,
+    );
+
+    return files.length > 0;
   }
 
   public text(

@@ -1,9 +1,11 @@
 import { WorkspaceCommands } from "@agentjam/lib-harness";
 import { constructFakeStep } from "@agentjam/lib-testing";
 import type {
+  Agent,
   IncomingMessage,
   IncomingTask,
   LabeledContent,
+  NetworkTool,
 } from "@agentjam/sdk";
 import type {
   LanguageModelV4CallOptions,
@@ -11,6 +13,7 @@ import type {
 } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 import { vi } from "vitest";
+import { EXPLAINER_SKILL } from "../src/agent/constants.js";
 import type { Brief } from "../src/brief/types.js";
 import type { EditContext } from "../src/editing/types.js";
 import { DEFAULT_MODEL } from "../src/model/constants.js";
@@ -412,6 +415,7 @@ export const fakeTask = ({
   resumed = false,
   handedOver = false,
   replies = [],
+  outputSchema,
 }: FakeTaskOptions = {}): FakeTask => {
   const updates: string[] = [];
   const delivered: LabeledContent[] = [];
@@ -420,10 +424,13 @@ export const fakeTask = ({
 
   const task = {
     id: "task-1",
+    text: "Edit this video",
     chain: { root: "task-1" },
     signal: new AbortController().signal,
     resumed,
     handedOver,
+    outputSchema,
+    setOutput: vi.fn(),
     incrementCost: vi.fn(),
     update: vi.fn(async (text: string) => {
       updates.push(text);
@@ -484,6 +491,72 @@ export const reviewerModel = (
   });
 };
 
+export const fakeAgent = (
+  openTools: NetworkTool[] = [],
+  tools: NetworkTool[] = [],
+) =>
+  ({
+    getOpenSkillTools: vi.fn(() => openTools),
+    tools,
+    card: { skills: [] },
+  }) as unknown as Agent;
+
+export const forwardingAgent = (
+  forwarded = 'Forwarded artifact "video-1".',
+) => {
+  const runSkill = vi.fn(async () => ({
+    text: '{"status":"completed","taskId":"explainer-1","artifacts":[{"id":"video-1"}]}',
+    files: [],
+  }));
+
+  const forwardArtifact = vi.fn(async () => ({ text: forwarded, files: [] }));
+
+  const agent = fakeAgent(
+    [
+      {
+        name: "run_skill",
+        description: "Run one of your own skills as a separate task",
+        inputSchema: {
+          type: "object",
+          properties: {
+            skill: { type: "string", description: "The skill to run" },
+            task: { type: "string", description: "What the task does" },
+          },
+          required: ["skill", "task"],
+          additionalProperties: false,
+        },
+        execute: runSkill,
+      },
+    ],
+    [
+      {
+        name: "forward_artifact",
+        description: "Deliver a file a delegated task returned",
+        inputSchema: {
+          type: "object",
+          properties: {
+            taskId: { type: "string", description: "The delegated task" },
+            artifactId: { type: "string", description: "The artifact" },
+          },
+          required: ["taskId", "artifactId"],
+          additionalProperties: false,
+        },
+        execute: forwardArtifact,
+      },
+    ],
+  );
+
+  return { agent, runSkill, forwardArtifact };
+};
+
+export const forwardExplainer = () => [
+  toolCallStep("runSkill", { skill: EXPLAINER_SKILL, task: "Explain gravity" }),
+  toolCallStep("forwardArtifact", {
+    taskId: "explainer-1",
+    artifactId: "video-1",
+  }),
+];
+
 export const studioContext = (
   task: IncomingTask,
   models: {
@@ -491,6 +564,7 @@ export const studioContext = (
     animation?: MockLanguageModelV4;
     review?: MockLanguageModelV4;
   },
+  agent = fakeAgent(),
 ): EditContext => {
   const idle = new MockLanguageModelV4({
     modelId: DEFAULT_MODEL,
@@ -505,6 +579,7 @@ export const studioContext = (
       objectOutput: "json",
     },
     task,
+    agent,
   };
 };
 

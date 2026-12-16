@@ -1,7 +1,26 @@
 import { startClock, type Skill } from "@agentjam/lib-harness";
-import type { LabeledContent } from "@agentjam/sdk";
+import {
+  artifact,
+  create,
+  defineSkill,
+  MemoryRelay,
+  type LabeledContent,
+} from "@agentjam/sdk";
+import type {
+  LanguageModelV4CallOptions,
+  LanguageModelV4ToolResultPart,
+} from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import { EXPLAINER_SKILL, MAKE_SKILL } from "../src/agent/constants.js";
 import type { Amendment, Ledger } from "../src/brief/types.js";
 import {
   assignShots,
@@ -19,11 +38,13 @@ import { MAX_SHOT_STEPS } from "../src/shot/constants.js";
 import { ShotServices } from "../src/shot/services.js";
 import type { ShotContext } from "../src/shot/types.js";
 import { checkCommand } from "../src/shot/utils.js";
+import { StudioCommands } from "../src/studio/commands.js";
 import {
   MAX_DIRECTOR_NUDGES,
   MAX_FINISH_REFUSALS,
 } from "../src/studio/constants.js";
 import { StudioServices } from "../src/studio/services.js";
+import type { ForwardedArtifact, StudioEdit } from "../src/studio/types.js";
 import { editBudget, footageOf } from "../src/studio/utils.js";
 import { remoteFile, textStep, toolCallStep } from "./fakes.js";
 import {
@@ -35,6 +56,8 @@ import {
   directorModel,
   fakeTask,
   finish,
+  forwardExplainer,
+  forwardingAgent,
   projectPath,
   promptText,
   reviewerModel,
@@ -131,6 +154,40 @@ const source = (): EditSource => ({
   project: undefined,
   follows: undefined,
 });
+
+const canvas = (): EditSource => ({
+  ...source(),
+  footage: { kind: "canvas", canvas: { durationSeconds: 12, aspect: "16:9" } },
+});
+
+const runSkillText = ({ prompt }: LanguageModelV4CallOptions) => {
+  const output = prompt
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .filter(
+      (part): part is LanguageModelV4ToolResultPart =>
+        part.type === "tool-result" && part.toolName === "runSkill",
+    )
+    .at(-1)?.output;
+
+  const [first] = output?.type === "content" ? output.value : [];
+
+  if (first?.type !== "text") throw new Error("runSkill returned no text");
+
+  return first.text;
+};
+
+const stubCanvas = (studio: FakeStudio) =>
+  studio.on(/vid ingest --canvas/, () => {
+    studio.files.set(
+      `${WORKSPACE_DIR}/edit/base.json`,
+      JSON.stringify({
+        ...STUDIO_BASE,
+        canvas: true,
+        hasAudio: false,
+        words: [],
+      }),
+    );
+  });
 
 const OUTRO = {
   words: "end on the AgentJam logo",
@@ -605,6 +662,133 @@ describe("StudioServices", () => {
     );
   });
 
+  it("lets the director run the agent's other skills and forward their files to its requester", async () => {
+    const studio = stubStudio();
+    const { task } = fakeTask();
+    const { agent, runSkill, forwardArtifact } = forwardingAgent();
+
+    stubVid(studio);
+
+    const director = directorModel([
+      briefStep(),
+      ...forwardExplainer(),
+      finish(),
+    ]);
+
+    await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }, agent),
+    );
+
+    expect(agent.getOpenSkillTools).toHaveBeenCalledWith(task, {
+      runnableSkills: undefined,
+    });
+
+    expect(director.doGenerateCalls[1]!.tools?.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["runSkill", "forwardArtifact"]),
+    );
+
+    expect(runSkill).toHaveBeenCalledWith(
+      { skill: EXPLAINER_SKILL, task: "Explain gravity" },
+      expect.anything(),
+    );
+
+    expect(forwardArtifact).toHaveBeenCalledWith(
+      { taskId: "explainer-1", artifactId: "video-1" },
+      expect.anything(),
+    );
+
+    expect(promptText(director.doGenerateCalls[1]!)).toContain(
+      "Its files reach only you until forwardArtifact delivers one to the requester",
+    );
+
+    expect(promptText(director.doGenerateCalls[2]!)).toContain(
+      '\\"taskId\\":\\"explainer-1\\"',
+    );
+  });
+
+  it("fills the output the requester asked for from what finish hands in, once the video passes its checks", async () => {
+    const studio = stubStudio();
+
+    const { task } = fakeTask({
+      outputSchema: {
+        type: "object",
+        properties: { headline: { type: "string" } },
+        required: ["headline"],
+      },
+    });
+
+    stubVid(studio);
+
+    const director = directorModel([
+      briefStep(),
+      finish(),
+      textStep(JSON.stringify({ headline: "A title behind the speaker" })),
+    ]);
+
+    await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }),
+    );
+
+    expect(promptText(director.doGenerateCalls[1]!)).toContain(
+      "finish's summary must hold every value that output needs",
+    );
+
+    expect(promptText(director.doGenerateCalls[2]!)).toContain(
+      "A title behind the speaker",
+    );
+
+    expect(task.setOutput).toHaveBeenCalledWith({
+      headline: "A title behind the speaker",
+    });
+
+    expect(studio.commands.slice(-2)).toEqual([
+      expect.stringContaining("vid strip"),
+      "vid pack",
+    ]);
+  });
+
+  it("fails the edit, without another director step, when a forced finish can't fill the requested output", async () => {
+    const studio = stubStudio();
+
+    const { task } = fakeTask({
+      outputSchema: {
+        type: "object",
+        properties: { headline: { type: "string" } },
+        required: ["headline"],
+      },
+    });
+
+    stubVid(studio);
+
+    const finishes = MAX_FINISH_REFUSALS + 1;
+
+    const director = directorModel([
+      briefStep(),
+      ...Array.from({ length: finishes }, () => [
+        finish(),
+        textStep("No headline"),
+        textStep("None"),
+      ]).flat(),
+      textStep("Delivered as it stands."),
+    ]);
+
+    await expect(
+      StudioServices.editVideo(
+        source(),
+        INPUT,
+        studioContext(task, { script: director }),
+      ),
+    ).rejects.toThrow("couldn't be read after 2 drafts");
+
+    expect(director.doGenerateCalls).toHaveLength(1 + finishes * 3);
+
+    expect(task.setOutput).not.toHaveBeenCalled();
+  });
+
   it("refuses to finish while the video can't be assembled or its measurements find a problem", async () => {
     const studio = stubStudio();
     const { task } = fakeTask();
@@ -994,18 +1178,7 @@ describe("StudioServices", () => {
     const { task, updates } = fakeTask();
 
     stubVid(studio);
-
-    studio.on(/vid ingest --canvas/, () => {
-      studio.files.set(
-        `${WORKSPACE_DIR}/edit/base.json`,
-        JSON.stringify({
-          ...STUDIO_BASE,
-          canvas: true,
-          hasAudio: false,
-          words: [],
-        }),
-      );
-    });
+    stubCanvas(studio);
 
     const director = directorModel([
       briefStep(),
@@ -1026,14 +1199,7 @@ describe("StudioServices", () => {
     const builders = builderModel({ "stone-age": [writePage(), submit()] });
 
     const edit = await StudioServices.editVideo(
-      {
-        ...source(),
-        footage: {
-          kind: "canvas",
-          canvas: { durationSeconds: 12, aspect: "16:9" },
-        },
-        references: [remoteFile("Graph.tsx", "text/plain")],
-      },
+      { ...canvas(), references: [remoteFile("Graph.tsx", "text/plain")] },
       INPUT,
       studioContext(task, { script: director, animation: builders }),
     );
@@ -1923,6 +2089,255 @@ describe("StudioServices", () => {
       ),
     ).rejects.toThrow("The edit has nothing to deliver");
   });
+
+  it("finishes an edit that asked for no video once it forwards a file a skill it ran returned", async () => {
+    const studio = stubStudio();
+    const { task, delivered } = fakeTask();
+    const { agent } = forwardingAgent();
+    const saveSession = vi.spyOn(StudioCommands, "saveSession");
+
+    stubVid(studio);
+
+    const director = directorModel([
+      briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),
+      ...forwardExplainer(),
+      finish(),
+    ]);
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }, agent),
+    );
+
+    expect(director.doGenerateCalls).toHaveLength(4);
+
+    expect(edit.quality.forwarded).toEqual([
+      { taskId: "explainer-1", artifactId: "video-1" },
+    ]);
+
+    expect(saveSession.mock.calls.at(-1)![1].forwarded).toEqual(
+      edit.quality.forwarded,
+    );
+
+    expect(deliveredNames(delivered)).toEqual(["edit-project.zip"]);
+  });
+
+  it("delivers what it forwarded when an edit that asked for no video stops without finishing", async () => {
+    stubVid(stubStudio());
+
+    const { task } = fakeTask();
+    const { agent } = forwardingAgent();
+
+    const director = directorModel([
+      briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),
+      ...forwardExplainer(),
+      ...Array.from({ length: MAX_DIRECTOR_NUDGES + 1 }, () =>
+        textStep("I think that's everything."),
+      ),
+    ]);
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }, agent),
+    );
+
+    expect(edit.quality.forwarded).toHaveLength(1);
+  });
+
+  it("records a forward that the SDK's own forward_artifact tool delivers on the relay", async () => {
+    const studio = stubStudio();
+    const network = new MemoryRelay();
+    let forwarded: ForwardedArtifact | undefined;
+    let edit: StudioEdit | undefined;
+
+    stubVid(studio);
+
+    const forwardExplainerFile = (options: LanguageModelV4CallOptions) => {
+      const ran = JSON.parse(runSkillText(options).split("\n")[0]!);
+
+      const file = ran.artifacts.find(
+        ({ name }: { name: string }) => name === "explainer.mp4",
+      );
+
+      forwarded = { taskId: ran.taskId, artifactId: file.id };
+
+      return toolCallStep("forwardArtifact", forwarded);
+    };
+
+    const steps = [
+      () => briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),
+      () =>
+        toolCallStep("runSkill", {
+          skill: EXPLAINER_SKILL,
+          task: "Explain gravity",
+        }),
+      forwardExplainerFile,
+      () => finish(),
+    ];
+
+    const director = new MockLanguageModelV4({
+      modelId: DEFAULT_MODEL,
+      doGenerate: async (options) =>
+        steps[director.doGenerateCalls.length - 1]!(options),
+    });
+
+    const explainer = defineSkill({
+      name: EXPLAINER_SKILL,
+      description: "Makes an explainer video",
+      runsAs: ["oneOff"],
+      perform: async (task) => {
+        await task.deliver(
+          artifact("mp4", { name: "explainer.mp4", mimeType: "video/mp4" }),
+        );
+
+        return "Made an explainer";
+      },
+    });
+
+    const makeVideo = defineSkill({
+      name: MAKE_SKILL,
+      description: "Makes a video",
+      default: true,
+      perform: async (task, { agent }) => {
+        edit = await StudioServices.editVideo(
+          source(),
+          INPUT,
+          studioContext(task, { script: director }, agent),
+        );
+
+        return "Edited";
+      },
+    });
+
+    const video = await create({
+      name: "video",
+      network,
+      skills: [makeVideo, explainer],
+    });
+
+    const requester = await create({ name: "requester", network });
+    const agents = [await video.connect(), await requester.connect()];
+
+    onTestFinished(async () => {
+      await Promise.all(agents.map((agent) => agent.close()));
+    });
+
+    const task = await agents[1]!.propose("video", "Explain gravity");
+    const results = await task.result();
+
+    expect(director.doGenerateCalls).toHaveLength(steps.length);
+    expect(edit?.quality.forwarded).toEqual([forwarded]);
+
+    expect(results.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["explainer.mp4", "edit-project.zip"]),
+    );
+  });
+
+  it("counts nothing as delivered when a forward is refused", async () => {
+    stubVid(stubStudio());
+
+    const { task } = fakeTask();
+
+    const { agent } = forwardingAgent(
+      'Error: Task "explainer-1" returned no artifact "video-1" while you worked on the current task',
+    );
+
+    const director = directorModel([
+      briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),
+      ...forwardExplainer(),
+      finish(),
+      ...Array.from({ length: MAX_DIRECTOR_NUDGES + 1 }, () =>
+        textStep("I think that's everything."),
+      ),
+    ]);
+
+    await expect(
+      StudioServices.editVideo(
+        source(),
+        INPUT,
+        studioContext(task, { script: director }, agent),
+      ),
+    ).rejects.toThrow("The edit has nothing to deliver");
+
+    expect(promptText(director.doGenerateCalls[4]!)).toContain(
+      `Nothing is in ${OUTPUTS_DIR}/ yet`,
+    );
+  });
+
+  it("delivers the video a skill it ran made in place of a blank canvas it put no shot on", async () => {
+    const studio = stubStudio();
+    const { task, delivered } = fakeTask();
+    const { agent } = forwardingAgent();
+    const reviewer = reviewerModel();
+
+    stubVid(studio);
+    stubCanvas(studio);
+
+    const director = directorModel([
+      briefStep(),
+      ...forwardExplainer(),
+      finish(),
+    ]);
+
+    const edit = await StudioServices.editVideo(
+      canvas(),
+      INPUT,
+      studioContext(task, { script: director, review: reviewer }, agent),
+    );
+
+    expect(director.doGenerateCalls).toHaveLength(4);
+    expect(reviewer.doGenerateCalls).toHaveLength(0);
+    expect(edit.quality.gate).toBeUndefined();
+
+    expect(
+      studio.commands.filter((command) => /vid (assemble|gate)/.test(command)),
+    ).toEqual([]);
+
+    expect(deliveredNames(delivered)).toEqual(["edit-project.zip"]);
+  });
+
+  it.each([
+    { made: "on footage", from: source, steps: [] },
+    {
+      made: "on a canvas with a shot",
+      from: canvas,
+      steps: [bash("vid new stone-age --start 0 --end 4")],
+    },
+  ])(
+    "still assembles and judges an edit made $made beside a file it forwarded",
+    async ({ from, steps }) => {
+      const studio = stubStudio();
+      const { task, delivered } = fakeTask();
+      const { agent } = forwardingAgent();
+
+      stubVid(studio);
+      stubCanvas(studio);
+
+      const director = directorModel([
+        briefStep(),
+        ...forwardExplainer(),
+        ...steps,
+        finish(),
+      ]);
+
+      await StudioServices.editVideo(
+        from(),
+        INPUT,
+        studioContext(task, { script: director }, agent),
+      );
+
+      expect(studio.commands).toEqual(
+        expect.arrayContaining(["vid assemble", "vid gate"]),
+      );
+
+      expect(deliveredNames(delivered)).toEqual([
+        "edited.mp4",
+        "edit-project.zip",
+      ]);
+    },
+  );
 
   it("delivers the video without its project when the project can't be packed", async () => {
     const studio = stubStudio();

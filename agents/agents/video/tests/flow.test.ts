@@ -7,7 +7,6 @@ import {
   attachment,
   create,
   MemoryRelay,
-  MessagesNotAcceptedError,
   TaskRejectedError,
   TimeoutError,
   type Agent,
@@ -117,6 +116,7 @@ let scriptModel: MockLanguageModelV4;
 let animationModel: MockLanguageModelV4;
 let reviewModel: MockLanguageModelV4;
 let chosenModels: SupportedModel[];
+let respondingModels: SupportedModel[];
 let video: Agent;
 let requester: Agent;
 let chargedCents: number;
@@ -260,6 +260,8 @@ beforeEach(async () => {
     };
   });
 
+  respondingModels = chosenModels.splice(0);
+
   const videoHandle = await create({
     name: AGENT_NAME,
     network,
@@ -367,10 +369,20 @@ describe("proposals", () => {
 });
 
 describe("messages", () => {
-  it("refuses a message that isn't a change to a running edit", async () => {
-    await expect(requester.send(AGENT_NAME, "Hi there")).rejects.toThrow(
-      MessagesNotAcceptedError,
+  it("answers a message that isn't about a task with the cheapest model", async () => {
+    mockSteps(scriptModel, [
+      textStep("I make narrated explainers, and make or edit other videos."),
+    ]);
+
+    const reply = await requester.send(AGENT_NAME, "What can you do?");
+    const prompt = JSON.stringify(calls(scriptModel)[0]?.prompt);
+
+    expect(reply.text).toBe(
+      "I make narrated explainers, and make or edit other videos.",
     );
+
+    expect(respondingModels).toEqual(["gpt-6-luna"]);
+    expect(prompt).toContain("What can you do?");
   });
 });
 
@@ -536,6 +548,35 @@ describe("explainer-video", () => {
 
     expect(sandbox.close).toHaveBeenCalledTimes(1);
     expect(chargedCents).toBeGreaterThan(0);
+  });
+
+  it("fills the output a requester asks for from the explainer's timed script", async () => {
+    stubCartesia();
+    stubSandbox(heardNarration(PYTHAGORAS_SCRIPT));
+    mockSteps(animationModel, workingAnimation());
+
+    mockSteps(scriptModel, [
+      scriptStep(PYTHAGORAS_SCRIPT),
+      textStep(JSON.stringify({ title: PYTHAGORAS_SCRIPT.title })),
+    ]);
+
+    const task = await requester.propose(AGENT_NAME, "Make an explainer", {
+      skill: EXPLAINER_SKILL,
+      input: { topic: "The Pythagorean theorem", style: DEFAULT_STYLE_ID },
+      outputSchema: {
+        type: "object",
+        properties: { title: { type: "string" } },
+        required: ["title"],
+      },
+    });
+
+    await task.result();
+
+    expect(await task.getOutput()).toEqual({ title: PYTHAGORAS_SCRIPT.title });
+
+    expect(JSON.stringify(calls(scriptModel).at(-1)?.prompt)).toContain(
+      "durationSeconds",
+    );
   });
 
   it("shows each phase and each scene working, then settles them to what they did", async () => {
@@ -1178,6 +1219,58 @@ describe("make-video", () => {
       { kind: "canvas", canvas: { durationSeconds: 30, aspect: "16:9" } },
       { kind: "canvas", canvas: { durationSeconds: 45, aspect: "16:9" } },
     ]);
+  });
+
+  it("runs a task that names no skill, taking its instructions from the task's text", async () => {
+    const studio = stubStudioEdit();
+
+    const task = await requester.propose(
+      AGENT_NAME,
+      "Animate our logo spinning",
+      {
+        attachments: [
+          attachment(logo.text, { name: logo.name, mimeType: logo.mimeType }),
+        ],
+      },
+    );
+
+    await task.result();
+
+    const [source, input] = studio.mock.calls[0]!;
+
+    expect(source.footage).toEqual({
+      kind: "canvas",
+      canvas: { durationSeconds: 30, aspect: "16:9" },
+    });
+
+    expect(source.images.map(({ name }) => name)).toEqual(["logo.png"]);
+
+    expect(input).toEqual({
+      instructions: "Animate our logo spinning",
+      checkpoints: "none",
+      model: DEFAULT_MODEL,
+    });
+  });
+
+  it("edits as a follow-up's own text says, rather than the instructions it inherited", async () => {
+    const studio = stubStudioEdit({}, { followUp: true });
+
+    const earlier = await earlierEdit(
+      studio,
+      [EDITED_VIDEO, editProject()],
+      () => proposeEdit({ instructions: "Cut the retakes" }, sourceVideo),
+    );
+
+    await (
+      await requester.propose(AGENT_NAME, "Now add captions", {
+        follows: earlier,
+      })
+    ).result();
+
+    const [source, input] = studio.mock.calls.at(-1)!;
+
+    expect(source.project?.name).toBe("edit-project.zip");
+    expect(input.instructions).toBe("Now add captions");
   });
 
   it("declines an edit project sent without the video it was edited from or a canvas", async () => {

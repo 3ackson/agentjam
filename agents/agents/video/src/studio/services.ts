@@ -13,9 +13,10 @@ import {
   SteeringServices,
   timeIsUp,
   type Change,
+  type ToolOutput,
 } from "@agentjam/lib-harness";
 import type { IncomingTask } from "@agentjam/sdk";
-import { tool } from "ai";
+import { tool, type Tool } from "ai";
 import { posix } from "node:path";
 import { BriefServices } from "../brief/services.js";
 import type { LedgerChanges, LedgerRow } from "../brief/types.js";
@@ -59,6 +60,7 @@ import { ToolboxServices } from "../toolbox/services.js";
 import { StudioCommands } from "./commands.js";
 import {
   CAPTIONS_FILE,
+  FORWARDED_TEXT,
   MAX_ASKS,
   MAX_DIRECTOR_NUDGES,
   MAX_DIRECTOR_STEPS,
@@ -73,6 +75,7 @@ import {
   askInputSchema,
   buildShotsInputSchema,
   finishInputSchema,
+  forwardedArtifactSchema,
   speakInputSchema,
   type AskInput,
   type Base,
@@ -94,6 +97,7 @@ import {
   editBudget,
   elsewhereSeconds,
   emptyStages,
+  finishAnswer,
   footageOf,
   getFootageKind,
   latestOutcomes,
@@ -259,6 +263,7 @@ class Services {
       reviewed,
       reviews: [],
       asks: [],
+      forwarded: [],
       finish: undefined,
       steering: undefined,
       saving: Promise.resolve(),
@@ -459,6 +464,7 @@ class Services {
       reviewed: saved.reviewed ?? undefined,
       reviews: saved.reviews,
       asks: saved.asks,
+      forwarded: saved.forwarded,
       finish: undefined,
       steering: undefined,
       saving: Promise.resolve(),
@@ -551,18 +557,24 @@ class Services {
         noted(timeIsUp(clock) ? TIME_UP : await this.ask(session, asked)),
     });
 
+    const { forwardArtifact, ...toolbox } = ToolboxServices.tools({
+      workspace,
+      signal: context.task.signal,
+      clock,
+      steps,
+      skills,
+      read,
+      scope: undefined,
+      closingTool: "finish",
+      requester: { agent: context.agent, task: context.task },
+    });
+
     return {
       ...(MAX_ASKS[input.checkpoints] > 0 ? { ask } : {}),
-      ...ToolboxServices.tools({
-        workspace,
-        signal: context.task.signal,
-        clock,
-        steps,
-        skills,
-        read,
-        scope: undefined,
-        closingTool: "finish",
-      }),
+      ...toolbox,
+      ...(forwardArtifact
+        ? { forwardArtifact: this.recordingForwards(session, forwardArtifact) }
+        : {}),
       buildShots: tool({
         description:
           "Hands shots to builders, who each write one shot's page, look at its frames and render it. The " +
@@ -587,12 +599,36 @@ class Services {
           "Finishes the edit: assembles the video from the base and every shot's render, measures it, and has " +
           "a reviewer who sees only the video judge it against each direction. What is found wrong comes back " +
           "to you to fix; otherwise the video is delivered. When brief.json's wantsVideo is false, it delivers " +
-          "only the files in the outputs directory and the captions, without assembling a video.",
+          "only the files in the outputs directory and the captions, beside any file you forwarded, without " +
+          "assembling a video.",
         inputSchema: finishInputSchema,
         execute: async (finishing) =>
           noted(await this.finish(session, finishing, false)),
       }),
     };
+  }
+
+  private recordingForwards(
+    session: Session,
+    forwardArtifact: Tool<unknown, ToolOutput>,
+  ): Tool<unknown, ToolOutput> {
+    const { execute } = forwardArtifact;
+
+    if (execute === undefined) return forwardArtifact;
+
+    const recording: typeof execute = async (input, options) => {
+      const output = (await execute(input, options)) as ToolOutput;
+
+      // WARNING: the SDK resolves a refused forward with its reason as text, so only its success text
+      // means the requester got the file.
+      if (output.message.startsWith(FORWARDED_TEXT)) {
+        session.forwarded.push(forwardedArtifactSchema.parse(input));
+      }
+
+      return output;
+    };
+
+    return { ...forwardArtifact, execute: recording };
   }
 
   private async buildShots(session: Session, orders: ShotOrder[]) {
@@ -680,15 +716,19 @@ class Services {
 
   private async finish(
     session: Session,
-    { summary, unmet }: FinishInput,
+    finishing: FinishInput,
     outOfSteps: boolean,
   ) {
+    const { summary, unmet } = finishing;
+    const { models, task } = session.context;
+
     const gate = {
       refusals: session.refusals,
       maxRefusals: MAX_FINISH_REFUSALS,
     };
 
-    const wantsVideo = () => session.ledger.wantsVideo;
+    const assembled =
+      session.ledger.wantsVideo && !(await this.isVideoForwarded(session));
 
     let measured: Gate | undefined;
 
@@ -699,7 +739,7 @@ class Services {
       [
         {
           run: (forced) => this.assembleVideo(session, forced),
-          appliesTo: wantsVideo,
+          appliesTo: () => assembled,
         },
         {
           run: async () => {
@@ -707,16 +747,22 @@ class Services {
 
             return this.measurementProblems(measured);
           },
-          appliesTo: wantsVideo,
+          appliesTo: () => assembled,
         },
         {
           run: () => this.reviewVideo(session, measured),
-          appliesTo: wantsVideo,
+          appliesTo: () => assembled,
         },
         {
           run: (forced) => this.findDeliverable(session, forced),
-          appliesTo: () => !wantsVideo(),
+          appliesTo: () => !session.ledger.wantsVideo,
         },
+        FinishServices.outputCheck({
+          task,
+          model: models.script,
+          clock: session.clock,
+          answer: finishAnswer(finishing),
+        }),
       ],
     );
 
@@ -729,9 +775,21 @@ class Services {
       unmet,
       gate: measured,
       forced: outcome.forced,
+      assembled,
     };
 
     return "The edit is finished and is being delivered.";
+  }
+
+  private async isVideoForwarded({ ledger, forwarded, workspace }: Session) {
+    if (!ledger.wantsVideo || forwarded.length === 0) return false;
+
+    const [base, hasShots] = await Promise.all([
+      StudioCommands.base(workspace),
+      StudioCommands.hasShots(workspace),
+    ]);
+
+    return base.canvas && !hasShots;
   }
 
   private async assembleVideo(session: Session, forced: boolean) {
@@ -800,23 +858,29 @@ class Services {
     return this.refusal(failing, round?.craft ?? []);
   }
 
-  private async findDeliverable({ workspace }: Session, forced: boolean) {
+  private async findDeliverable(
+    { workspace, forwarded }: Session,
+    forced: boolean,
+  ) {
     const [outputs, captioned] = await Promise.all([
       StudioCommands.listOutputs(workspace),
       StudioCommands.exists(workspace, CAPTIONS_FILE),
     ]);
 
-    if (outputs.length > 0 || captioned) return undefined;
+    if (outputs.length > 0 || captioned || forwarded.length > 0) {
+      return undefined;
+    }
 
     if (forced) {
       throw new Error(
-        "The edit has nothing to deliver: the requester asked for files rather than a video, and none were written",
+        "The edit has nothing to deliver: the requester asked for files rather than a video, and none were written or forwarded",
       );
     }
 
     return (
       `Nothing is in ${OUTPUTS_DIR}/ yet, so there is nothing to deliver. The requester asked for files rather ` +
-      `than a video: write each one to ${OUTPUTS_DIR}/, or write captions with vid captions, then call finish again.`
+      `than a video: write each one to ${OUTPUTS_DIR}/, write captions with vid captions, or forward a file a ` +
+      "skill you ran returned, then call finish again."
     );
   }
 
@@ -997,14 +1061,14 @@ class Services {
 
     const [base, { clips }] = await Promise.all([
       StudioCommands.base(workspace),
-      ledger.wantsVideo ? StudioCommands.assembly(workspace) : { clips: [] },
+      finish.assembled ? StudioCommands.assembly(workspace) : { clips: [] },
     ]);
 
     // WARNING: the outputs go out first, the video or its clips next and the project last, since a recap lists
     // the newest artifacts first and a follow-up's recap leaves out those past the platform's limit on files.
     await SandboxServices.deliverOutputs(workspace, context.task);
 
-    if (ledger.wantsVideo)
+    if (finish.assembled)
       await StudioCommands.deliverVideos(workspace, clips, context.task);
 
     const project = await StudioCommands.deliverProject(
@@ -1047,6 +1111,7 @@ class Services {
           text: change.text,
           applied: isApplied(change),
         })),
+        forwarded: session.forwarded,
         shots: session.outcomes,
         clips,
         gate: finish.gate,
@@ -1332,7 +1397,7 @@ class Services {
     return renderer.render();
   }
 
-  private instructions({ skills, clock, input }: Session) {
+  private instructions({ skills, clock, input, context }: Session) {
     const renderer = new MarkdownPromptRenderer();
     const target = Math.round(clock.targetMs / 60_000);
     const ceiling = Math.round(clock.ceilingMs / 60_000);
@@ -1559,6 +1624,27 @@ class Services {
             );
         });
       }
+
+      taskSection.subsection("Acting For The Requester", (subsection) => {
+        subsection.text(
+          "runSkill runs another of this agent's skills, such as explainer-video, as a separate task, and returns " +
+            "that task's text and its files. Its files reach only you until forwardArtifact delivers one to the " +
+            "requester as one of this task's results, so forward a file they should get rather than remaking it.",
+        );
+
+        subsection.text(
+          "A forwarded file counts as delivered. finish accepts it when brief.json's wantsVideo is false, and on " +
+            "a blank canvas you make no shot on, a forwarded video is the video, which finish delivers without " +
+            "assembling or judging the canvas.",
+        );
+
+        if (context.task.outputSchema !== undefined) {
+          subsection.text(
+            "The requester asked for output in a set shape, which is filled from what you hand in, so finish's " +
+              "summary must hold every value that output needs.",
+          );
+        }
+      });
 
       taskSection
         .subsection("Time", (subsection) => {

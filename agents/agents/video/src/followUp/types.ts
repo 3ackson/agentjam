@@ -19,7 +19,10 @@ export const editInputSchema = z.object({
     .trim()
     .min(1)
     .max(MAX_EDIT_INSTRUCTIONS_CHARS)
-    .describe("What to change"),
+    .optional()
+    .describe(
+      "What to make or change. Defaults to the task's text, which a follow-up's text replaces",
+    ),
   checkpoints: z
     .enum(CHECKPOINT_LEVELS)
     .default("none")
@@ -49,7 +52,9 @@ export const editInputSchema = z.object({
   ...modelChoiceSchema.shape,
 });
 
-export type EditInput = z.infer<typeof editInputSchema>;
+export type ProposedEdit = z.infer<typeof editInputSchema>;
+
+export type EditInput = ProposedEdit & { instructions: string };
 
 /** A project an edit changes, and the files new to it, which are all an edit of it reads. */
 export interface EarlierProject {

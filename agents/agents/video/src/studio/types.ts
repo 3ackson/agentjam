@@ -215,7 +215,17 @@ export interface Finish {
   unmet: FinishInput["unmet"];
   gate: Gate | undefined;
   forced: boolean;
+  /** Whether the edit delivers a video it assembled, rather than none or one a subtask made. */
+  assembled: boolean;
 }
+
+/** A file a task `runSkill` started returned, which `forwardArtifact` delivered to the requester. */
+export const forwardedArtifactSchema = z.object({
+  taskId: z.string(),
+  artifactId: z.string(),
+});
+
+export type ForwardedArtifact = z.infer<typeof forwardedArtifactSchema>;
 
 /** One blind review of the finished video: the rows it judged, the ones it failed, and what else it saw. */
 const reviewRoundSchema = z.object({
@@ -263,6 +273,7 @@ export const savedSessionSchema = z.object({
   reviewed: assemblySchema.nullable(),
   reviews: z.array(reviewRoundSchema),
   asks: z.array(askRecordSchema),
+  forwarded: z.array(forwardedArtifactSchema).default([]),
   elapsedMs: z.number().nonnegative(),
   spentCents: z.number().nonnegative(),
   sandboxSeconds: z.number().nonnegative(),
@@ -297,6 +308,7 @@ export interface Session {
   reviewed: Assembly | undefined;
   reviews: ReviewRound[];
   asks: AskRecord[];
+  forwarded: ForwardedArtifact[];
   finish: Finish | undefined;
   /** The changes the requester steers the edit with, open only while the director works and delivers. */
   steering: Steering | undefined;
@@ -351,6 +363,7 @@ export interface StudioReport {
   asks: AskRecord[];
   /** Every change the requester steered the edit with, oldest first, and whether the edit made it. */
   changes: { text: string; applied: boolean }[];
+  forwarded: ForwardedArtifact[];
   shots: ShotOutcome[];
   /** The clips delivered in place of the edited video, empty when the edit is one video. */
   clips: Clip[];

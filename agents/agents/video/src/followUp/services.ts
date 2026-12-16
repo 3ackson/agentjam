@@ -22,7 +22,12 @@ import {
 } from "../editing/utils.js";
 import { PROJECT_FILE } from "../production/constants.js";
 import { EDIT_PROJECT_FILE, EDITED_FILE } from "../studio/constants.js";
-import type { EarlierProject, EditInput, EditRequest } from "./types.js";
+import type {
+  EarlierProject,
+  EditInput,
+  EditRequest,
+  ProposedEdit,
+} from "./types.js";
 
 class Services {
   /**
@@ -37,7 +42,7 @@ class Services {
     input,
     attachments,
     previous,
-  }: Proposal<EditInput>) {
+  }: Proposal<ProposedEdit>) {
     const attached = editableFile(attachments);
 
     const delivered = editableFile(
@@ -70,6 +75,26 @@ class Services {
     );
   }
 
+  public editInput({
+    input,
+    text,
+    previous,
+  }: IncomingTask<ProposedEdit>): EditInput {
+    const { instructions } = input;
+
+    // WARNING: a follow-up of the same skill inherits the earlier task's input, so instructions equal to
+    // the earlier task's were inherited, and the follow-up's own text says what to change now.
+    const isInherited =
+      instructions !== undefined &&
+      instructions === previous?.input?.instructions;
+
+    return {
+      ...input,
+      instructions:
+        instructions === undefined || isInherited ? text : instructions,
+    };
+  }
+
   /**
    * Works out what an edit task edits. A project file attached to the task wins, then a video, unless
    * the task sets a canvas, which the edit is built over instead. A task that follows up on nothing
@@ -86,7 +111,7 @@ class Services {
    * @return The project, video or canvas to edit, or undefined when there's nothing to edit.
    */
   public async editRequest(
-    task: IncomingTask<EditInput>,
+    task: IncomingTask<ProposedEdit>,
     agent: Agent,
   ): Promise<EditRequest | undefined> {
     const { attachments, previous, input } = task;

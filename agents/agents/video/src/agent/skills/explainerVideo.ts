@@ -120,13 +120,12 @@ export const explainerVideo = defineSkill({
   price: EXPLAINER_PRICE,
   perform: async (task, { modelsFor }) => {
     const { checkpoints, model, ...brief } = task.input;
+    const models = modelsFor(model);
 
     return explainerOutput(
-      await ExplainerServices.produce(brief, {
-        models: modelsFor(model),
-        task,
-        checkpoints,
-      }),
+      await ExplainerServices.produce(brief, { models, task, checkpoints }),
+      task,
+      models.script,
     );
   },
 });

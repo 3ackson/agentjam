@@ -1,4 +1,4 @@
-import type { Attachment, IncomingTask } from "@agentjam/sdk";
+import type { Agent, Attachment, IncomingTask } from "@agentjam/sdk";
 import { z } from "zod";
 import type { VideoModels } from "../explainer/types.js";
 import { STYLE_IDS } from "../style/constants.js";
@@ -33,6 +33,8 @@ export type SourceFootage =
 export interface EditContext {
   models: VideoModels;
   task: IncomingTask;
+  /** The agent running the task, which the director runs the agent's other skills and opens schedules through. */
+  agent: Agent;
 }
 
 /** What a studio edit works from: its footage, and what the requester attached with it. */

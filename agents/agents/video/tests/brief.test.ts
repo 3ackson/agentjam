@@ -30,6 +30,7 @@ import {
 } from "../src/brief/utils.js";
 import type { EditContext } from "../src/editing/types.js";
 import { textStep } from "./fakes.js";
+import { fakeAgent } from "./studioFakes.js";
 
 const SPOKEN =
   "most editors are stuck in the stone age so we built something new it handles captions b-roll and color " +
@@ -153,6 +154,7 @@ const context = (
   return {
     models: { script: model, animation: model, review: model, objectOutput },
     task,
+    agent: fakeAgent(),
   };
 };
 

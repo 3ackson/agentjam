@@ -47,6 +47,8 @@ export const ASK_FILE_TYPES: Record<string, string> = {
 
 export const MESSAGE_ROLES = ["system", "user", "assistant", "tool"];
 
+export const FORWARDED_TEXT = "Forwarded artifact";
+
 export const INGEST_TIMEOUT_MS = 15 * 60_000;
 export const UNPACK_TIMEOUT_MS = 20 * 60_000;
 export const PACK_TIMEOUT_MS = 5 * 60_000;
@@ -76,6 +78,7 @@ export const EDIT_PROJECT_FILE = "edit-project.zip";
 export const EDITED_FILE = "edited.mp4";
 export const MEDIA_DIR = "media";
 export const REFERENCE_DIR = "reference";
+export const SHOTS_DIR = "shots";
 export const VOICE_DIR = `${MEDIA_DIR}/voice`;
 export const VOICE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 

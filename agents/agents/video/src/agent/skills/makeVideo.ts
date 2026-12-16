@@ -110,6 +110,10 @@ const description = () => {
 export const makeVideo = defineSkill({
   name: MAKE_SKILL,
   description: description(),
+  summary:
+    "Say what video to make or how to change one, attaching a video to edit, an explainer's project.json, " +
+    "images and documents, or nothing to make one from nothing",
+  default: true,
   input: editInputSchema,
   runsAs: ["oneOff"],
   resumable: true,
@@ -120,9 +124,9 @@ export const makeVideo = defineSkill({
     return problem === undefined ? accept() : reject(problem);
   },
   perform: async (task, { agent, modelsFor }) => {
-    const { input } = task;
+    const input = FollowUpServices.editInput(task);
     const request = await FollowUpServices.editRequest(task, agent);
-    const context = { models: modelsFor(input.model), task };
+    const context = { models: modelsFor(input.model), task, agent };
 
     // INVARIANT: `editRequest` builds a task that follows up on nothing over a canvas when it has no
     // project or video, so only a follow-up can have nothing to edit.
@@ -137,6 +141,8 @@ export const makeVideo = defineSkill({
       case "project":
         return explainerOutput(
           await EditingServices.editProject(request.file, input, context),
+          task,
+          context.models.script,
         );
 
       case "studio":

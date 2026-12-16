@@ -32,6 +32,7 @@ import type {
   Assembly,
   Base,
   Clip,
+  FinishInput,
   Gate,
   SavedSession,
   Session,
@@ -77,6 +78,7 @@ export const savedSession = (session: Session): SavedSession => ({
   reviewed: session.reviewed ?? null,
   reviews: session.reviews,
   asks: session.asks,
+  forwarded: session.forwarded,
   elapsedMs: Math.max(0, elapsedMs(session.clock)),
   spentCents: session.clock.spentCents,
   sandboxSeconds: SandboxServices.runtimeSeconds(session.workspace),
@@ -237,3 +239,9 @@ export const latestOutcomes = (
   ...earlier.filter(({ id }) => !built.some((outcome) => outcome.id === id)),
   ...built,
 ];
+
+export const finishAnswer = ({ summary, unmet }: FinishInput) =>
+  [
+    summary,
+    ...unmet.map(({ id, reason }) => `Direction ${id} isn't met: ${reason}`),
+  ].join("\n");
