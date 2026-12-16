@@ -919,6 +919,18 @@ describe("network tools", () => {
     }
   });
 
+  it("delegate_task runs the open skill when no skill is named, including after a named skill refuses under its own rules", async () => {
+    const alice = await launch({ name: "alice", network: new MemoryRelay() });
+    const { description } = textTool(alice, "delegate_task");
+
+    expect(description).toContain(
+      "Omit skill to run the agent's open skill, which runs tasks that name none",
+    );
+    expect(description).toContain(
+      "delegate again without naming a skill, so the agent's open skill takes the request",
+    );
+  });
+
   it("get_agent lists each skill's input schema", async () => {
     const relay = new MemoryRelay();
     await launch({

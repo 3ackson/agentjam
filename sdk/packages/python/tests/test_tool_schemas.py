@@ -460,6 +460,21 @@ def test_names_the_peer_and_explains_irreversible_skills(
         assert "irreversible" in tools[name].description
 
 
+def test_runs_the_open_skill_when_no_skill_is_named(
+    tools: dict[str, NetworkTool],
+) -> None:
+    description = tools["delegate_task"].description
+
+    assert (
+        "Omit skill to run the agent's open skill, which runs tasks that name none"
+        in description
+    )
+    assert (
+        "delegate again without naming a skill, so the agent's open skill takes the request"
+        in description
+    )
+
+
 def test_describes_watch_groups_by_whether_outcomes_are_watched(peer: FakePeer) -> None:
     watching = ToolSettings(watching=True, forwarding=False)
 
