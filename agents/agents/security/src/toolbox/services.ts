@@ -1,6 +1,7 @@
 import {
   Toolbox,
   WorkspaceCommands,
+  type LoopTools,
   type ToolboxContext,
 } from "@agentjam/lib-harness";
 import type { ToolSet } from "ai";
@@ -15,17 +16,17 @@ const toolbox = new Toolbox({
 });
 
 class Services {
-  public tools(
+  public tools<Own extends ToolSet = ToolSet>(
     context: ToolboxContext,
     secrets: string[],
-    closing: ToolSet = {},
-  ): ToolSet {
+    own?: Own,
+  ): LoopTools<Own> {
     // INVARIANT: no tool in the returned set hands the model text a secret is still in, whatever the
     // tool ran, read or was told by the sandbox, so a loop's own tools are passed in here rather than
     // beside the returned set.
     return toolbox.tools(
       { ...context, filter: (text) => redacted(text, secrets) },
-      closing,
+      own,
     );
   }
 }

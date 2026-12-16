@@ -1,7 +1,7 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { RequesterServices, type RequesterTools } from "@agentjam/lib-harness";
-import type { Agent, IncomingTask } from "@agentjam/sdk";
-import { tool, type Tool, type ToolExecutionOptions } from "ai";
+import type { RequesterGuard } from "@agentjam/lib-harness";
+import type { IncomingTask } from "@agentjam/sdk";
+import { tool, type Tool } from "ai";
 import { z } from "zod";
 import {
   ASK_TIMEOUT_MS,
@@ -9,9 +9,9 @@ import {
   MAX_QUESTIONS_PER_TASK,
 } from "../../clarify/constants.js";
 import { ClarifyServices } from "../../clarify/services.js";
-import { SENDING_SCHEDULE_REFUSAL } from "../constants.js";
+import { SENDING_REFUSAL } from "../constants.js";
 import type { RequesterToolName } from "../types.js";
-import { answering, isSendingSchedule, subtaskSkills } from "../utils.js";
+import { answering, isSendingRequest } from "../utils.js";
 
 export const questionTools = (
   task: IncomingTask,
@@ -40,29 +40,14 @@ export const questionTools = (
   };
 };
 
-export const openSkillTools = (
-  agent: Agent,
-  task: IncomingTask,
-  canSend: boolean,
-): RequesterTools => {
-  const tools = RequesterServices.tools({
-    agent,
-    task,
-    runnableSkills: subtaskSkills(agent.card.skills),
-  });
+export const constructSendingGuard =
+  (canSend: boolean): RequesterGuard =>
+  async (work, call) => {
+    // INVARIANT: a loop that can't send starts no work that sends, whether a schedule, a skill or another
+    // agent's task, so neither delegating nor scheduling can turn sending on.
+    if (!canSend && call !== undefined && isSendingRequest(call.input)) {
+      return { message: `Refused: ${SENDING_REFUSAL}`, images: [] };
+    }
 
-  const { scheduleForRequester } = tools;
-
-  if (scheduleForRequester === undefined || canSend) return tools;
-
-  // INVARIANT: a task that can't send never opens a schedule that sends.
-  const guardedSchedule = {
-    ...scheduleForRequester,
-    execute: (input: unknown, options: ToolExecutionOptions<unknown>) =>
-      isSendingSchedule(input)
-        ? { message: `Refused: ${SENDING_SCHEDULE_REFUSAL}`, images: [] }
-        : scheduleForRequester.execute!(input, options),
+    return work();
   };
-
-  return { ...tools, scheduleForRequester: guardedSchedule };
-};

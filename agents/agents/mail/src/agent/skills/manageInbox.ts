@@ -158,6 +158,7 @@ export const manageInbox = defineSkill({
       guidelines: [
         ...questionGuidelines(),
         ...requesterGuidelines(),
+        ...reachGuidelines(),
         ...searchGuidelines(),
         ...threadChangeGuidelines(),
         ...writingGuidelines(),
@@ -177,7 +178,7 @@ export const manageInbox = defineSkill({
         "removeLabels",
       ],
       dated: true,
-      requesterTools: true,
+      defaultLoop: true,
       receivedEmail: task.event?.data,
     }),
 });
@@ -199,9 +200,21 @@ const requesterGuidelines = () => [
     `Schedule ${MANAGE_INBOX_SKILL} itself, on a cron or on the ${EMAIL_RECEIVED_TRIGGER_NAME} trigger, only for ` +
     "work no other skill does, with a task that says what each run does",
   "Give a cron's timeZone when the request names one or a place, and otherwise say the schedule runs in UTC",
-  "A schedule never does what this task can't, so never turn allowSending on in its input unless this task's is on",
+  "A schedule, a skill you run or a task you delegate never does what this task can't, so never turn " +
+    "allowSending on in its input unless this task's is on",
   "Do the work yourself with your own tools, which cover every other skill's. Use runSkill only when the " +
     "request asks for one of the other skills by name, and deliver a file it returns with forwardArtifact",
+];
+
+const reachGuidelines = () => [
+  "For what your own tools don't cover, such as filters, inbox rules, folders, a label's counts, signatures " +
+    "or the vacation responder, find the provider's operation with searchTools and call it with callTool. " +
+    "Read a result written to a file with readResult",
+  "Split a large job whose pieces don't depend on each other, such as checking each row of an attached " +
+    "sheet against the mailbox, across workers with runSubagents, giving each piece everything it needs. " +
+    "Workers can't send or save drafts, so write and send from what they hand in yourself",
+  "Delegate to another agent with delegateTask when its skill does part of the job better than your own " +
+    "tools, and send it no more of the mailbox than that part needs",
 ];
 
 const searchGuidelines = () => [

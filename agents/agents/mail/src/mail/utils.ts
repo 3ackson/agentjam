@@ -1,13 +1,16 @@
 import { auth, gmail, type gmail_v1 } from "@googleapis/gmail";
 import addressparser from "nodemailer/lib/addressparser";
 import MailComposer from "nodemailer/lib/mail-composer";
+import { z } from "zod";
 import { GRAPH_DEFAULT_RETRY_MS } from "./constants.js";
 import type {
   AnsweredEmail,
   ComposedDraft,
   GraphHeader,
   GraphRecipient,
+  MailCatalogEntry,
   MailDraft,
+  MailEntryDefinition,
 } from "./types.js";
 
 export const createGmailClient = (accessToken: string, rootUrl?: string) => {
@@ -138,3 +141,13 @@ export const retryDelayMs = (retryAfter: string | null | undefined) => {
     ? seconds * 1000
     : GRAPH_DEFAULT_RETRY_MS;
 };
+
+export const defineMailEntry = <Input extends z.ZodObject>({
+  input,
+  execute,
+  ...entry
+}: MailEntryDefinition<Input>): MailCatalogEntry => ({
+  ...entry,
+  inputSchema: z.toJSONSchema(input),
+  execute: (raw) => execute(input.parse(raw)),
+});

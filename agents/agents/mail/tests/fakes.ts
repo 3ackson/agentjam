@@ -250,10 +250,17 @@ interface FakeGmailLabelChanges {
 }
 
 interface FakeGmailRequestBody extends FakeGmailLabelChanges {
+  [field: string]: unknown;
   id?: string;
   ids?: string[];
   name?: string;
   message?: FakeGmailDraftMessage;
+}
+
+interface FakeGmailFilter {
+  id: string;
+  criteria: Record<string, unknown>;
+  action: FakeGmailLabelChanges;
 }
 
 interface DeliveryOptions {
@@ -314,6 +321,8 @@ export class FakeGmailServer {
   public drafts: { id: string; message: FakeGmailMessage }[] = [];
   /** The messages sent from drafts, oldest first. */
   public sent: FakeGmailMessage[] = [];
+  public filters: FakeGmailFilter[] = [];
+  public vacation: Record<string, unknown> = { enableAutoReply: false };
   public requests: FakeGmailRequest[] = [];
   public rootUrl = "";
   private history: FakeHistoryRecord[] = [];
@@ -348,6 +357,8 @@ export class FakeGmailServer {
     this.labels = [...SYSTEM_LABELS];
     this.drafts = [];
     this.sent = [];
+    this.filters = [];
+    this.vacation = { enableAutoReply: false };
     this.requests = [];
     this.history = [];
     this.historyId = 100;
@@ -437,6 +448,10 @@ export class FakeGmailServer {
   ): Response {
     const id = path.split("/")[2] ?? "";
 
+    if (path.startsWith("/settings/")) {
+      return this.routeSettings(method, path, body);
+    }
+
     const template = ["/messages/batchModify", "/drafts/send"].includes(path)
       ? path
       : path.replace(/^(\/\w+\/)[^/]+/, "$1:id");
@@ -447,9 +462,6 @@ export class FakeGmailServer {
           emailAddress: OWN_ADDRESS,
           historyId: this.currentHistoryId,
         });
-
-      case "GET /settings/:id":
-        return Response.json({ sendAs: [{ sendAsEmail: OWN_ADDRESS }] });
 
       case "GET /history":
         return this.listHistory(query);
@@ -490,6 +502,53 @@ export class FakeGmailServer {
       default:
         return gmailError(404, `No route for ${method} ${path}`);
     }
+  }
+
+  private routeSettings(
+    method: string,
+    path: string,
+    body: FakeGmailRequestBody,
+  ): Response {
+    const [setting, id] = path.split("/").slice(2);
+
+    switch (`${method} ${setting}${id === undefined ? "" : "/:id"}`) {
+      case "GET sendAs":
+        return Response.json({ sendAs: [{ sendAsEmail: OWN_ADDRESS }] });
+
+      case "GET filters":
+        return Response.json({ filter: this.filters });
+
+      case "POST filters":
+        return this.createFilter(body);
+
+      case "DELETE filters/:id":
+        this.filters = this.filters.filter((filter) => filter.id !== id);
+
+        return Response.json({});
+
+      case "GET vacation":
+        return Response.json(this.vacation);
+
+      case "PUT vacation":
+        this.vacation = body;
+
+        return Response.json(body);
+
+      default:
+        return gmailError(404, `No route for ${method} ${path}`);
+    }
+  }
+
+  private createFilter({ criteria, action }: FakeGmailRequestBody) {
+    const filter: FakeGmailFilter = {
+      id: `f${this.nextId++}`,
+      criteria: criteria as Record<string, unknown>,
+      action: action as FakeGmailLabelChanges,
+    };
+
+    this.filters.push(filter);
+
+    return Response.json(filter);
   }
 
   private listHistory(query: URLSearchParams) {

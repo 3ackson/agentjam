@@ -1,4 +1,5 @@
 import { errorMessage } from "@agentjam/lib-errors";
+import { McpServices, type CatalogSource } from "@agentjam/lib-harness";
 import {
   AgentDeclinedError,
   defineTrigger,
@@ -18,6 +19,8 @@ import { GitHubCommands, MergeScheduleCommands } from "./commands.js";
 import {
   DEPLOYMENT_POLL_INTERVAL_MS,
   DEPLOYMENT_TIMEOUT_MS,
+  GITHUB_MCP_TOOLS,
+  GITHUB_MCP_URL,
   MAX_CHANGED_FILES,
 } from "./constants.js";
 import {
@@ -33,6 +36,14 @@ class Services {
   private readonly triggers = githubTriggers(githubOAuth, {
     watermarks: WatermarkCommands,
   });
+
+  public constructCatalogSource(): CatalogSource {
+    return McpServices.source({
+      connection: githubOAuth,
+      url: GITHUB_MCP_URL,
+      tools: GITHUB_MCP_TOOLS,
+    });
+  }
 
   public mergedPullRequestTrigger() {
     const trigger = this.triggers.pull_request_merged;

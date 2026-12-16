@@ -48,6 +48,7 @@ import {
   mailboxAddresses,
   messageIdQuery,
 } from "../utils.js";
+import { GmailCatalog } from "./gmailCatalog.js";
 
 const plainTextBody = (
   part: gmail_v1.Schema$MessagePart,
@@ -393,6 +394,10 @@ export class GmailAdapter implements MailAdapter {
     }
   }
 
+  public listCatalogEntries() {
+    return new GmailCatalog(this.client, this).listEntries();
+  }
+
   private async modifyMessages(
     ids: string[],
     { addLabelIds = [], removeLabelIds = [] }: GmailLabelChange,
@@ -592,7 +597,7 @@ export class GmailAdapter implements MailAdapter {
     });
   }
 
-  private async labels() {
+  public async labels() {
     const { data } = await this.client.users.labels.list({ userId: "me" });
 
     return data.labels ?? [];
@@ -604,7 +609,7 @@ export class GmailAdapter implements MailAdapter {
     return labels.filter(({ type }) => type === "user");
   }
 
-  private async labelIdsCreating(labelNames: string[]) {
+  public async labelIdsCreating(labelNames: string[]) {
     const labels = await this.userLabels();
 
     return Promise.all(
@@ -645,7 +650,7 @@ export class GmailAdapter implements MailAdapter {
     );
   }
 
-  private labelId(labels: gmail_v1.Schema$Label[], name: string) {
+  public labelId(labels: gmail_v1.Schema$Label[], name: string) {
     const id = this.findLabelId(labels, name);
 
     if (id === undefined) {

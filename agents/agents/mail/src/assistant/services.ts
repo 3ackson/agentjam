@@ -1,9 +1,11 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { computeUsageCostCents } from "@agentjam/lib-costs";
 import {
   changesNote,
+  DefaultLoopServices,
   DraftServices,
   skillLines,
+  spend,
+  startClock,
   SteeringServices,
   type Change,
   type Steering,
@@ -25,16 +27,31 @@ import { GuideServices } from "../guides/services.js";
 import { createMailAdapter } from "../mail/commands.js";
 import { MAIL_PROVIDER_NAMES } from "../mail/constants.js";
 import {
+  ASSISTANT_BUDGET,
   ASSISTANT_MAX_STEPS,
+  LOOP_EFFECTS,
   MAX_ATTACHMENT_CHARS,
   TOOL_PROGRESS,
+  WORKER_EFFECTS,
+  WORKER_INSTRUCTIONS,
+  WORKER_TOOL_NAMES,
 } from "./constants.js";
 import { autoDraftTools } from "./tools/autoDraft.js";
+import { mailCatalogSource, ResultFiles } from "./tools/catalog.js";
 import { mailTools } from "./tools/mail.js";
 import { reportTools } from "./tools/reports.js";
-import { openSkillTools, questionTools } from "./tools/requester.js";
-import type { AssistantBrief, AssistantLoop } from "./types.js";
-import { isTextFile, withoutToolCalls } from "./utils.js";
+import { constructSendingGuard, questionTools } from "./tools/requester.js";
+import type {
+  AssistantBrief,
+  AssistantLoop,
+  DefaultLoopReach,
+} from "./types.js";
+import {
+  isTextFile,
+  pickTools,
+  subtaskSkills,
+  withoutToolCalls,
+} from "./utils.js";
 
 class Services {
   /**
@@ -66,7 +83,7 @@ class Services {
       guidelines,
       bulkActions = [],
       dated = false,
-      requesterTools = false,
+      defaultLoop = false,
       receivedEmail,
     }: AssistantBrief,
   ): Promise<LabeledContent | undefined> {
@@ -90,9 +107,26 @@ class Services {
     const providerName = MAIL_PROVIDER_NAMES[credentials.option];
     const attachments = await this.attachmentTexts(task.attachments);
 
+    const reach = {
+      clock: startClock(ASSISTANT_BUDGET, model),
+      steps: { used: 0, max: ASSISTANT_MAX_STEPS },
+      results: new ResultFiles(task.id),
+    };
+
     const tools = {
-      ...Object.fromEntries(toolNames.map((name) => [name, allTools[name]])),
-      ...(requesterTools && openSkillTools(agent, task, canSend)),
+      ...pickTools(allTools, toolNames),
+      ...(defaultLoop &&
+        this.reachTools({
+          agent,
+          task,
+          model,
+          adapter,
+          provider: credentials.option,
+          canSend,
+          tools: allTools,
+          toolNames,
+          loop: reach,
+        })),
     };
 
     const systemPromptRenderer = new MarkdownPromptRenderer();
@@ -196,12 +230,12 @@ class Services {
     });
 
     const loop: AssistantLoop = {
+      ...reach,
       model,
       task,
       instructions: systemPromptRenderer.render(),
       tools,
       messages: [{ role: "user", content: promptRenderer.render() }],
-      steps: { used: 0, max: ASSISTANT_MAX_STEPS },
       texts: [],
     };
 
@@ -230,8 +264,61 @@ class Services {
     return undefined;
   }
 
+  private reachTools({
+    agent,
+    task,
+    model,
+    adapter,
+    provider,
+    canSend,
+    tools,
+    toolNames,
+    loop: { clock, steps, results },
+  }: DefaultLoopReach) {
+    const workerTools = pickTools(
+      tools,
+      WORKER_TOOL_NAMES.filter((name) => toolNames.includes(name)),
+    );
+
+    // INVARIANT: a loop that can't send, and every worker, is offered no catalog entry that sends, so its
+    // catalog neither lists nor calls one.
+    const effects = canSend
+      ? [...LOOP_EFFECTS, "sends" as const]
+      : LOOP_EFFECTS;
+
+    return {
+      ...results.tools(),
+      ...DefaultLoopServices.tools({
+        agent,
+        task,
+        model,
+        clock,
+        steps,
+        runnableSkills: subtaskSkills(agent.card.skills),
+        network: true,
+        sources: [mailCatalogSource(adapter, provider, effects)],
+        spill: results.spill,
+        guard: constructSendingGuard(canSend),
+        subagents: {
+          instructions: WORKER_INSTRUCTIONS,
+          sources: [mailCatalogSource(adapter, provider, WORKER_EFFECTS)],
+          guard: constructSendingGuard(false),
+          tools: () => ({ ...workerTools, ...results.tools() }),
+        },
+      }),
+    };
+  }
+
   private async *answer(loop: AssistantLoop, steering: Steering) {
-    const { model, task, steps } = loop;
+    try {
+      yield* this.answerRounds(loop, steering);
+    } finally {
+      await loop.results.remove();
+    }
+  }
+
+  private async *answerRounds(loop: AssistantLoop, steering: Steering) {
+    const { model, task, steps, clock } = loop;
 
     const steered = () => steering.isPending();
 
@@ -245,7 +332,7 @@ class Services {
         reasoning: "provider-default",
         onStepEnd: (step) => {
           steps.used++;
-          task.incrementCost(computeUsageCostCents(model, step.usage));
+          spend(model, step.usage, task, clock);
         },
         onToolExecutionStart: ({ toolCall }) =>
           this.reportToolCall(task, toolCall, "working"),

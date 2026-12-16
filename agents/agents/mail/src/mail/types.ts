@@ -1,3 +1,4 @@
+import type { CatalogEntry } from "@agentjam/lib-harness";
 import { z } from "zod";
 import type { OUTLOOK_SEARCH_FOLDERS } from "./constants.js";
 
@@ -448,4 +449,26 @@ export interface MailAdapter {
    * @return Resolves once every message is restored.
    */
   restoreMessages(reversals: MailReversal[]): Promise<void>;
+
+  /**
+   * Lists the provider's own operations beyond this interface, such as its filters, folders and settings,
+   * for a loop's catalog to offer. Listing them reads nothing from the mailbox.
+   *
+   * @return Every entry, each saying whether it reads, changes or sends.
+   */
+  listCatalogEntries(): MailCatalogEntry[];
+}
+
+/** What a catalog entry does to the mailbox, where "sends" covers anything that makes the provider send mail. */
+export type MailEffect = "reads" | "changes" | "sends";
+
+export type MailCatalogEntry = CatalogEntry & { effect: MailEffect };
+
+/** A catalog entry as an adapter writes it, whose input the catalog checks against `input` before `execute` runs. */
+export interface MailEntryDefinition<Input extends z.ZodObject> {
+  name: string;
+  summary: string;
+  effect: MailEffect;
+  input: Input;
+  execute: (input: z.infer<Input>) => Promise<unknown>;
 }

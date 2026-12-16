@@ -4,6 +4,7 @@ import { modelChoiceSchema } from "@agentjam/lib-models";
 import {
   AgentDeclinedError,
   reject,
+  type Agent,
   type Proposal,
   type TaskRecap,
 } from "@agentjam/sdk";
@@ -12,6 +13,7 @@ import { z } from "zod";
 import { ApiSchemaServices } from "../../apischemas/services.js";
 import { BlackBoxServices } from "../../blackbox/services.js";
 import { loginSchema, secondLoginSchema } from "../../blackbox/types.js";
+import { githubOAuth } from "../../connections/constants.js";
 import { websitesIn } from "../../scope/utils.js";
 import {
   BLACK_BOX_SKILL_NAME,
@@ -102,6 +104,7 @@ const readWebsite = ({
 const considerSecurityRequest = async (
   model: LanguageModel,
   proposal: Proposal<SecurityRequestInput, unknown>,
+  agent: Agent,
 ) => {
   const { url, named, refusal } = readWebsite(proposal);
 
@@ -124,10 +127,14 @@ const considerSecurityRequest = async (
     }
   }
 
-  return considerTest(model, {
-    ...proposal,
-    input: { ...proposal.input, url, instructions: undefined },
-  });
+  return considerTest(
+    model,
+    {
+      ...proposal,
+      input: { ...proposal.input, url, instructions: undefined },
+    },
+    agent,
+  );
 };
 
 const description = () => {
@@ -158,6 +165,13 @@ const description = () => {
             `API schema, are read as "${BLACK_BOX_SKILL_NAME}" reads them.`,
         );
       })
+      .subsection("Beyond the website", (subsection) => {
+        subsection.text(
+          "From outside its sandbox, it can read the GitHub repositories you connect, such as their code, " +
+            "issues, pull requests, commits and security alerts, ask other agents on the network for help, " +
+            "and split reading work across parallel workers. None of this sends traffic to the website.",
+        );
+      })
       .subsection("Login", (subsection) => {
         subsection.text(
           "Proposals that need a signed-in account are rejected until they include login, so pass a test " +
@@ -186,8 +200,9 @@ export const securityRequest = defineSkill({
   input: securityRequestInputSchema,
   runsAs: ["oneOff"],
   price: SECURITY_REQUEST_PRICE,
-  consider: (proposal, { loginCheckModel }) =>
-    considerSecurityRequest(loginCheckModel, proposal),
+  optionalConnections: [githubOAuth],
+  consider: (proposal, { loginCheckModel, agent }) =>
+    considerSecurityRequest(loginCheckModel, proposal, agent),
   perform: async (task, { modelFor, agent }) => {
     const { login, secondLogin, model } = task.input;
     const { url, refusal } = readWebsite(task);

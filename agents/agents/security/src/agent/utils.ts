@@ -1,4 +1,10 @@
-import { accept, reject, type Proposal, type Verdict } from "@agentjam/sdk";
+import {
+  accept,
+  reject,
+  type Agent,
+  type Proposal,
+  type Verdict,
+} from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
 import { BlackBoxServices } from "../blackbox/services.js";
 import type { TestRequest } from "../blackbox/types.js";
@@ -34,10 +40,17 @@ const considerLogin = async (
 
 export const considerStartedSchedule = (
   url: string,
-  startedBy: string | undefined,
+  { from, startedBy }: Pick<Proposal, "from" | "startedBy">,
+  agent: Agent,
 ): Verdict => {
+  // INVARIANT: no task of this agent starts a test it didn't schedule, since its model chose the website,
+  // so delegating to itself can't carry a test past the origin it was authorized for.
   if (startedBy === undefined) {
-    return accept();
+    return from === agent.name
+      ? reject(
+          "A test can't start another test; delegate it back to your requester instead.",
+        )
+      : accept();
   }
 
   // INVARIANT: a schedule one of this agent's tasks starts stays on the origin that task's sandbox was
@@ -58,6 +71,7 @@ export const considerStartedSchedule = (
 export const considerTest = async (
   model: LanguageModel,
   proposal: Proposal<TestRequest, unknown>,
+  agent: Agent,
 ): Promise<Verdict> => {
   const { url, login, secondLogin } = proposal.input;
 
@@ -71,7 +85,7 @@ export const considerTest = async (
     return reject(refusal);
   }
 
-  const started = considerStartedSchedule(url, proposal.startedBy);
+  const started = considerStartedSchedule(url, proposal, agent);
 
   if (!started.accepted) {
     return started;

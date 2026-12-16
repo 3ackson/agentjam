@@ -56,6 +56,24 @@ export const textResult = (text: string) => ({
   warnings: [],
 });
 
+export const toolCallResult = (
+  toolName: string,
+  input: Record<string, unknown>,
+  usage = USAGE,
+) => ({
+  content: [
+    {
+      type: "tool-call" as const,
+      toolCallId: `${toolName}-call`,
+      toolName,
+      input: JSON.stringify(input),
+    },
+  ],
+  finishReason: { unified: "tool-calls" as const, raw: undefined },
+  usage,
+  warnings: [],
+});
+
 export const pricedResult = (text: string) => ({
   ...textResult(text),
   usage: MOCK_USAGE,

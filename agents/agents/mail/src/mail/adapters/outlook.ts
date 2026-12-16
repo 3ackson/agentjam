@@ -47,6 +47,7 @@ import {
   withAngleBrackets,
 } from "../utils.js";
 import { GraphClient } from "./graphClient.js";
+import { OutlookCatalog } from "./outlookCatalog.js";
 
 const toKql = ({
   text,
@@ -513,6 +514,12 @@ export class OutlookAdapter implements MailAdapter {
         },
       ),
     );
+  }
+
+  public listCatalogEntries() {
+    return new OutlookCatalog(this.client, (threadId, folderId) =>
+      this.moveConversation(threadId, folderId),
+    ).listEntries();
   }
 
   private async createMessage(draft: MailDraft) {

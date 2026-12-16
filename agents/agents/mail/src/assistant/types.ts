@@ -1,11 +1,16 @@
-import type { StepCount } from "@agentjam/lib-harness";
-import type { IncomingTask } from "@agentjam/sdk";
-import type { LanguageModel, ModelMessage, ToolSet } from "ai";
+import type { Clock, StepCount } from "@agentjam/lib-harness";
+import type { Agent, IncomingTask } from "@agentjam/sdk";
+import type { LanguageModel, ModelMessage, Tool, ToolSet } from "ai";
 import { z } from "zod";
 import { BULK_GROUPINGS } from "../bulk/constants.js";
 import type { EmailEventData } from "../events/types.js";
 import { OUTLOOK_SEARCH_FOLDERS } from "../mail/constants.js";
-import type { MailChangeAction } from "../mail/types.js";
+import type {
+  MailAdapter,
+  MailChangeAction,
+  MailProvider,
+} from "../mail/types.js";
+import type { ResultFiles } from "./tools/catalog.js";
 
 export type ThreadToolName =
   | "searchEmails"
@@ -78,10 +83,10 @@ export interface AssistantBrief {
    */
   dated?: boolean;
   /**
-   * Whether the model may act for the task's requester with runSkill, which runs another of the agent's skills
-   * as a subtask, and scheduleForRequester, which opens a schedule the requester holds.
+   * Whether the loop is the agent's default one, which reaches beyond the skill's tools: the provider's other
+   * operations through its catalog, workers that split the request, the requester tools, and other agents.
    */
-  requesterTools?: boolean;
+  defaultLoop?: boolean;
   /** The email whose arrival started the run, which the prompt holds as untrusted data. */
   receivedEmail?: EmailEventData | undefined;
 }
@@ -94,12 +99,15 @@ export interface AssistantLoop {
   tools: ToolSet;
   messages: ModelMessage[];
   steps: StepCount;
+  /** What the loop, its workers and the tasks it delegates have spent, against what they may. */
+  clock: Clock;
+  results: ResultFiles;
   /** The text of each step the loop has taken, across every round. */
   texts: string[];
 }
 
-/** What the model asks scheduleForRequester for, as far as what a schedule may do is checked. */
-export const scheduleRequestSchema = z.object({
+/** What the model asks a schedule, a skill or another agent's task to do, as far as whether it sends is checked. */
+export const subtaskRequestSchema = z.object({
   input: z.unknown().optional(),
 });
 
@@ -119,3 +127,16 @@ export const bulkSearchSchema = z.object({
 export const bulkGroupingSchema = z.enum(BULK_GROUPINGS);
 
 export const planIdSchema = z.string().min(1);
+
+/** What the default loop reaches beyond its skill's tools with, and the skill's tools its workers pick from. */
+export interface DefaultLoopReach {
+  agent: Agent;
+  task: IncomingTask;
+  model: LanguageModel;
+  adapter: MailAdapter;
+  provider: MailProvider;
+  canSend: boolean;
+  tools: Record<AssistantToolName, Tool>;
+  toolNames: AssistantToolName[];
+  loop: Pick<AssistantLoop, "clock" | "steps" | "results">;
+}

@@ -63,6 +63,10 @@ export class GraphClient {
     });
   }
 
+  public async delete(path: string) {
+    await this.request(this.urlOf(path), { method: "DELETE" });
+  }
+
   public async allPages(url: string, query: Record<string, string> = {}) {
     const items: GraphMessage[] = [];
     let next: string | undefined = this.urlOf(url, query);

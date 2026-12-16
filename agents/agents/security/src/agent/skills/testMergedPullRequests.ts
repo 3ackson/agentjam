@@ -74,8 +74,8 @@ export const testMergedPullRequests = defineSkill({
   },
   price: MERGED_PR_PRICE,
   delegates: (proposal) => FixServices.pickDelegates(proposal),
-  consider: (proposal, { loginCheckModel }) =>
-    considerTest(loginCheckModel, proposal),
+  consider: (proposal, { loginCheckModel, agent }) =>
+    considerTest(loginCheckModel, proposal, agent),
   perform: async (task, { modelFor, agent }) => {
     const { input } = task;
     const { url, instructions, login, secondLogin, openPullRequest } = input;

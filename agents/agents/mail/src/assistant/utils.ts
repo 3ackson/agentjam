@@ -3,14 +3,14 @@ import {
   type Attachment,
   type SkillCard,
 } from "@agentjam/sdk";
-import type { TextStreamPart, ToolSet } from "ai";
+import type { TextStreamPart, Tool, ToolSet } from "ai";
 import type { MailProvider, MailSearch } from "../mail/types.js";
 import {
   TEXT_FILE_EXTENSIONS,
   TEXT_MIME_TYPES,
   TOOL_STREAM_PARTS,
 } from "./constants.js";
-import { scheduleRequestSchema, sendingInputSchema } from "./types.js";
+import { sendingInputSchema, subtaskRequestSchema } from "./types.js";
 
 export const answering = async (work: () => Promise<unknown>) => {
   try {
@@ -76,7 +76,7 @@ export const subtaskSkills = (skills: SkillCard[]) =>
     )
     .map(({ name }) => name);
 
-const readScheduleInput = (input: unknown) => {
+const readSubtaskInput = (input: unknown) => {
   if (typeof input !== "string") return input;
 
   try {
@@ -86,11 +86,19 @@ const readScheduleInput = (input: unknown) => {
   }
 };
 
-export const isSendingSchedule = (request: unknown) => {
-  const { input } = scheduleRequestSchema.parse(request);
+export const isSendingRequest = (request: unknown) => {
+  const parsed = subtaskRequestSchema.safeParse(request);
 
-  return sendingInputSchema.safeParse(readScheduleInput(input)).success;
+  return (
+    parsed.success &&
+    sendingInputSchema.safeParse(readSubtaskInput(parsed.data.input)).success
+  );
 };
+
+export const pickTools = <Name extends string>(
+  tools: Record<Name, Tool>,
+  names: Name[],
+): ToolSet => Object.fromEntries(names.map((name) => [name, tools[name]]));
 
 export async function* withoutToolCalls<Tools extends ToolSet>(
   stream: AsyncIterable<TextStreamPart<Tools>>,

@@ -138,7 +138,7 @@ export const blackBoxTest = defineSkill({
       );
     }
 
-    return considerTest(loginCheckModel, proposal);
+    return considerTest(loginCheckModel, proposal, agent);
   },
   perform: async (task, { modelFor, agent }) => {
     const { url, instructions, login, secondLogin, fullCoverage, model } =

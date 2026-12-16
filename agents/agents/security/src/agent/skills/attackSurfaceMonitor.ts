@@ -66,11 +66,11 @@ export const attackSurfaceMonitor = defineSkill({
   input: monitorInputSchema,
   runsAs: ["cron"],
   price: MONITOR_PRICE,
-  consider: ({ input, startedBy }) => {
-    const { refusal } = readTestScope(input.url);
+  consider: (proposal, { agent }) => {
+    const { refusal } = readTestScope(proposal.input.url);
 
     return refusal === undefined
-      ? considerStartedSchedule(input.url, startedBy)
+      ? considerStartedSchedule(proposal.input.url, proposal, agent)
       : reject(refusal);
   },
   perform: async (task) => {

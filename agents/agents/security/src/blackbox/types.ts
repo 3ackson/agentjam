@@ -128,8 +128,8 @@ export interface BlackBoxTestPlan {
   fullCoverage: boolean;
   /** Whether the request named no skill, so its text alone says what to test and how much. */
   open?: boolean;
-  /** Who the director acts for with `runSkill` and `scheduleForRequester`, or undefined for neither. */
-  requester?: Omit<RequesterContext, "task">;
+  /** Who the director acts for beyond its sandbox, with its catalog, workers and requester tools, or undefined for none. */
+  requester?: Pick<RequesterContext, "agent" | "runnableSkills">;
   changes?: MergedChanges;
   deployment?: DeploymentOutcome;
   /** The API's schema the requester attached, whose endpoints `sec map` adds to the map. */

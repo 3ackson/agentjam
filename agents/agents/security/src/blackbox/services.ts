@@ -3,6 +3,7 @@ import { errorMessage } from "@agentjam/lib-errors";
 import {
   clockNote,
   CrewServices,
+  DefaultLoopServices,
   ledgerJson,
   skillLines,
   startClock,
@@ -12,11 +13,13 @@ import {
   type Clock,
   type DirectorSession,
   type Skill,
+  type ToolboxContext,
   type Workspace,
 } from "@agentjam/lib-harness";
 import { TraceServices } from "@agentjam/lib-traces";
 import { artifact, type IncomingTask } from "@agentjam/sdk";
 import { generateText, Output, tool, type LanguageModel } from "ai";
+import { posix } from "node:path";
 import { ApiSchemaServices } from "../apischemas/services.js";
 import { FollowUpServices } from "../followUps/services.js";
 import {
@@ -24,6 +27,7 @@ import {
   MAX_FINISH_REFUSALS,
 } from "../gate/constants.js";
 import { GateServices } from "../gate/services.js";
+import { GitHubServices } from "../github/services.js";
 import type { DeploymentOutcome } from "../github/types.js";
 import { GuideServices } from "../guides/services.js";
 import { RetestServices } from "../retests/services.js";
@@ -36,6 +40,7 @@ import type { ProxyPolicy } from "../scope/types.js";
 import { scopeOf } from "../scope/utils.js";
 import { ToolboxServices } from "../toolbox/services.js";
 import {
+  CATALOG_DIR,
   CLOSING_TOOL,
   FINDINGS_FILE_NAME,
   FULL_TEST_BUDGET,
@@ -44,6 +49,7 @@ import {
   MERGED_CHANGES_BUDGET,
   REPORT_FILE_NAME,
   SARIF_FILE_NAME,
+  WORKER_INSTRUCTIONS,
 } from "./constants.js";
 import {
   finishInputSchema,
@@ -349,7 +355,7 @@ class Services {
               secrets,
             }),
             session,
-            tools: this.tools(run, session, skills, plan.requester),
+            tools: this.tools(model, run, session, skills, plan.requester),
             nudge: this.nudge(),
             maxNudges: MAX_DIRECTOR_NUDGES,
             done: () => run.finished,
@@ -377,12 +383,24 @@ class Services {
   }
 
   private tools(
+    model: LanguageModel,
     run: AssessmentRun,
     session: DirectorSession,
     skills: Skill[],
     requester: BlackBoxTestPlan["requester"],
   ) {
     const { workspace, signal, clock, secrets } = run.gate;
+
+    const toolbox: ToolboxContext = {
+      workspace,
+      signal,
+      clock,
+      steps: session.steps,
+      skills,
+      read: [],
+      scope: undefined,
+      closingTool: CLOSING_TOOL,
+    };
 
     const finish = tool({
       description:
@@ -394,21 +412,57 @@ class Services {
         `${await this.finish(run, false)}\n${clockNote(clock, session.steps)}`,
     });
 
-    return ToolboxServices.tools(
-      {
-        workspace,
-        signal,
-        clock,
-        steps: session.steps,
-        skills,
-        read: [],
-        scope: undefined,
-        closingTool: CLOSING_TOOL,
-        ...(requester && { requester: { ...requester, task: run.task } }),
+    return ToolboxServices.tools(toolbox, secrets, {
+      ...(requester && this.reachTools(model, run, toolbox, requester)),
+      [CLOSING_TOOL]: finish,
+    });
+  }
+
+  private reachTools(
+    model: LanguageModel,
+    { task, gate }: AssessmentRun,
+    toolbox: ToolboxContext,
+    requester: NonNullable<BlackBoxTestPlan["requester"]>,
+  ) {
+    const { workspace, secrets } = gate;
+
+    // INVARIANT: no tool here sends traffic to the website: the catalog and delegation run on the host,
+    // and a worker only reads the sandbox, so the proxy's one origin stays the whole test's reach.
+    return DefaultLoopServices.tools({
+      ...requester,
+      task,
+      model,
+      clock: toolbox.clock,
+      steps: toolbox.steps,
+      closingTool: CLOSING_TOOL,
+      network: true,
+      sources: [GitHubServices.constructCatalogSource()],
+      filter: (text) => redacted(text, secrets),
+      spill: (name, content) =>
+        this.storeSpilledResult(workspace, name, redacted(content, secrets)),
+      subagents: {
+        instructions: WORKER_INSTRUCTIONS,
+        tools: (_piece, loop) => {
+          const { view, readSkill } = ToolboxServices.tools(
+            { ...toolbox, ...loop, read: [] },
+            secrets,
+          );
+
+          return { view, readSkill };
+        },
       },
-      secrets,
-      { [CLOSING_TOOL]: finish },
-    );
+    });
+  }
+
+  private async storeSpilledResult(
+    workspace: Workspace,
+    name: string,
+    content: string,
+  ) {
+    const path = posix.join(CATALOG_DIR, name);
+    await workbench.writeFile(workspace, path, content);
+
+    return path;
   }
 
   private async finish(run: AssessmentRun, outOfSteps: boolean) {
@@ -617,8 +671,23 @@ class Services {
                     `for a schedule. A schedule must stay on ${origin}, and one of any other website is refused`,
                 )
                 .bullet(
-                  "Say in summary.md what you ran or opened. When the request asks only for work that " +
-                    "recurs, test no more than it takes to confirm the website answers",
+                  "searchTools finds what you can read outside the sandbox, such as the requester's GitHub " +
+                    "repositories' code, issues, pull requests, commits and security alerts, and callTool " +
+                    `calls what it found. A result too large to show is written to the project under ${CATALOG_DIR}/`,
+                )
+                .bullet(
+                  "runSubagents splits reading work, such as checking each finding of a report against a " +
+                    "repository's code, across workers that share your clock. Workers can't use the sandbox " +
+                    "or reach the website",
+                )
+                .bullet(
+                  "findAgents, getAgent, sendMessage and delegateTask ask other agents on the network for " +
+                    "help, such as research. Never ask one to test, scan or send any traffic to a website, " +
+                    "since only this sandbox is authorized to, and you can't start another test of your own",
+                )
+                .bullet(
+                  "Say in summary.md what you ran, opened or delegated. When the request asks only for work " +
+                    "that recurs, test no more than it takes to confirm the website answers",
                 );
             },
           );
