@@ -22,7 +22,10 @@ import {
   REPORT_FILE_NAME,
   SARIF_FILE_NAME,
 } from "../src/blackbox/constants.js";
-import type { LoginRequirement } from "../src/blackbox/types.js";
+import type {
+  LoginRequirement,
+  TargetAssessment,
+} from "../src/blackbox/types.js";
 import type { FixAssessment } from "../src/fixes/types.js";
 import { GATE_FILE } from "../src/gate/constants.js";
 import type { GateReading } from "../src/gate/types.js";
@@ -53,6 +56,10 @@ const NOT_FIXABLE: FixAssessment = {
 
 interface MockModelOptions {
   assessFix?: () => FixAssessment;
+  /** What the screener says of whether a request asks for the website it names to be tested, which is that it does unless given. */
+  assessTarget?: () => TargetAssessment;
+  /** The output a requester asked for, which the model writes when it is asked for an object holding `field`. */
+  requested?: { field: string; output: object };
   /** What the director does at each of its steps, which is to call finish at once unless given. */
   steps?: LanguageModelV4GenerateResult[];
   /** What the reviewer says of the findings it is shown, which is to pass each unless given. */
@@ -93,15 +100,23 @@ export const toolCallStep = (
 export const bashStep = (command: string) =>
   toolCallStep("bash", { command, timeoutSeconds: null });
 
-const SCREENER_QUESTION = /requiresLogin|fixable/;
+const SCREENER_QUESTION = /requiresLogin|fixable|isTarget/;
+
+const TARGETED: TargetAssessment = {
+  isTarget: true,
+  reason: "The request asks for the website to be tested.",
+};
 
 /**
  * Builds the one model a task runs on, which answers each call as the role the call asks it to
  * play, and records the call under that role: the screener when it is asked whether a test needs
- * a login or a report is fixable, the director when it is given tools, and the reviewer otherwise.
+ * a login, whether a request asks for its website to be tested or whether a report is fixable, the
+ * director when it is given tools, the writer of the requested output when it is asked for one, and
+ * the reviewer otherwise.
  *
  * @param assessLogin What the screener says of whether a proposed test needs a login.
- * @param options What the screener says of a report's fixability, the director's steps, and the reviewer's verdicts.
+ * @param options What the screener says of a request's website and a report's fixability, the
+ * director's steps, the reviewer's verdicts and the requested output.
  * @return The model, the mock of each role, a model factory that always builds the model, and the
  * models that factory was asked for, in order.
  */
@@ -109,20 +124,32 @@ export const createMockModels = (
   assessLogin: () => LoginRequirement,
   {
     assessFix = () => NOT_FIXABLE,
+    assessTarget = () => TARGETED,
+    requested,
     steps = [toolCallStep("finish")],
     review = passingReview,
   }: MockModelOptions = {},
 ) => {
   const screener = new MockLanguageModelV4({
     modelId: "gpt-6-luna",
-    doGenerate: async ({ responseFormat }) =>
-      textStep(
+    doGenerate: async ({ responseFormat }) => {
+      const question = JSON.stringify(responseFormat);
+
+      if (question.includes("fixable")) {
+        return textStep(JSON.stringify(assessFix()));
+      }
+
+      return textStep(
         JSON.stringify(
-          JSON.stringify(responseFormat).includes("fixable")
-            ? assessFix()
-            : assessLogin(),
+          question.includes("isTarget") ? assessTarget() : assessLogin(),
         ),
-      ),
+      );
+    },
+  });
+
+  const writer = new MockLanguageModelV4({
+    modelId: "gpt-6.2-sol",
+    doGenerate: async () => textStep(JSON.stringify(requested?.output ?? {})),
   });
 
   const director = new MockLanguageModelV4({
@@ -139,11 +166,17 @@ export const createMockModels = (
   const model = new MockLanguageModelV4({
     modelId: DEFAULT_MODEL,
     doGenerate: async (call) => {
+      const question = JSON.stringify(call.responseFormat);
+
       if (call.tools?.length) {
         return director.doGenerate(call);
       }
 
-      return SCREENER_QUESTION.test(JSON.stringify(call.responseFormat))
+      if (requested !== undefined && question.includes(requested.field)) {
+        return writer.doGenerate(call);
+      }
+
+      return SCREENER_QUESTION.test(question)
         ? screener.doGenerate(call)
         : reviewer.doGenerate(call);
     },
@@ -157,7 +190,7 @@ export const createMockModels = (
     return model;
   };
 
-  return { screener, director, reviewer, model, modelFor, chosen };
+  return { screener, director, reviewer, writer, model, modelFor, chosen };
 };
 
 export type MockModels = ReturnType<typeof createMockModels>;

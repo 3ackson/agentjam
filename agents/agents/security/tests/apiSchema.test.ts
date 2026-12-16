@@ -9,7 +9,12 @@ import {
   type Attachment,
 } from "@agentjam/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AGENT_NAME, BLACK_BOX_SKILL_NAME } from "../src/agent/constants.js";
+import {
+  AGENT_NAME,
+  BLACK_BOX_SKILL_NAME,
+  LOGIN_CHECK_MODEL,
+  RESPONDER_MODEL,
+} from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { SCHEMA_COMMAND } from "../src/apischemas/constants.js";
 import { ApiSchemaServices } from "../src/apischemas/services.js";
@@ -266,7 +271,11 @@ describe("Black Box Test with an API schema attached", () => {
 
     await task.result();
 
-    expect(models.chosen).toEqual(["gpt-6-luna", "gpt-6.2-sol"]);
+    expect(models.chosen).toEqual([
+      LOGIN_CHECK_MODEL,
+      RESPONDER_MODEL,
+      "gpt-6.2-sol",
+    ]);
   });
 
   it("rejects a model whose provider has no API key", async () => {

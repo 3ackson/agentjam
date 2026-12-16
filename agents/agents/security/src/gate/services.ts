@@ -11,8 +11,15 @@ import {
   type FinishOutcome,
   type LedgerFinding,
   type LedgerRow,
+  type ScopedFinishCheck,
 } from "@agentjam/lib-harness";
 import { ModelServices, type ObjectOutput } from "@agentjam/lib-models";
+import {
+  FORCED_REPORT_COMMAND,
+  REPORT_COMMAND,
+  REPORT_FILE_NAME,
+  REPORT_TIMEOUT_MS,
+} from "../blackbox/constants.js";
 import { workbench } from "../sandbox/services.js";
 import { redacted, redactedValue } from "../sandbox/utils.js";
 import {
@@ -44,6 +51,20 @@ class Services {
     run: GateRun,
     outOfSteps: boolean,
   ): Promise<FinishOutcome> {
+    run.renderedForced = undefined;
+    const outcome = await this.decide(run, outOfSteps);
+
+    // INVARIANT: only a finished attempt's report is reused, since the director's later steps can change
+    // what a refused one rendered from.
+    if (!outcome.finished) run.renderedForced = undefined;
+
+    return outcome;
+  }
+
+  private async decide(
+    run: GateRun,
+    outOfSteps: boolean,
+  ): Promise<FinishOutcome> {
     // INVARIANT: once this resolves finished, every finding still standing in the sandbox reproduced
     // just now and was passed by the reviewer on that evidence, whatever the director wrote into the
     // sandbox's files, since the scripts are run and the verdicts recorded here with no step of the
@@ -58,25 +79,59 @@ class Services {
 
     run.ledger = coverageLedger(reading.coverage);
 
-    const outcome = await FinishServices.attempt(
-      run.gate,
-      run.clock,
-      outOfSteps,
-      [
-        async () => this.unready(reading),
-        {
-          run: async () => this.unstated(run.ledger),
-          appliesTo: () => run.fullCoverage,
-        },
-        async () => this.unconfirmed(run, reading),
-      ],
+    return FinishServices.attempt(run.gate, run.clock, outOfSteps, [
+      async () => this.unready(reading),
+      {
+        run: async () => this.unstated(run.ledger),
+        appliesTo: () => run.fullCoverage,
+      },
+      async () => this.unconfirmed(run, reading),
+      {
+        run: async () => this.recordUnasked(run, reading.coverage),
+        appliesTo: () => !run.fullCoverage,
+      },
+      this.requestedOutput(run),
+    ]);
+  }
+
+  private requestedOutput(run: GateRun): ScopedFinishCheck {
+    const { task, reviewer, clock } = run;
+
+    return {
+      appliesTo: () => task.outputSchema !== undefined,
+      run: async (forced) => {
+        await this.renderReport(run, forced);
+
+        const report = await workbench.readFile(
+          run.workspace,
+          REPORT_FILE_NAME,
+        );
+
+        return FinishServices.outputCheck({
+          task,
+          model: reviewer,
+          clock,
+          answer: redacted(report ?? "", run.secrets),
+        }).run(forced);
+      },
+    };
+  }
+
+  public async renderReport(run: GateRun, forced: boolean) {
+    if (run.renderedForced === forced) return;
+
+    const { exitCode, output } = await workbench.run(
+      run.workspace,
+      forced ? FORCED_REPORT_COMMAND : REPORT_COMMAND,
+      REPORT_TIMEOUT_MS,
+      run.signal,
     );
 
-    if (outcome.finished && !run.fullCoverage) {
-      await this.recordUnasked(run, reading.coverage);
+    if (exitCode !== 0) {
+      throw new Error(`The report couldn't be rendered: ${output}`);
     }
 
-    return outcome;
+    run.renderedForced = forced;
   }
 
   private async read({
@@ -217,7 +272,7 @@ class Services {
   private async recordUnasked(run: GateRun, coverage: CoverageRow[]) {
     const unasked = coverage.filter(({ status }) => status === UNSET_COVERAGE);
 
-    if (unasked.length === 0) return;
+    if (unasked.length === 0) return undefined;
 
     const script = unasked
       .map(
@@ -246,6 +301,8 @@ class Services {
           : row,
       ),
     );
+
+    return undefined;
   }
 
   private async unconfirmed(run: GateRun, { evidence }: GateReading) {

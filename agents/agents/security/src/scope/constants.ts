@@ -45,3 +45,7 @@ export const WRITES_PER_MINUTE = 20;
 export const WRITE_BURST = 5;
 
 export const MAX_WAIT_SECONDS = 15;
+
+export const NAMED_URL = /https?:\/\/[^\s<>"'`()[\]{}]+/gi;
+
+export const TRAILING_PUNCTUATION = /[.,;:!?]+$/;

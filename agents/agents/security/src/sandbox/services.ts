@@ -68,10 +68,28 @@ export const workbench = new Workbench({
 });
 
 class Services {
+  // INVARIANT: holds the origin of every task this process runs in a sandbox, while it runs, which is
+  // when the SDK asks this process's skills about a schedule one of those tasks starts.
+  private readonly engagedOrigins = new Map<string, string>();
+
   public buildTemplate() {
     return workbench.buildTemplate();
   }
 
+  public getEngagedOrigin(taskId: string) {
+    return this.engagedOrigins.get(taskId);
+  }
+
+  /**
+   * Runs work in the task's sandbox once its lockdown holds for the scope, with the test accounts
+   * written in, and releases the sandbox after, removing the accounts from one that's kept.
+   *
+   * @param task The task the sandbox is opened, adopted or reopened for.
+   * @param engagement The scope the sandbox is held to, its accounts and how it's kept.
+   * @param work What runs in the sandbox.
+   * @return What the work returned.
+   * @throws When the sandbox's lockdown or preflight didn't hold in full, before the work runs.
+   */
   public async within<T>(
     task: IncomingTask,
     { scope, logins, readOnly = false, keepable = false, adopts }: Engagement,
@@ -85,6 +103,7 @@ class Services {
     });
 
     const filesKept = origin !== "opened";
+    this.engagedOrigins.set(task.id, policy.origin);
 
     try {
       // INVARIANT: `work` runs only in a sandbox whose lockdown held in full when it opened, and whose
@@ -99,6 +118,8 @@ class Services {
 
       return await work({ workspace, policy, enforcement, filesKept });
     } finally {
+      this.engagedOrigins.delete(task.id);
+
       await workbench.release(workspace, task, {
         ...(logins.length > 0 && {
           beforeKeep: ({ sandbox }: Workspace) =>

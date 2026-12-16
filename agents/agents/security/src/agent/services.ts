@@ -1,20 +1,27 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { SteeringServices } from "@agentjam/lib-harness";
-import { modelGate, type ModelFactory } from "@agentjam/lib-models";
+import { modelGate, responder, type ModelFactory } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
 import { TraceCommands } from "../traces/commands.js";
 import { PRIVATE_INPUT_KEYS } from "../traces/constants.js";
-import { AGENT_NAME, LOGIN_CHECK_MODEL } from "./constants.js";
+import {
+  AGENT_NAME,
+  LOGIN_CHECK_MODEL,
+  RESPONDER_MODEL,
+  RESPONDER_NOTES,
+} from "./constants.js";
 import { attackSurfaceMonitor } from "./skills/attackSurfaceMonitor.js";
 import { blackBoxTest } from "./skills/blackBoxTest.js";
 import { retest } from "./skills/retest.js";
+import { securityRequest } from "./skills/securityRequest.js";
 import { testMergedPullRequests } from "./skills/testMergedPullRequests.js";
 import { whiteBoxReview } from "./skills/whiteBoxReview.js";
 import type { AgentContext } from "./types.js";
 
 class Services {
   public readonly skills = [
+    securityRequest,
     blackBoxTest,
     testMergedPullRequests,
     retest,
@@ -32,7 +39,9 @@ class Services {
             "vulnerabilities from a sandbox that reaches only the website it was authorized to test, on " +
             "request or each time a pull request is merged. It also retests a finished test's findings, " +
             "watches a website's attack surface for changes, and reviews the code of a repository its " +
-            "requester owns in a sandbox with no network. Steer a running test or review to change what it covers.",
+            "requester owns in a sandbox with no network. A task naming no skill carries out any security " +
+            "request about one website in its requester's own words. Steer a running test or review to change " +
+            "what it covers.",
         );
       });
     });
@@ -48,7 +57,9 @@ class Services {
       skills: this.skills,
       context: { modelFor, loginCheckModel: modelFor(LOGIN_CHECK_MODEL) },
       onProposal: modelGate,
-      onMessage: SteeringServices.onMessage(),
+      onMessage: SteeringServices.onMessage(
+        responder(modelFor(RESPONDER_MODEL), RESPONDER_NOTES),
+      ),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME, {
         privateInputKeys: PRIVATE_INPUT_KEYS,
       }),

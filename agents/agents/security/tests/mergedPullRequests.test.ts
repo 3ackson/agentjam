@@ -149,6 +149,12 @@ describe("Test Merged Pull Requests", () => {
       "Focus on the pages and behavior its changes affect",
     );
 
+    expect(prompt).not.toContain("scheduleForRequester");
+
+    expect(
+      models.director.doGenerateCalls[0]?.tools?.map(({ name }) => name),
+    ).not.toContain("runSkill");
+
     await schedule.end();
   });
 
@@ -244,7 +250,10 @@ describe("Test Merged Pull Requests", () => {
   });
 
   it("offers the SDK trigger's config with the deployment environment added", () => {
-    const [, skill] = AgentServices.profile().skills ?? [];
+    const skill = AgentServices.profile().skills?.find(
+      ({ name }) => name === MERGED_PR_SKILL_NAME,
+    );
+
     const config = skill?.triggers?.[MERGED_PR_TRIGGER_NAME]?.config;
 
     expect(config).toMatchObject({

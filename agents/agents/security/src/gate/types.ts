@@ -1,11 +1,11 @@
 import type {
-  BilledTask,
   Clock,
   FinishGate,
   LedgerFinding,
   LedgerRow,
   Workspace,
 } from "@agentjam/lib-harness";
+import type { IncomingTask } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { COVERAGE_STATUSES } from "./constants.js";
@@ -81,7 +81,7 @@ export interface GateRun {
   reviewer: LanguageModel;
   signal: AbortSignal;
   clock: Clock;
-  task: BilledTask;
+  task: IncomingTask;
   /** What must never reach the reviewer or the director, such as the test accounts' passwords. */
   secrets: string[];
   gate: FinishGate;
@@ -95,4 +95,6 @@ export interface GateRun {
   ledger: LedgerRow[];
   /** Whether the request asked for every category's coverage to be stated, as a full test does. */
   fullCoverage: boolean;
+  /** Whether the report the current attempt rendered was forced, or undefined while it rendered none. */
+  renderedForced: boolean | undefined;
 }

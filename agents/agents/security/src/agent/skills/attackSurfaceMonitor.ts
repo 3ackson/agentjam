@@ -1,5 +1,5 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import { accept, reject } from "@agentjam/sdk";
+import { reject } from "@agentjam/sdk";
 import { z } from "zod";
 import { MonitorServices } from "../../monitors/services.js";
 import { readTestScope } from "../../scope/utils.js";
@@ -9,6 +9,7 @@ import {
   MONITOR_SKILL_NAME,
 } from "../constants.js";
 import { defineSkill } from "../types.js";
+import { considerStartedSchedule } from "../utils.js";
 
 const monitorInputSchema = z.object({
   url: z
@@ -65,10 +66,12 @@ export const attackSurfaceMonitor = defineSkill({
   input: monitorInputSchema,
   runsAs: ["cron"],
   price: MONITOR_PRICE,
-  consider: ({ input }) => {
+  consider: ({ input, startedBy }) => {
     const { refusal } = readTestScope(input.url);
 
-    return refusal === undefined ? accept() : reject(refusal);
+    return refusal === undefined
+      ? considerStartedSchedule(input.url, startedBy)
+      : reject(refusal);
   },
   perform: async (task) => {
     await MonitorServices.watch(task, task.input.url);

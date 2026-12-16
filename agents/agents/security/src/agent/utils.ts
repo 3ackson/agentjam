@@ -2,8 +2,9 @@ import { accept, reject, type Proposal, type Verdict } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
 import { BlackBoxServices } from "../blackbox/services.js";
 import type { TestRequest } from "../blackbox/types.js";
+import { SandboxServices } from "../sandbox/services.js";
 import { accountsOf } from "../sandbox/utils.js";
-import { readTestScope } from "../scope/utils.js";
+import { readScope, readTestScope } from "../scope/utils.js";
 
 const considerLogin = async (
   model: LanguageModel,
@@ -31,6 +32,29 @@ const considerLogin = async (
   );
 };
 
+export const considerStartedSchedule = (
+  url: string,
+  startedBy: string | undefined,
+): Verdict => {
+  if (startedBy === undefined) {
+    return accept();
+  }
+
+  // INVARIANT: a schedule one of this agent's tasks starts stays on the origin that task's sandbox was
+  // held to, so nothing its model read can point the schedule's runs at another website.
+  const origin = SandboxServices.getEngagedOrigin(startedBy);
+
+  if (origin !== undefined && readScope(url).scope?.origin === origin) {
+    return accept();
+  }
+
+  return reject(
+    origin === undefined
+      ? "Only a test held to a website can start a schedule of it."
+      : `A schedule this test starts must stay on ${origin}, the website it was authorized to test.`,
+  );
+};
+
 export const considerTest = async (
   model: LanguageModel,
   proposal: Proposal<TestRequest, unknown>,
@@ -45,6 +69,12 @@ export const considerTest = async (
 
   if (refusal !== undefined) {
     return reject(refusal);
+  }
+
+  const started = considerStartedSchedule(url, proposal.startedBy);
+
+  if (!started.accepted) {
+    return started;
   }
 
   accountsOf(login, secondLogin);

@@ -20,6 +20,16 @@ export const WHITE_BOX_SKILL_NAME = "White-Box Review";
 
 export const MONITOR_SKILL_NAME = "Attack Surface Monitor";
 
+export const SECURITY_REQUEST_SKILL_NAME = "Security Request";
+
+export const RESPONDER_MODEL: SupportedModel = "gpt-6-luna";
+
+export const RESPONDER_NOTES =
+  "A message never starts a test. A website is tested only by a task that names it, and only once " +
+  "the task's check accepts that the website is on the public internet.";
+
+export const RUNNABLE_SKILLS = [WHITE_BOX_SKILL_NAME];
+
 export const HOLD_CENTS = 50;
 
 const SKILL_PRICE_TERMS = {
@@ -36,6 +46,11 @@ const SKILL_PRICE_TERMS = {
 export const BLACK_BOX_PRICE = constructMeteredPrice({
   ...SKILL_PRICE_TERMS,
   typicalCents: { low: 500, high: 1500 },
+});
+
+export const SECURITY_REQUEST_PRICE = constructMeteredPrice({
+  ...SKILL_PRICE_TERMS,
+  typicalCents: { low: 100, high: 1500 },
 });
 
 export const RETEST_PRICE = constructMeteredPrice({

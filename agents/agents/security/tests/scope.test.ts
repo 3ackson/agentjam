@@ -10,6 +10,7 @@ import {
   readScope,
   sandboxNetwork,
   scopeOf,
+  websitesIn,
 } from "../src/scope/utils.js";
 
 interface ScopeVector {
@@ -127,6 +128,32 @@ describe("the scope read from a website", () => {
     expect(
       readScope("https://tester:hunter2@shop.example.com/").refusal,
     ).not.toContain("hunter2");
+  });
+});
+
+describe("the websites a request's text names", () => {
+  it("reads each origin once, at the first URL naming it, without the punctuation after it", () => {
+    expect(
+      websitesIn(
+        "Test https://shop.example.com/search, then https://shop.example.com/cart. " +
+          "Compare with (http://blog.example.com:8080/feed)!",
+      ),
+    ).toEqual([
+      "https://shop.example.com/search",
+      "http://blog.example.com:8080/feed",
+    ]);
+  });
+
+  it("stops a URL at a quote, so a possessive names the website alone", () => {
+    expect(websitesIn("Check https://shop.example.com's cookies")).toEqual([
+      "https://shop.example.com",
+    ]);
+  });
+
+  it("reads none from a text naming no http or https URL", () => {
+    expect(
+      websitesIn("Is shop.example.com secure? See ftp://files.example.com"),
+    ).toEqual([]);
   });
 });
 

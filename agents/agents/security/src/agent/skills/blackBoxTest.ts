@@ -145,7 +145,6 @@ export const blackBoxTest = defineSkill({
       task.input;
 
     const files = await UploadServices.chainFiles(task, agent);
-    const found = await ApiSchemaServices.found(files);
 
     await BlackBoxServices.runBlackBoxTest(modelFor(model), task, {
       url,
@@ -153,8 +152,7 @@ export const blackBoxTest = defineSkill({
       login,
       secondLogin,
       fullCoverage,
-      schema: found?.schema,
-      attachments: files.filter((file) => file !== found?.source),
+      ...(await ApiSchemaServices.separateSchema(files)),
     });
   },
 });

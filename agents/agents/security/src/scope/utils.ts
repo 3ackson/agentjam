@@ -3,6 +3,7 @@ import type { SandboxNetworkOpts } from "e2b";
 import {
   DEFAULT_PORTS,
   MAX_WAIT_SECONDS,
+  NAMED_URL,
   NON_PUBLIC_IPV4_BLOCKS,
   PRIVATE_NAME_SUFFIXES,
   READ_METHODS,
@@ -10,6 +11,7 @@ import {
   REQUESTS_PER_MINUTE,
   SIGNED_OUT_WRITE_METHODS,
   TEST_ACCOUNT_WRITE_METHODS,
+  TRAILING_PUNCTUATION,
   WRITE_BURST,
   WRITES_PER_MINUTE,
 } from "./constants.js";
@@ -152,6 +154,19 @@ export const readTestScope = (
     `input.${offOrigin[0]}.loginUrl isn't on ${scope.origin}, and the test never leaves that origin, ` +
       "so it couldn't sign in there. Give a login page on the website itself.",
   );
+};
+
+export const websitesIn = (text: string) => {
+  const named = new Map<string, string>();
+
+  for (const match of text.match(NAMED_URL) ?? []) {
+    const url = match.replace(TRAILING_PUNCTUATION, "");
+    const origin = parsedUrl(url)?.origin ?? url;
+
+    if (!named.has(origin)) named.set(origin, url);
+  }
+
+  return [...named.values()];
 };
 
 export const scopeOf = (

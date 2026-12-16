@@ -12,6 +12,7 @@ import {
 import { AgentServices } from "../src/agent/services.js";
 import {
   loginRequirementSchema,
+  targetAssessmentSchema,
   type LoginRequirement,
 } from "../src/blackbox/types.js";
 import { database } from "../src/database/models.js";
@@ -30,6 +31,7 @@ const NO_LOGIN: LoginRequirement = {
 // the harness's review, which the finish gate asks for as a structured output.
 const STRUCTURED_OUTPUTS = {
   loginRequirementSchema,
+  targetAssessmentSchema,
   fixAssessmentSchema,
   reviewSchema,
 };

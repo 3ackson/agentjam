@@ -1,4 +1,4 @@
-import type { Uploads } from "@agentjam/lib-harness";
+import type { RequesterContext, Uploads } from "@agentjam/lib-harness";
 import { modelChoiceSchema } from "@agentjam/lib-models";
 import type { RestoredConversation } from "@agentjam/lib-traces";
 import type { Attachment, IncomingTask } from "@agentjam/sdk";
@@ -86,6 +86,15 @@ export const loginRequirementSchema = z.object({
   reason: z.string().describe("Why, in one sentence"),
 });
 
+export const targetAssessmentSchema = z.object({
+  isTarget: z
+    .boolean()
+    .describe(
+      "Whether the request asks for the website to be tested or watched",
+    ),
+  reason: z.string().describe("Why, in one sentence"),
+});
+
 export type Login = z.infer<typeof loginSchema>;
 
 export type MergedChangesInput = z.infer<typeof mergedChangesInputSchema>;
@@ -94,10 +103,19 @@ export type TestRequest = Omit<MergedChangesInput, "openPullRequest" | "model">;
 
 export type LoginRequirement = z.infer<typeof loginRequirementSchema>;
 
+export type TargetAssessment = z.infer<typeof targetAssessmentSchema>;
+
 export interface LoginAssessmentRequest {
   url: string;
   text: string;
   instructions: string | undefined;
+}
+
+/** A website a request named in its text, and that request with the earlier one it follows up on, if any. */
+export interface TargetAssessmentRequest {
+  url: string;
+  text: string;
+  earlierText: string | undefined;
 }
 
 export interface BlackBoxTestPlan {
@@ -108,6 +126,10 @@ export interface BlackBoxTestPlan {
   secondLogin?: Login | undefined;
   /** Whether the report states every category's coverage, as a full test's does, or only what a narrower request tested. */
   fullCoverage: boolean;
+  /** Whether the request named no skill, so its text alone says what to test and how much. */
+  open?: boolean;
+  /** Who the director acts for with `runSkill` and `scheduleForRequester`, or undefined for neither. */
+  requester?: Omit<RequesterContext, "task">;
   changes?: MergedChanges;
   deployment?: DeploymentOutcome;
   /** The API's schema the requester attached, whose endpoints `sec map` adds to the map. */

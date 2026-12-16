@@ -4,6 +4,7 @@ import {
   type ReviewDraft,
 } from "@agentjam/lib-harness";
 import { stubSandbox, type FakeSandbox } from "@agentjam/lib-testing";
+import type { IncomingTask } from "@agentjam/sdk";
 import type { LanguageModelV4GenerateResult } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,12 +113,13 @@ beforeEach(() => {
     reviewer,
     signal: new AbortController().signal,
     clock: startClock(BUDGET, BUDGET.pricedAt),
-    task: { incrementCost: vi.fn() },
+    task: { incrementCost: vi.fn() } as unknown as IncomingTask,
     secrets: [],
     gate: { refusals: 0, maxRefusals: MAX_FINISH_REFUSALS },
     verdicts: new Map(),
     ledger: [],
     fullCoverage: true,
+    renderedForced: undefined,
   };
 });
 

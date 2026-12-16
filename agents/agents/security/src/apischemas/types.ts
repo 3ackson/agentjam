@@ -15,3 +15,9 @@ export interface FoundSchema {
   schema: ApiSchema;
   source: Attachment;
 }
+
+/** A task's files with the API schema among them, if any, read out and the rest left to copy into the sandbox. */
+export interface SeparatedFiles {
+  schema: ApiSchema | undefined;
+  attachments: Attachment[];
+}

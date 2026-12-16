@@ -9,7 +9,7 @@ import {
   SCHEMA_MANIFEST,
   SCHEMA_TIMEOUT_MS,
 } from "./constants.js";
-import type { ApiSchema, FoundSchema } from "./types.js";
+import type { ApiSchema, FoundSchema, SeparatedFiles } from "./types.js";
 import { readApiSchema } from "./utils.js";
 
 class Services {
@@ -26,6 +26,15 @@ class Services {
     }
 
     return undefined;
+  }
+
+  public async separateSchema(files: Attachment[]): Promise<SeparatedFiles> {
+    const found = await this.found(files);
+
+    return {
+      schema: found?.schema,
+      attachments: files.filter((file) => file !== found?.source),
+    };
   }
 
   public async install(

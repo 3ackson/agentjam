@@ -7,12 +7,17 @@ import {
 import {
   create,
   MemoryRelay,
-  MessagesNotAcceptedError,
   TaskRejectedError,
   type Agent,
+  type IncomingMessage,
 } from "@agentjam/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_NAME, BLACK_BOX_SKILL_NAME } from "../src/agent/constants.js";
+import {
+  AGENT_NAME,
+  BLACK_BOX_SKILL_NAME,
+  LOGIN_CHECK_MODEL,
+  RESPONDER_MODEL,
+} from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { BlackBoxServices } from "../src/blackbox/services.js";
 import type { LoginRequirement } from "../src/blackbox/types.js";
@@ -248,7 +253,11 @@ describe("Black Box Test", () => {
 
     await task.result();
 
-    expect(models.chosen).toEqual(["gpt-6-luna", "gpt-6.2-sol"]);
+    expect(models.chosen).toEqual([
+      LOGIN_CHECK_MODEL,
+      RESPONDER_MODEL,
+      "gpt-6.2-sol",
+    ]);
   });
 
   it("rejects a model whose provider has no API key", async () => {
@@ -338,9 +347,17 @@ describe("Black Box Test", () => {
     expect(Workbench.prototype.open).not.toHaveBeenCalled();
   });
 
-  it("refuses a message that isn't a change to a running test", async () => {
-    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
-      MessagesNotAcceptedError,
+  it("declines a change sent to a test that isn't directing", () => {
+    const change = {
+      taskId: "task-1",
+      steer: true,
+      text: "Skip the admin pages",
+    } as IncomingMessage;
+
+    const { onMessage } = AgentServices.connection(models.modelFor);
+
+    expect(() => onMessage?.(change, requester)).toThrow(
+      "isn't taking changes right now",
     );
   });
 
