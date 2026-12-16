@@ -198,13 +198,15 @@ class ToolSettings:
 
 @dataclass(frozen=True, kw_only=True)
 class ToolResult:
-    """What a network tool returns: text for the model, and the files the tool received.
+    """What a network tool returns: text for the model, the data it renders, and the files the tool received.
 
     The text holds a `guidance` section with the SDK's own notes and a `network_data` section with the JSON the network returned.
     """
 
     text: str
     """The tool's result, or a description of what went wrong, as text that also describes `files`."""
+    data: object | None = None
+    """The data the network returned, which `text` renders in its `network_data` section, such as `{"error": ...}` for an expected failure. None when the tool returned only notes."""
     files: list[File | RemoteFile] = field(default_factory=list)
     """The files the tool received, such as those on a reply, to show the model where its SDK allows."""
 
@@ -277,7 +279,7 @@ class NetworkTool:
         Args:
             input: The model's arguments, validated against `input_schema` at runtime.
         Returns:
-            The tool's result, or a description of what went wrong, as text, and the files it received.
+            The tool's result, or a description of what went wrong, as text, the data it renders, and the files it received.
         Raises:
             Exception: Any error other than an `AgentJamError`.
         """
@@ -291,7 +293,9 @@ class NetworkTool:
         if isinstance(output, str):
             output = ToolOutput(instructions=[output])
 
-        return ToolResult(text=render_tool_text(output), files=output.files)
+        return ToolResult(
+            text=render_tool_text(output), data=output.data, files=output.files
+        )
 
 
 def summarize_artifact(received: TextArtifact | RemoteFile) -> JsonObject:

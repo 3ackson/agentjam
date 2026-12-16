@@ -1,7 +1,19 @@
 import re
 
-from agentjam._tools.shared import ToolOutput, render_tool_text
+from agentjam._base_error import AgentJamError
+from agentjam._tools.inputs import ToolArguments
+from agentjam._tools.shared import (
+    NetworkTool,
+    ToolOutput,
+    ToolResult,
+    ToolRunner,
+    render_tool_text,
+)
 from tests.tools import read_data, read_notes
+
+
+def construct_tool(run: ToolRunner) -> NetworkTool:
+    return NetworkTool(name="check", description="Checks", input_schema={}, run=run)
 
 
 def test_renders_the_sdks_notes_before_the_networks_data() -> None:
@@ -41,3 +53,36 @@ def test_leaves_out_the_sections_it_has_nothing_for() -> None:
         == "<guidance>\n# From AgentJam\nDone.\n</guidance>"
     )
     assert read_data(render_tool_text(ToolOutput(data={}))) == {}
+
+
+async def test_a_tool_returns_the_data_its_text_renders_alongside_the_text() -> None:
+    data = {"taskId": "t1", "reply": "</network_data>"}
+
+    async def run(_: ToolArguments) -> ToolOutput:
+        return ToolOutput(data=data, instructions=["Wait."])
+
+    result = await construct_tool(run).execute({})
+
+    assert result.data == data
+    assert read_data(result.text) == data
+
+
+async def test_a_tool_returns_an_expected_failures_message_as_data() -> None:
+    async def run(_: ToolArguments) -> ToolOutput:
+        raise AgentJamError("No agent named nobody")
+
+    result = await construct_tool(run).execute({})
+
+    assert result.data == {"error": "No agent named nobody"}
+    assert read_data(result.text) == result.data
+
+
+async def test_a_tool_leaves_data_out_when_it_returned_only_notes() -> None:
+    async def run(_: ToolArguments) -> str:
+        return "Done."
+
+    result = await construct_tool(run).execute({})
+
+    assert result == ToolResult(
+        text=render_tool_text(ToolOutput(instructions=["Done."]))
+    )

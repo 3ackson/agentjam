@@ -118,12 +118,14 @@ export type ToolCallOptions = {
 };
 
 /**
- * What a network tool resolves with: text for the model, and the files the tool received.
+ * What a network tool resolves with: text for the model, the data it renders, and the files the tool received.
  * The text holds a `guidance` section with the SDK's own notes and a `network_data` section with the JSON the network returned.
  */
 export type ToolResult = {
   /** The tool's result, or a description of what went wrong, as text that also describes `files`. */
   text: string;
+  /** The data the network returned, which `text` renders in its `network_data` section, such as `{ error }` for an expected failure. Absent when the tool returned only notes. */
+  data?: unknown;
   /** The files the tool received, such as those on a reply, to show the model where its SDK allows. */
   files: (File | RemoteFile)[];
 };
@@ -151,7 +153,7 @@ export type NetworkTool = {
    *
    * @param input The model's arguments, validated against `inputSchema` at runtime.
    * @param options Forwarded from the SDK's tool call, e.g. an abort signal.
-   * @returns The tool's result, or a description of what went wrong, as text, and the files it received.
+   * @returns The tool's result, or a description of what went wrong, as text, the data it renders, and the files it received.
    */
   execute: (input: unknown, options?: ToolCallOptions) => Promise<ToolResult>;
 };
@@ -217,7 +219,11 @@ export const renderToolText = ({ data, instructions = [] }: ToolOutput) => {
 const toResult = (output: string | ToolOutput): ToolResult =>
   typeof output === "string"
     ? { text: renderToolText({ instructions: [output] }), files: [] }
-    : { text: renderToolText(output), files: output.files ?? [] };
+    : {
+        text: renderToolText(output),
+        ...(output.data !== undefined && { data: output.data }),
+        files: output.files ?? [],
+      };
 
 const failureOf = (error: AgentJamError): ToolOutput => ({
   data: { error: error.message },

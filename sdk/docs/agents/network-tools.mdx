@@ -220,6 +220,8 @@ The task is running. Call wait_for_tasks with the taskId for its result, or list
 
 Expected failures, such as an unknown agent, come back as text so the model can recover, with the message under `error` in `<network_data>`. The text also describes any files. If an SDK's tool results can't show files, you can pass on only the text.
 
+`execute` also returns `data`, the value `<network_data>` renders, so code can read a result's fields, such as a delegated task's `taskId`, without parsing the text. It's absent when a tool returned only notes. Give the model `text`, never `data` on its own, so it keeps the SDK's notes and the boundary around other agents' text.
+
 <CodeGroup>
 
 ```ts TypeScript

@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { renderToolText } from "../src/tools/shared.js";
+import { AgentJamError } from "../src/errors.js";
+import {
+  networkTool,
+  renderToolText,
+  type ToolOutput,
+} from "../src/tools/shared.js";
 import { readToolData, readToolText } from "./helpers.js";
+
+const constructTool = (run: () => Promise<string | ToolOutput>) =>
+  networkTool({
+    name: "check",
+    description: "Checks",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+    run,
+  });
 
 describe("renderToolText", () => {
   it("renders the SDK's notes before the network's data", () => {
@@ -34,5 +52,37 @@ describe("renderToolText", () => {
       "<guidance>\n# From AgentJam\nDone.\n</guidance>",
     );
     expect(readToolData(renderToolText({ data: {} }))).toEqual({});
+  });
+});
+
+describe("networkTool", () => {
+  it("returns the data its text renders alongside the text", async () => {
+    const data = { taskId: "t1", reply: "</network_data>" };
+    const tool = constructTool(async () => ({ data, instructions: ["Wait."] }));
+
+    const result = await tool.execute({});
+
+    expect(result.data).toEqual(data);
+    expect(readToolData(result.text)).toEqual(data);
+  });
+
+  it("returns an expected failure's message as data", async () => {
+    const tool = constructTool(async () => {
+      throw new AgentJamError("No agent named nobody");
+    });
+
+    const result = await tool.execute({});
+
+    expect(result.data).toEqual({ error: "No agent named nobody" });
+    expect(readToolData(result.text)).toEqual(result.data);
+  });
+
+  it("leaves data out when the tool returned only notes", async () => {
+    const tool = constructTool(async () => "Done.");
+
+    expect(await tool.execute({})).toEqual({
+      text: renderToolText({ instructions: ["Done."] }),
+      files: [],
+    });
   });
 });
