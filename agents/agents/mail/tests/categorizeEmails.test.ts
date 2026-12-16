@@ -78,7 +78,10 @@ vi.mock("../src/mail/commands.js", async () => {
 });
 
 vi.mock("@ai-sdk/openai", async () => {
-  const { Experimental_DecisionMockModelV4 } = await import("ai/test");
+  const {
+    Experimental_DecisionMockModelV4,
+    MockLanguageModelV4: ResponderModel,
+  } = await import("ai/test");
 
   const decisionModel = new Experimental_DecisionMockModelV4({
     supportedQuestionTypes: ["boolean"],
@@ -98,7 +101,13 @@ vi.mock("@ai-sdk/openai", async () => {
     },
   });
 
-  return { openai: { decisionModel: () => decisionModel } };
+  const responderModel = new ResponderModel({ modelId: "gpt-6-luna" });
+
+  return {
+    openai: Object.assign(() => responderModel, {
+      decisionModel: () => decisionModel,
+    }),
+  };
 });
 
 const MAILBOX: Mailbox = { provider: "gmail", emailAddress: OWN_ADDRESS };

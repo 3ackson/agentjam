@@ -33,7 +33,8 @@ import {
 const mocks = vi.hoisted(() => ({ categoryKeywords: [] as string[] }));
 
 vi.mock("@ai-sdk/openai", async () => {
-  const { Experimental_DecisionMockModelV4 } = await import("ai/test");
+  const { Experimental_DecisionMockModelV4, MockLanguageModelV4 } =
+    await import("ai/test");
 
   const decisionModel = new Experimental_DecisionMockModelV4({
     supportedQuestionTypes: ["boolean"],
@@ -56,7 +57,13 @@ vi.mock("@ai-sdk/openai", async () => {
     },
   });
 
-  return { openai: { decisionModel: () => decisionModel } };
+  const responderModel = new MockLanguageModelV4({ modelId: "gpt-6-luna" });
+
+  return {
+    openai: Object.assign(() => responderModel, {
+      decisionModel: () => decisionModel,
+    }),
+  };
 });
 
 vi.mock("ioredis", async () => ({

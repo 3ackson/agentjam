@@ -1,4 +1,8 @@
-import { AgentDeclinedError, type Attachment } from "@agentjam/sdk";
+import {
+  AgentDeclinedError,
+  type Attachment,
+  type SkillCard,
+} from "@agentjam/sdk";
 import type { TextStreamPart, ToolSet } from "ai";
 import type { MailProvider, MailSearch } from "../mail/types.js";
 import {
@@ -6,6 +10,7 @@ import {
   TEXT_MIME_TYPES,
   TOOL_STREAM_PARTS,
 } from "./constants.js";
+import { scheduleRequestSchema, sendingInputSchema } from "./types.js";
 
 export const answering = async (work: () => Promise<unknown>) => {
   try {
@@ -62,6 +67,30 @@ export const isTextFile = ({ name, mimeType = "" }: Attachment) =>
   TEXT_FILE_EXTENSIONS.some((extension) =>
     name.toLowerCase().endsWith(extension),
   );
+
+export const subtaskSkills = (skills: SkillCard[]) =>
+  skills
+    .filter(
+      ({ default: isDefault, runsAs }) =>
+        !isDefault && (runsAs?.includes("oneOff") ?? true),
+    )
+    .map(({ name }) => name);
+
+const readScheduleInput = (input: unknown) => {
+  if (typeof input !== "string") return input;
+
+  try {
+    return JSON.parse(input) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
+export const isSendingSchedule = (request: unknown) => {
+  const { input } = scheduleRequestSchema.parse(request);
+
+  return sendingInputSchema.safeParse(readScheduleInput(input)).success;
+};
 
 export async function* withoutToolCalls<Tools extends ToolSet>(
   stream: AsyncIterable<TextStreamPart<Tools>>,

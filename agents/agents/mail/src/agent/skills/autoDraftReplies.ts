@@ -38,8 +38,8 @@ export const autoDraftReplies = defineSkill({
   input: accountInputSchema.default({}),
   connections: [emailConnection],
   price: constructMailPrice(MAIL_SKILL_HOLD_CENTS, { low: 1, high: 20 }),
-  perform: (task, { model }) =>
-    AssistantServices.run(model, task, {
+  perform: (task, context) =>
+    AssistantServices.run(context, task, {
       description: description(),
       toolNames: [
         "listAutoDraftRules",

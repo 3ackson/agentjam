@@ -3,6 +3,7 @@ import type { IncomingTask } from "@agentjam/sdk";
 import type { LanguageModel, ModelMessage, ToolSet } from "ai";
 import { z } from "zod";
 import { BULK_GROUPINGS } from "../bulk/constants.js";
+import type { EmailEventData } from "../events/types.js";
 import { OUTLOOK_SEARCH_FOLDERS } from "../mail/constants.js";
 import type { MailChangeAction } from "../mail/types.js";
 
@@ -76,6 +77,13 @@ export interface AssistantBrief {
    * that don't are the same from one task to the next.
    */
   dated?: boolean;
+  /**
+   * Whether the model may act for the task's requester with runSkill, which runs another of the agent's skills
+   * as a subtask, and scheduleForRequester, which opens a schedule the requester holds.
+   */
+  requesterTools?: boolean;
+  /** The email whose arrival started the run, which the prompt holds as untrusted data. */
+  receivedEmail?: EmailEventData | undefined;
 }
 
 /** A skill's tool loop, whose steps every round of it counts, however often a change restarts it. */
@@ -86,7 +94,16 @@ export interface AssistantLoop {
   tools: ToolSet;
   messages: ModelMessage[];
   steps: StepCount;
+  /** The text of each step the loop has taken, across every round. */
+  texts: string[];
 }
+
+/** What the model asks scheduleForRequester for, as far as what a schedule may do is checked. */
+export const scheduleRequestSchema = z.object({
+  input: z.unknown().optional(),
+});
+
+export const sendingInputSchema = z.object({ allowSending: z.literal(true) });
 
 export const threadIdsSchema = z.array(z.string()).min(1);
 

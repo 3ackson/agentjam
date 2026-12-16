@@ -13,6 +13,8 @@ export const DEFAULT_MAIL_MODEL: SupportedModel = "gpt-6.1-sol";
 
 export const DEFAULT_AUTO_DRAFT_MODEL: SupportedModel = "gpt-6-luna";
 
+export const RESPONDER_MODEL: SupportedModel = "gpt-6-luna";
+
 // WARNING: OpenAI's Decisions API only accepts gpt-6-luna, so the category and auto-draft filter decisions
 // stay on it whatever MAIL_MODEL is.
 export const DECISION_MODEL: SupportedModel = "gpt-6-luna";

@@ -1,8 +1,8 @@
 import {
   create,
   MemoryRelay,
-  MessagesNotAcceptedError,
   type Agent,
+  type IncomingMessage,
   type MessageReply,
   type OutgoingTask,
 } from "@agentjam/sdk";
@@ -139,13 +139,17 @@ describe("steering a running Manage Inbox task", () => {
     );
   });
 
-  it("refuses a message that isn't a change to a running task", async () => {
-    mail = await (
-      await create({ name: AGENT_NAME, network, ...AgentServices.profile() })
-    ).connect(AgentServices.connection(steeringModel()));
+  it("declines a change sent to a task that isn't running", () => {
+    const change = {
+      taskId: "task-1",
+      steer: true,
+      text: CHANGE,
+    } as IncomingMessage;
 
-    await expect(requester.send(AGENT_NAME, "Hello")).rejects.toThrow(
-      MessagesNotAcceptedError,
+    const { onMessage } = AgentServices.connection(steeringModel());
+
+    expect(() => onMessage?.(change, requester)).toThrow(
+      "isn't taking changes right now",
     );
   });
 });

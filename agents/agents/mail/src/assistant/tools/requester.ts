@@ -1,6 +1,7 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
-import type { IncomingTask } from "@agentjam/sdk";
-import { tool, type Tool } from "ai";
+import { RequesterServices, type RequesterTools } from "@agentjam/lib-harness";
+import type { Agent, IncomingTask } from "@agentjam/sdk";
+import { tool, type Tool, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 import {
   ASK_TIMEOUT_MS,
@@ -8,10 +9,11 @@ import {
   MAX_QUESTIONS_PER_TASK,
 } from "../../clarify/constants.js";
 import { ClarifyServices } from "../../clarify/services.js";
+import { SENDING_SCHEDULE_REFUSAL } from "../constants.js";
 import type { RequesterToolName } from "../types.js";
-import { answering } from "../utils.js";
+import { answering, isSendingSchedule, subtaskSkills } from "../utils.js";
 
-export const requesterTools = (
+export const questionTools = (
   task: IncomingTask,
 ): Record<RequesterToolName, Tool> => {
   const askRequesterRenderer = new MarkdownPromptRenderer();
@@ -36,4 +38,31 @@ export const requesterTools = (
         answering(async () => ClarifyServices.ask(task, question)),
     }),
   };
+};
+
+export const openSkillTools = (
+  agent: Agent,
+  task: IncomingTask,
+  canSend: boolean,
+): RequesterTools => {
+  const tools = RequesterServices.tools({
+    agent,
+    task,
+    runnableSkills: subtaskSkills(agent.card.skills),
+  });
+
+  const { scheduleForRequester } = tools;
+
+  if (scheduleForRequester === undefined || canSend) return tools;
+
+  // INVARIANT: a task that can't send never opens a schedule that sends.
+  const guardedSchedule = {
+    ...scheduleForRequester,
+    execute: (input: unknown, options: ToolExecutionOptions<unknown>) =>
+      isSendingSchedule(input)
+        ? { message: `Refused: ${SENDING_SCHEDULE_REFUSAL}`, images: [] }
+        : scheduleForRequester.execute!(input, options),
+  };
+
+  return { ...tools, scheduleForRequester: guardedSchedule };
 };

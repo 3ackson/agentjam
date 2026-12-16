@@ -40,8 +40,8 @@ export const dailyBriefing = defineSkill({
   input: accountInputSchema.default({}),
   connections: [emailConnection],
   price: constructMailPrice(MAIL_SKILL_HOLD_CENTS, { low: 2, high: 30 }),
-  perform: (task, { model }) =>
-    AssistantServices.run(model, task, {
+  perform: (task, context) =>
+    AssistantServices.run(context, task, {
       description: description(),
       toolNames: ["searchEmails", "readThread", ...QUERY_TOOL_NAMES],
       guidelines: [

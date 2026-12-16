@@ -24,6 +24,10 @@ export const TEXT_FILE_EXTENSIONS = [".json", ".csv", ".md", ".txt"];
 
 export const SEND_TOOL_NAMES: SendToolName[] = ["sendEmail", "sendDraft"];
 
+export const SENDING_SCHEDULE_REFUSAL =
+  "This task can't send email, so it can't open a schedule that sends. Open it with allowSending off, and say " +
+  "that sending needs a request with allowSending on";
+
 // INVARIANT: every tool the assistant has but SEND_TOOL_NAMES, so a skill that offers it holds back only sending.
 export const ASSISTANT_TOOL_NAMES: Exclude<AssistantToolName, SendToolName>[] =
   [
@@ -145,5 +149,14 @@ export const TOOL_PROGRESS = new Map<string, ToolProgress>([
   [
     "disableAutoDrafts",
     { working: "Disabling auto-drafts", done: "Disabled auto-drafts" },
+  ],
+  ["runSkill", { working: "Running another skill", done: "Ran another skill" }],
+  [
+    "scheduleForRequester",
+    { working: "Opening a schedule", done: "Opened a schedule" },
+  ],
+  [
+    "forwardArtifact",
+    { working: "Forwarding a result", done: "Forwarded a result" },
   ],
 ]);

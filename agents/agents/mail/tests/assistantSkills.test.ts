@@ -100,6 +100,9 @@ const SKILL_TOOLS = [
       "removeAutoDraftRule",
       "disableAutoDrafts",
       "askRequester",
+      "runSkill",
+      "forwardArtifact",
+      "scheduleForRequester",
     ],
   ],
 ] as const;

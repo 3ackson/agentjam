@@ -1,10 +1,15 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { SteeringServices } from "@agentjam/lib-harness";
+import { ModelServices, responder } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
 import { TraceCommands } from "../traces/commands.js";
-import { AGENT_NAME, MANAGE_INBOX_SKILL } from "./constants.js";
+import {
+  AGENT_NAME,
+  MANAGE_INBOX_SKILL,
+  RESPONDER_MODEL,
+} from "./constants.js";
 import { autoDraftReplies } from "./skills/autoDraftReplies.js";
 import { categorizeEmails } from "./skills/categorizeEmails.js";
 import { dailyBriefing } from "./skills/dailyBriefing.js";
@@ -47,7 +52,9 @@ class Services {
     return {
       skills: this.skills,
       context: { model },
-      onMessage: SteeringServices.onMessage(),
+      onMessage: SteeringServices.onMessage(
+        responder(ModelServices.languageModel(RESPONDER_MODEL)),
+      ),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
     };
   }

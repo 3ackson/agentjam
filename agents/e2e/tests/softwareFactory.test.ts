@@ -101,8 +101,14 @@ vi.mock("ioredis", async () => ({
 
 vi.mock("@ai-sdk/openai", async () => {
   const { classifierModel } = await import("./fakes.js");
+  const { MockLanguageModelV4: ResponderModel } = await import("ai/test");
+  const responderModel = new ResponderModel({ modelId: "gpt-6-luna" });
 
-  return { openai: { decisionModel: () => classifierModel } };
+  return {
+    openai: Object.assign(() => responderModel, {
+      decisionModel: () => classifierModel,
+    }),
+  };
 });
 
 vi.mock("e2b", async (importOriginal) => ({
