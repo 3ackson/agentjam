@@ -1,3 +1,4 @@
+import type { RequesterCall } from "@agentjam/lib-harness";
 import type { Attachment } from "@agentjam/sdk";
 import type { ModelMessage } from "ai";
 import type { CustomerList, Lead, ReadRows } from "../leads/types.js";
@@ -8,6 +9,7 @@ import {
   DEFAULT_CUSTOMER_LIST_EXTENSION,
   MAX_CUSTOMER_LIST_BYTES,
   MAX_LISTED_PROBLEMS,
+  SENDING_FIELD,
 } from "./constants.js";
 import {
   selectionRecordSchema,
@@ -214,6 +216,27 @@ export const handedInText = ({ answer, icp, prospects }: HandedIn) =>
   [answer, prospects.length > 0 ? JSON.stringify({ icp, prospects }) : ""]
     .filter((part) => part !== undefined && part !== "")
     .join("\n\n");
+
+const parseInput = (input: unknown): unknown => {
+  if (typeof input !== "string") return input;
+
+  try {
+    return JSON.parse(input);
+  } catch {
+    return undefined;
+  }
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+export const isSendingCall = (call: RequesterCall | undefined) => {
+  if (call === undefined || !isRecord(call.input)) return false;
+
+  const input = parseInput(call.input.input);
+
+  return isRecord(input) && input[SENDING_FIELD] === true;
+};
 
 export const foundLeads = (leads: Lead[]) =>
   new Map(

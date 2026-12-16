@@ -53,6 +53,7 @@ import {
   builderModel,
   buildShots,
   CLEAN_GATE,
+  crewModel,
   directorModel,
   fakeTask,
   finish,
@@ -86,6 +87,9 @@ const SKILLS: Skill[] = [
     files: [],
   },
 ];
+
+// INVARIANT: what one scripted step's usage costs at claude-opus-5-5's prices.
+const CALL_CENTS = 0.6;
 
 const INPUT: EditInput = {
   instructions: "Make it pop",
@@ -175,6 +179,21 @@ const runSkillText = ({ prompt }: LanguageModelV4CallOptions) => {
 
   return first.text;
 };
+
+const forwardExplainerFile =
+  (forwarded: ForwardedArtifact[]) => (options: LanguageModelV4CallOptions) => {
+    const ran = JSON.parse(runSkillText(options).split("\n")[0]!);
+
+    const file = ran.artifacts.find(
+      ({ name }: { name: string }) => name === "explainer.mp4",
+    );
+
+    const forward = { taskId: ran.taskId, artifactId: file.id };
+
+    forwarded.push(forward);
+
+    return toolCallStep("forwardArtifact", forward);
+  };
 
 const stubCanvas = (studio: FakeStudio) =>
   studio.on(/vid ingest --canvas/, () => {
@@ -655,10 +674,94 @@ describe("StudioServices", () => {
         "edit",
         "view",
         "readSkill",
+        "runSubagents",
         "buildShots",
         "speak",
         "finish",
       ],
+    );
+  });
+
+  it("has workers do pieces of the edit side by side on the edit's clock, each writing in its own directory", async () => {
+    const studio = stubStudio();
+    const { task } = fakeTask();
+
+    stubVid(studio);
+
+    const director = crewModel(
+      [
+        briefStep(),
+        toolCallStep("runSubagents", {
+          pieces: [
+            { title: "Research the brand", brief: "Find the brand's colours" },
+            { title: "Draft the captions", brief: "Write the opening line" },
+          ],
+        }),
+        finish(),
+      ],
+      {
+        "Research the brand": [
+          toolCallStep("write", {
+            path: "pieces/research-the-brand/notes.md",
+            content: "Orange and charcoal",
+          }),
+          toolCallStep("write", { path: "storyboard.md", content: "# Mine" }),
+          toolCallStep("handIn", {
+            result:
+              "Orange and charcoal, in pieces/research-the-brand/notes.md",
+          }),
+        ],
+        "Draft the captions": [
+          toolCallStep("handIn", { result: "Stuck in the Stone Age" }),
+        ],
+      },
+    );
+
+    const edit = await StudioServices.editVideo(
+      source(),
+      INPUT,
+      studioContext(task, { script: director }),
+    );
+
+    const workerCalls = director.doGenerateCalls.filter((options) =>
+      promptText(options).includes("You work one piece of a larger task"),
+    );
+
+    const researchCalls = workerCalls.filter((options) =>
+      promptText(options).includes("Find the brand's colours"),
+    );
+
+    expect(workerCalls).toHaveLength(4);
+
+    expect(workerCalls[0]!.tools?.map(({ name }) => name)).toEqual([
+      "bash",
+      "write",
+      "edit",
+      "view",
+      "readSkill",
+      "handIn",
+    ]);
+
+    expect(promptText(researchCalls[1]!)).toMatch(
+      /target 20:00, ceiling 30:00; step 1 of 30\]/,
+    );
+
+    expect(promptText(researchCalls[2]!)).toContain(
+      "pieces/research-the-brand/, the one directory you write in",
+    );
+
+    expect(
+      studio.files.get(projectPath("pieces/research-the-brand/notes.md")),
+    ).toBe("Orange and charcoal");
+
+    expect(studio.files.has(projectPath("storyboard.md"))).toBe(false);
+
+    expect(promptText(director.doGenerateCalls.at(-1)!)).toContain(
+      "Orange and charcoal, in pieces/research-the-brand/notes.md",
+    );
+
+    expect(edit.quality.budget.modelCostCents).toBe(
+      Math.round(director.doGenerateCalls.length * CALL_CENTS),
     );
   });
 
@@ -2149,22 +2252,10 @@ describe("StudioServices", () => {
   it("records a forward that the SDK's own forward_artifact tool delivers on the relay", async () => {
     const studio = stubStudio();
     const network = new MemoryRelay();
-    let forwarded: ForwardedArtifact | undefined;
+    const forwarded: ForwardedArtifact[] = [];
     let edit: StudioEdit | undefined;
 
     stubVid(studio);
-
-    const forwardExplainerFile = (options: LanguageModelV4CallOptions) => {
-      const ran = JSON.parse(runSkillText(options).split("\n")[0]!);
-
-      const file = ran.artifacts.find(
-        ({ name }: { name: string }) => name === "explainer.mp4",
-      );
-
-      forwarded = { taskId: ran.taskId, artifactId: file.id };
-
-      return toolCallStep("forwardArtifact", forwarded);
-    };
 
     const steps = [
       () => briefStep({ ...STUDIO_BRIEF, wantsVideo: false }),
@@ -2173,7 +2264,7 @@ describe("StudioServices", () => {
           skill: EXPLAINER_SKILL,
           task: "Explain gravity",
         }),
-      forwardExplainerFile,
+      forwardExplainerFile(forwarded),
       () => finish(),
     ];
 
@@ -2228,11 +2319,149 @@ describe("StudioServices", () => {
     const results = await task.result();
 
     expect(director.doGenerateCalls).toHaveLength(steps.length);
-    expect(edit?.quality.forwarded).toEqual([forwarded]);
+    expect(edit?.quality.forwarded).toEqual(forwarded);
 
     expect(results.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["explainer.mp4", "edit-project.zip"]),
     );
+  });
+
+  it("turns a research agent's brief into an explainer it delivers in place of a blank canvas", async () => {
+    const studio = stubStudio();
+    const network = new MemoryRelay();
+    const findings = "Tides rise twice a day as the moon pulls the oceans";
+    const researched: string[] = [];
+    const explained: string[] = [];
+    const forwarded: ForwardedArtifact[] = [];
+    let edit: StudioEdit | undefined;
+
+    stubVid(studio);
+    stubCanvas(studio);
+
+    const steps = [
+      () => briefStep(),
+      () =>
+        toolCallStep("delegateTask", {
+          agent: "research",
+          skill: "deep-research",
+          task: "Research how tides work for a one-minute explainer",
+        }),
+      () =>
+        toolCallStep("runSkill", {
+          skill: EXPLAINER_SKILL,
+          task: `Explain how tides work from this brief: ${findings}`,
+        }),
+      forwardExplainerFile(forwarded),
+      () => finish(),
+    ];
+
+    const director = new MockLanguageModelV4({
+      modelId: DEFAULT_MODEL,
+      doGenerate: async (options) =>
+        steps[director.doGenerateCalls.length - 1]!(options),
+    });
+
+    const deepResearch = defineSkill({
+      name: "deep-research",
+      description: "Researches a topic in depth",
+      perform: async (task) => {
+        researched.push(task.text);
+
+        return findings;
+      },
+    });
+
+    const explainer = defineSkill({
+      name: EXPLAINER_SKILL,
+      description: "Makes an explainer video",
+      runsAs: ["oneOff"],
+      perform: async (task) => {
+        explained.push(task.text);
+
+        await task.deliver(
+          artifact("mp4", { name: "explainer.mp4", mimeType: "video/mp4" }),
+        );
+
+        return "Made an explainer";
+      },
+    });
+
+    const makeVideo = defineSkill({
+      name: MAKE_SKILL,
+      description: "Makes a video",
+      default: true,
+      perform: async (task, { agent }) => {
+        edit = await StudioServices.editVideo(
+          canvas(),
+          INPUT,
+          studioContext(task, { script: director }, agent),
+        );
+
+        return "Edited";
+      },
+    });
+
+    const video = await create({
+      name: "video",
+      network,
+      skills: [makeVideo, explainer],
+    });
+
+    const research = await create({
+      name: "research",
+      network,
+      skills: [deepResearch],
+    });
+
+    const requester = await create({ name: "requester", network });
+
+    const agents = [
+      await video.connect(),
+      await research.connect(),
+      await requester.connect(),
+    ];
+
+    onTestFinished(async () => {
+      await Promise.all(agents.map((agent) => agent.close()));
+    });
+
+    const task = await agents[2]!.propose(
+      "video",
+      "Make a one-minute explainer on how tides work, from proper research",
+    );
+
+    const results = await task.result();
+
+    expect(director.doGenerateCalls[1]!.tools?.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([
+        "findAgents",
+        "delegateTask",
+        "waitForTasks",
+        "runSkill",
+        "forwardArtifact",
+        "runSubagents",
+      ]),
+    );
+
+    expect(researched).toEqual([
+      "Research how tides work for a one-minute explainer",
+    ]);
+
+    expect(promptText(director.doGenerateCalls[2]!)).toContain(findings);
+    expect(explained[0]).toContain(findings);
+    expect(edit?.quality.forwarded).toEqual(forwarded);
+
+    expect(
+      studio.commands.filter((command) => /vid (assemble|gate)/.test(command)),
+    ).toEqual([]);
+
+    const names = results.map(({ name }) => name);
+
+    expect(names).toEqual(
+      expect.arrayContaining(["explainer.mp4", "edit-project.zip"]),
+    );
+
+    expect(names).not.toContain("edited.mp4");
   });
 
   it("counts nothing as delivered when a forward is refused", async () => {

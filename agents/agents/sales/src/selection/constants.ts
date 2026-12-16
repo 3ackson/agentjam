@@ -1,4 +1,4 @@
-import type { Budget } from "@agentjam/lib-harness";
+import type { Budget, RequesterTools } from "@agentjam/lib-harness";
 import {
   ACCOUNT_BRIEF_SKILL,
   DRAFT_OUTREACH_SKILL,
@@ -25,6 +25,26 @@ export const MAX_LISTED_PROBLEMS = 8;
 
 export const MAX_RESEARCH_REQUESTS = 2;
 export const MAX_SKILL_REQUESTS = 4;
+
+export const COUNTED_TOOLS: (keyof RequesterTools)[] = [
+  "runSkill",
+  "scheduleForRequester",
+];
+
+// INVARIANT: each of these waits on a task with its own budget, so the sandbox is paused and the
+// clock stopped while it does.
+export const WAITING_TOOLS: (keyof RequesterTools)[] = [
+  "runSkill",
+  "delegateTask",
+  "waitForTasks",
+];
+
+export const SENDING_FIELD = "allowSending";
+
+export const SEND_REFUSAL =
+  `Error: a task this one starts never sends email, so start it with ${SENDING_FIELD} off. Sending needs ` +
+  "the requester to ask for it directly, once their human confirms it.";
+
 export const DEFAULT_SEARCH_RESULTS = 10;
 export const MAX_SEARCH_RESULTS = 25;
 export const OVERSAMPLE = 3;

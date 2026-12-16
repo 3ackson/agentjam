@@ -79,6 +79,7 @@ export const EDITED_FILE = "edited.mp4";
 export const MEDIA_DIR = "media";
 export const REFERENCE_DIR = "reference";
 export const SHOTS_DIR = "shots";
+export const PIECES_DIR = "pieces";
 export const VOICE_DIR = `${MEDIA_DIR}/voice`;
 export const VOICE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 

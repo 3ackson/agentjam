@@ -1,14 +1,9 @@
-import { priceRatio } from "@agentjam/lib-costs";
 import { SteeringServices } from "@agentjam/lib-harness";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { Agent } from "@agentjam/sdk";
-import {
-  RESEARCH_AGENT_NAME,
-  RESEARCH_MAX_PRICE_CENTS,
-  RESEARCH_MAX_PRICE_PRICED_AT,
-  RESEARCH_SKILL,
-} from "./constants.js";
+import { RESEARCH_AGENT_NAME, RESEARCH_SKILL } from "./constants.js";
 import type { ResearchOptions } from "./types.js";
+import { computeResearchPriceCents } from "./utils.js";
 
 class Services {
   public async research(
@@ -20,10 +15,7 @@ class Services {
       skill: RESEARCH_SKILL,
       input: { model },
       attachments,
-      maxPriceCents: Math.round(
-        RESEARCH_MAX_PRICE_CENTS *
-          priceRatio(model, RESEARCH_MAX_PRICE_PRICED_AT),
-      ),
+      maxPriceCents: computeResearchPriceCents(model),
       signal,
     });
 

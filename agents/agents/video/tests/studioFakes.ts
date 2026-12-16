@@ -604,6 +604,33 @@ export const builderModel = (
 export const directorModel = (steps: LanguageModelV4GenerateResult[]) =>
   new MockLanguageModelV4({ modelId: DEFAULT_MODEL, doGenerate: steps });
 
+export const crewModel = (
+  director: LanguageModelV4GenerateResult[],
+  workers: Record<string, LanguageModelV4GenerateResult[]>,
+) => {
+  const taken: Record<string, number> = {};
+  let directed = 0;
+
+  return new MockLanguageModelV4({
+    modelId: DEFAULT_MODEL,
+    doGenerate: async (options) => {
+      const prompt = promptText(options);
+
+      const title = Object.keys(workers).find((name) =>
+        prompt.includes(`{"type":"text","text":"${name}\\n\\n`),
+      );
+
+      if (title === undefined) return director[directed++]!;
+
+      const index = taken[title] ?? 0;
+
+      taken[title] = index + 1;
+
+      return workers[title]![index]!;
+    },
+  });
+};
+
 export const STUDIO_PAGE =
   '<div id="root" data-composition-id="stone-age"><h1>Stuck in the Stone Age</h1></div>';
 

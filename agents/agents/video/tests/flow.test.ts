@@ -434,6 +434,12 @@ describe("explainer-video", () => {
 
     const result = await task.result();
     const [mp4, script] = result;
+    const [animationCall] = vi.mocked(animationModel.doGenerate).mock.calls[0]!;
+
+    expect(animationCall.tools?.map(({ name }) => name)).toEqual([
+      "renderScene",
+      "submitScene",
+    ]);
 
     expect(mp4?.type === "file" && mp4.name).toBe("explainer.mp4");
     expect(mp4?.type === "file" && (await mp4.text())).toBe(FAKE_VIDEO);

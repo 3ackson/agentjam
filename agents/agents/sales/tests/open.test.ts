@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL } from "@agentjam/lib-models";
 import { artifactText, stubSandbox } from "@agentjam/lib-testing";
 import type { Artifact, JsonSchema, OutgoingTask } from "@agentjam/sdk";
 import type {
@@ -16,7 +17,17 @@ import {
   VERIFY_EMAIL_SKILL,
 } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
+import {
+  MAIL_AGENT_NAME,
+  MANAGE_INBOX_SKILL,
+} from "../src/outreach/constants.js";
+import {
+  RESEARCH_AGENT_NAME,
+  RESEARCH_SKILL,
+} from "../src/research/constants.js";
+import { computeResearchPriceCents } from "../src/research/utils.js";
 import { SandboxServices } from "../src/sandbox/services.js";
+import { SEND_REFUSAL } from "../src/selection/constants.js";
 import {
   APOLLO_HOST,
   linkedinHit,
@@ -25,12 +36,37 @@ import {
   zeroBounce,
   ZEROBOUNCE_HOST,
 } from "./fakes.js";
-import { promptText, startNetwork, textStep, toolCallStep } from "./network.js";
+import {
+  promptText,
+  RESEARCH_FINDINGS,
+  startNetwork,
+  textStep,
+  toolCallStep,
+} from "./network.js";
 import { jsonl, projectPath } from "./sandbox.js";
 import type { SalesNetwork } from "./types.js";
 
 const PROSPECTS_FILE = "out/prospects.jsonl";
 const JANE = linkedinHit("Jane Doe - VP Sales at Acme", "janedoe");
+
+const NETWORK_TOOLS = [
+  "findAgents",
+  "getAgent",
+  "prepareDelegates",
+  "sendMessage",
+  "delegateTask",
+  "waitForTasks",
+  "cancelTask",
+];
+
+const WORKER_TOOLS = [
+  ...NETWORK_TOOLS,
+  "searchPeople",
+  "searchWeb",
+  "view",
+  "readSkill",
+  "handIn",
+];
 
 const EMAILS_SCHEMA: JsonSchema = {
   type: "object",
@@ -63,6 +99,53 @@ const script = (...steps: ScriptedStep[]) => {
 
   return doGenerate;
 };
+
+const isWorkerCall = (options: LanguageModelV4CallOptions, title: string) =>
+  promptText(options).includes(`"text":"${title}\\n\\n`);
+
+const crew = (
+  director: ScriptedStep[],
+  workers: Record<string, ScriptedStep[]>,
+) => {
+  const doGenerate = vi.fn(
+    async (
+      options: LanguageModelV4CallOptions,
+    ): Promise<LanguageModelV4GenerateResult> => {
+      const title = Object.keys(workers).find((name) =>
+        isWorkerCall(options, name),
+      );
+
+      const step = (title === undefined ? director : workers[title]!).shift();
+
+      if (step === undefined)
+        throw new Error("The model was called unscripted");
+
+      return typeof step === "function" ? step(options) : step;
+    },
+  );
+
+  network.model.doGenerate = doGenerate;
+
+  return doGenerate;
+};
+
+const workerCalls = (doGenerate: ReturnType<typeof crew>, title: string) =>
+  doGenerate.mock.calls
+    .map(([options]) => options)
+    .filter((options) => isWorkerCall(options, title));
+
+const directorCalls = (doGenerate: ReturnType<typeof crew>, titles: string[]) =>
+  doGenerate.mock.calls
+    .map(([options]) => options)
+    .filter((options) => !titles.some((title) => isWorkerCall(options, title)));
+
+const delegateToMail = (task: string, allowSending: boolean) =>
+  toolCallStep("delegateTask", {
+    agent: MAIL_AGENT_NAME,
+    skill: MANAGE_INBOX_SKILL,
+    task,
+    input: JSON.stringify({ allowSending }),
+  });
 
 const forwardFile = (name: string) => (options: LanguageModelV4CallOptions) => {
   const prompt = promptText(options).replaceAll("\\", "");
@@ -347,7 +430,191 @@ describe("the default skill", () => {
   });
 });
 
+describe("the default skill's workers and network", () => {
+  it("offers workers and the network on the default loop, with no catalog to search", async () => {
+    const doGenerate = script(finish("Nothing to do."));
+
+    await (await proposeOpen("Say hello")).result();
+
+    const tools = toolNames(doGenerate.mock.calls[0]![0]);
+
+    expect(tools).toEqual(
+      expect.arrayContaining(["runSubagents", "runSkill", ...NETWORK_TOOLS]),
+    );
+
+    expect(tools).not.toContain("searchTools");
+    expect(tools).not.toContain("callTool");
+  });
+
+  it("splits account research across workers on the task's clock, and hands in the people they found", async () => {
+    sandbox.on(/leads select/, () => {
+      sandbox.files.set(
+        projectPath(PROSPECTS_FILE),
+        jsonl([
+          { name: "Jane Doe", linkedinUrl: JANE.url, rationale: "Owns sales" },
+        ]),
+      );
+    });
+
+    stubSearch(() => [JANE]);
+
+    const doGenerate = crew(
+      [
+        toolCallStep("runSubagents", {
+          pieces: [
+            { title: "Acme", brief: "Find who leads sales at Acme" },
+            { title: "Globex", brief: "Find who leads sales at Globex" },
+          ],
+        }),
+        toolCallStep("bash", {
+          command: "leads dedupe && leads score && leads select --limit 1",
+          timeoutSeconds: null,
+        }),
+        finish("Jane Doe leads sales at Acme.", PROSPECTS_FILE),
+      ],
+      {
+        Acme: [
+          toolCallStep("searchPeople", { query: "VPs of Sales at Acme" }),
+          toolCallStep("handIn", { result: `Jane Doe, ${JANE.url}` }),
+        ],
+        Globex: [toolCallStep("handIn", { result: "Nobody leads sales" })],
+      },
+    );
+
+    const task = await proposeOpen(
+      "Find who leads sales at Acme and at Globex",
+    );
+
+    const report = reportOf(await task.result());
+    const [acmeStart, acmeSearched] = workerCalls(doGenerate, "Acme");
+    const [, directed] = directorCalls(doGenerate, ["Acme", "Globex"]);
+
+    expect(toolNames(acmeStart!).toSorted()).toEqual(WORKER_TOOLS.toSorted());
+    expect(workerCalls(doGenerate, "Globex")).toHaveLength(1);
+
+    expect(promptText(acmeSearched!)).toMatch(
+      /target 4:00, ceiling 8:00; step 1 of 30\]/,
+    );
+
+    expect(promptText(directed!)).toContain(JANE.url);
+    expect(vi.mocked(SandboxServices.whilePaused)).not.toHaveBeenCalled();
+
+    expect(report).toMatchObject({
+      prospects: [{ name: "Jane Doe", email: { address: "jane@acme.com" } }],
+    });
+  });
+
+  it("has a research agent vet the accounts and a mail agent draft the outreach", async () => {
+    const doGenerate = script(
+      toolCallStep("delegateTask", {
+        agent: RESEARCH_AGENT_NAME,
+        skill: RESEARCH_SKILL,
+        task: "Vet Acme as an account for ticket routing",
+      }),
+      delegateToMail(
+        `Draft a first email to Jane Doe at Acme about ticket routing. ${RESEARCH_FINDINGS}`,
+        false,
+      ),
+      finish("Acme fits, and Jane's email is in your drafts."),
+    );
+
+    const propose = vi.spyOn(network.sales, "propose");
+
+    const task = await proposeOpen(
+      "Vet Acme as an account, then have my mail agent draft a first email to Jane Doe there",
+    );
+
+    const report = reportOf(await task.result());
+
+    expect(network.researchRequests).toEqual([
+      "Vet Acme as an account for ticket routing",
+    ]);
+
+    expect(propose).toHaveBeenCalledWith(
+      RESEARCH_AGENT_NAME,
+      expect.any(String),
+      expect.objectContaining({
+        maxPriceCents: computeResearchPriceCents(DEFAULT_MODEL),
+      }),
+    );
+
+    expect(promptText(doGenerate.mock.calls[1]![0])).toContain(
+      RESEARCH_FINDINGS,
+    );
+
+    expect(network.mailRequests).toMatchObject([
+      {
+        text: expect.stringContaining(RESEARCH_FINDINGS),
+        input: { allowSending: false },
+      },
+    ]);
+
+    expect(vi.mocked(SandboxServices.whilePaused)).toHaveBeenCalledTimes(2);
+
+    expect(report).toMatchObject({
+      answer: "Acme fits, and Jane's email is in your drafts.",
+    });
+  });
+
+  it("refuses a delegation that would let the task it starts send email", async () => {
+    const doGenerate = script(
+      delegateToMail("Email Jane Doe about ticket routing", true),
+      finish("Sending needs your confirmation."),
+    );
+
+    await (await proposeOpen("Email Jane Doe about ticket routing")).result();
+
+    expect(promptText(doGenerate.mock.calls[1]![0])).toContain(SEND_REFUSAL);
+    expect(network.mailRequests).toEqual([]);
+  });
+
+  it("refuses a worker's delegation that would let the task it starts send email", async () => {
+    const doGenerate = crew(
+      [
+        toolCallStep("runSubagents", {
+          pieces: [{ title: "Outreach", brief: "Email Jane Doe at Acme" }],
+        }),
+        finish("Sending needs your confirmation."),
+      ],
+      {
+        Outreach: [
+          delegateToMail("Email Jane Doe about ticket routing", true),
+          toolCallStep("handIn", { result: "Sending was refused" }),
+        ],
+      },
+    );
+
+    await (await proposeOpen("Email Jane Doe at Acme")).result();
+
+    const [, refused] = workerCalls(doGenerate, "Outreach");
+
+    expect(promptText(refused!)).toContain(SEND_REFUSAL);
+    expect(network.mailRequests).toEqual([]);
+  });
+});
+
 describe("the prospect preset", () => {
+  it("keeps its own requester tools, with no workers or network", async () => {
+    const doGenerate = script(
+      ...findJane(),
+      toolCallStep("submitProspects", {
+        icp: "Sales leaders",
+        file: PROSPECTS_FILE,
+      }),
+    );
+
+    await network.runTask(PROSPECT_SKILL, {
+      request: "Find the head of sales at Acme",
+      limit: 1,
+    });
+
+    const tools = toolNames(doGenerate.mock.calls[0]![0]);
+
+    expect(tools).toContain("runSkill");
+    expect(tools).not.toContain("runSubagents");
+    expect(tools).not.toContain("delegateTask");
+  });
+
   it("fills the output the requester asked for from the enriched prospects", async () => {
     script(
       ...findJane(),
