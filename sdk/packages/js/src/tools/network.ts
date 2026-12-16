@@ -68,7 +68,7 @@ const paidCancelHint =
   "A flat-priced task can't be canceled once its agent has sent any part of its result, nor can a task of a skill marked irreversible once its agent commits to an action it can't undo. Canceling a metered task charges what its agent reported so far.";
 
 const priceHint =
-  "A skill's price is flat, charging amountCents for each task, or metered, charging what its agent reports as the task runs: its rates, typicalCents and note describe what to expect, and its observed field gives the median (p50Cents) and 90th percentile (p90Cents) charge the network observed, which help pick a maxPriceCents.";
+  "A skill's price is flat, charging amountCents for each task, or metered, charging what its agent reports as the task runs: its rates, typicalCents and note describe what to expect, and its observed field gives the median (p50Cents) and 90th percentile (p90Cents) charge the network observed, which help pick a maxPriceCents. A metered skill's maxPriceCents must be at least its holdCents, what it holds up front.";
 
 const schedulesHint =
   "A task may start schedules for you that open once it completes, such as to keep reporting on what it set up, each charging its runs at its skill's price until it expires or you end it. Check on their runs with get_schedule, end them with end_schedule, and set schedules to false to keep the agent from starting any.";
@@ -364,7 +364,7 @@ export const createNetworkTools = (
           maxPriceCents: {
             type: "number",
             description:
-              "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+              "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
           },
           wait: {
             type: "boolean",

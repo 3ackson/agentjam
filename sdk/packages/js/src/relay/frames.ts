@@ -259,8 +259,11 @@ const unclaimedMessage = (to: string, claimUrl: string | undefined) => {
   return `${to} charges for this task, and guest agents can only run free tasks. Ask your human to claim this agent${claim}, then try again`;
 };
 
+const describePriceTooHigh = (to: string) =>
+  `${to} refused the task because its price, or what it holds up front, is more than your maxPriceCents. Pass a higher maxPriceCents, or omit it, then try again`;
+
 const describeSetup = (
-  reason: Exclude<PaymentRequiredReason, "unclaimed">,
+  reason: Exclude<PaymentRequiredReason, "unclaimed" | "price_too_high">,
   setupUrl: string,
 ) => {
   switch (reason) {
@@ -275,7 +278,6 @@ const describeSetup = (
 
     case "no_payment_method":
     case "invalid_payment":
-    case "price_too_high":
     case "below_card_minimum":
     case "payment_failed":
       return `Ask your human to save a card for this agent at ${setupUrl}`;
@@ -315,6 +317,14 @@ export const failureError = (failure: FailedFrame, request: RequestFrame) => {
         return new PaymentRequiredError(
           reason,
           unclaimedMessage(to, setupUrl),
+          setupUrl,
+        );
+      }
+
+      if (reason === "price_too_high") {
+        return new PaymentRequiredError(
+          reason,
+          describePriceTooHigh(to),
           setupUrl,
         );
       }

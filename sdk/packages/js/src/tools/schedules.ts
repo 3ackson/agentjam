@@ -63,7 +63,7 @@ const followUpField: Field = {
     maxPriceCents: {
       type: "number",
       description:
-        "The most, in cents, each follow-up may cost if its skill is priced. Omit it to pay its price in full each time",
+        "The most, in cents, each follow-up may cost if its skill is priced, and at least its holdCents if it's metered. Omit it to pay its price in full each time",
     },
   },
 };
@@ -85,7 +85,7 @@ export const scheduleFields: Record<string, Field> = {
   maxPriceCents: {
     type: "number",
     description:
-      "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+      "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
   },
   expiresAt:
     "When to stop running the task, as an ISO 8601 date and time. Omit it to run until the schedule is ended",

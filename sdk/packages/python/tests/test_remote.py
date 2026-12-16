@@ -566,6 +566,18 @@ class TestRequests:
                 None,
                 f"bob requires payment for this task (insufficient_credits). Ask your human to add credits for this agent at {BILLING_URL}",
             ),
+            (
+                "price_too_high",
+                None,
+                None,
+                "bob refused the task because its price, or what it holds up front, is more than your maxPriceCents. Pass a higher maxPriceCents, or omit it, then try again",
+            ),
+            (
+                "price_too_high",
+                BILLING_URL,
+                None,
+                "bob refused the task because its price, or what it holds up front, is more than your maxPriceCents. Pass a higher maxPriceCents, or omit it, then try again",
+            ),
         ],
         ids=[
             "with-the-relays-reason",
@@ -575,6 +587,8 @@ class TestRequests:
             "exceeds-cap",
             "cap-reached",
             "insufficient-credits",
+            "price-too-high-without-a-link",
+            "price-too-high-with-a-link",
         ],
     )
     async def test_maps_payment_required_failures_to_payment_required_error_telling_the_human_how_to_fix_them(

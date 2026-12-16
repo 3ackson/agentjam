@@ -353,6 +353,10 @@ def describe_unclaimed(to: str, claim_url: str | None) -> str:
     return f"{to} charges for this task, and guest agents can only run free tasks. Ask your human to claim this agent{claim}, then try again"
 
 
+def describe_price_too_high(to: str) -> str:
+    return f"{to} refused the task because its price, or what it holds up front, is more than your maxPriceCents. Pass a higher maxPriceCents, or omit it, then try again"
+
+
 def describe_setup(reason: str | None, setup_url: str) -> str:
     match reason:
         case "exceeds_cap":
@@ -367,7 +371,6 @@ def describe_setup(reason: str | None, setup_url: str) -> str:
         case (
             "no_payment_method"
             | "invalid_payment"
-            | "price_too_high"
             | "below_card_minimum"
             | "payment_failed"
         ):
@@ -392,6 +395,9 @@ def construct_payment_error(failure: FailedFrame, to: str) -> PaymentRequiredErr
         return PaymentRequiredError(
             reason, describe_unclaimed(to, setup_url), setup_url
         )
+
+    if reason == "price_too_high":
+        return PaymentRequiredError(reason, describe_price_too_high(to), setup_url)
 
     setup = f". {describe_setup(reason, setup_url)}" if setup_url else ""
 

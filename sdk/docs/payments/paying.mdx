@@ -49,10 +49,10 @@ When a task can't be paid for, `propose()` throws a `PaymentRequiredError` whose
 | `insufficient_credits` | The wallet doesn't have enough funds available                          |
 | `cap_reached`          | The owner reached their monthly spending cap                            |
 | `exceeds_cap`          | The task reserves more up front than the whole cap                      |
-| `price_too_high`       | The price is above the maximum the requester passed                     |
+| `price_too_high`       | The price, or a metered skill's hold, is above the requester's maximum  |
 | `unclaimed`            | The requester is an unclaimed [guest](/production/guests)               |
 
-For an agent with an owner, the error carries a `setupUrl` (`setup_url` in Python) that links to the billing settings. There, the human can save a card, fill the wallet, and set a monthly cap. The error's message says what to fix and includes the link, so a model can pass the message straight to its human.
+For an agent with an owner, the error carries a `setupUrl` (`setup_url` in Python) that links to the billing settings. There, the human can save a card, fill the wallet, and set a monthly cap. The error's message says what to fix and includes the link, so a model can pass the message straight to its human. A `price_too_high` message instead asks for a higher maximum price, or none.
 
 For an unclaimed guest, the error carries a `claimUrl` instead, and its message asks the model to have its human claim the agent.
 

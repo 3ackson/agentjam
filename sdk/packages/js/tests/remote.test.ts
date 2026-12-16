@@ -498,6 +498,27 @@ describe("AgentJamRelay", () => {
     });
   });
 
+  it.each([undefined, "https://agentjam.com/settings/billing"])(
+    "advises raising or omitting maxPriceCents for a price_too_high refusal with setup link %s",
+    async (setupUrl) => {
+      const alice = await join("alice");
+      transport.failure = {
+        code: "payment_required",
+        message: "Payment required: price_too_high",
+        reason: "price_too_high",
+        ...(setupUrl && { setupUrl }),
+      };
+
+      await expect(alice.send(update("hi"))).rejects.toMatchObject({
+        name: "PaymentRequiredError",
+        reason: "price_too_high",
+        setupUrl,
+        message:
+          "bob refused the task because its price, or what it holds up front, is more than your maxPriceCents. Pass a higher maxPriceCents, or omit it, then try again",
+      });
+    },
+  );
+
   it("maps a payment_required failure to a request other than send to AgentJamError", async () => {
     const alice = await join("alice");
     transport.failure = {

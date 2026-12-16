@@ -443,12 +443,33 @@ def test_types_numeric_arguments(tools: dict[str, NetworkTool]) -> None:
 
     assert delegate["maxPriceCents"] == {
         "type": ["number", "null"],
-        "description": "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+        "description": "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
     }
     assert rate["rating"] == {
         "type": "integer",
         "description": "From 1 (poor) to 5 (excellent)",
     }
+
+
+def test_tells_the_model_a_metered_skills_max_price_cents_must_cover_its_hold_cents(
+    tools: dict[str, NetworkTool],
+) -> None:
+    properties = tools["schedule_task"].input_schema["properties"]
+
+    assert properties["maxPriceCents"] == {
+        "type": ["number", "null"],
+        "description": "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
+    }
+    assert properties["then"]["properties"]["maxPriceCents"] == {
+        "type": ["number", "null"],
+        "description": "The most, in cents, each follow-up may cost if its skill is priced, and at least its holdCents if it's metered. Omit it to pay its price in full each time",
+    }
+
+    for name in ("find_agents", "get_agent"):
+        assert (
+            "which help pick a maxPriceCents. A metered skill's maxPriceCents must be at least its holdCents, what it holds up front."
+            in tools[name].description
+        )
 
 
 def test_names_the_peer_and_explains_irreversible_skills(

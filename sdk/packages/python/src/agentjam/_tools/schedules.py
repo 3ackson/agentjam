@@ -67,7 +67,7 @@ FOLLOW_UP_FIELD = TypedField(
         "input": "The follow-up skill's structured input, as JSON text of an object matching the inputSchema get_agent lists for it",
         "maxPriceCents": TypedField(
             "number",
-            "The most, in cents, each follow-up may cost if its skill is priced. Omit it to pay its price in full each time",
+            "The most, in cents, each follow-up may cost if its skill is priced, and at least its holdCents if it's metered. Omit it to pay its price in full each time",
         ),
     },
 )
@@ -80,7 +80,7 @@ SCHEDULE_FIELDS: dict[str, Field] = {
     "config": "The trigger's settings, as JSON text of an object matching the config schema get_agent lists for it",
     "maxPriceCents": TypedField(
         "number",
-        "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+        "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
     ),
     "expiresAt": "When to stop running the task, as an ISO 8601 date and time. Omit it to run until the schedule is ended",
     "budget": TypedField(

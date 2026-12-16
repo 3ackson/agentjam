@@ -785,7 +785,7 @@ describe("network tools", () => {
     expect(delegate.inputSchema.properties.maxPriceCents).toEqual({
       type: ["number", "null"],
       description:
-        "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+        "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
     });
 
     await delegate.execute({ agent: "worker", task: "Go", maxPriceCents: 800 });
@@ -807,6 +807,25 @@ describe("network tools", () => {
         maxPriceCents: "8",
       }),
     ).toBe(failed('"maxPriceCents" must be a number'));
+  });
+
+  it("tells the model a metered skill's maxPriceCents must cover its holdCents", async () => {
+    const alice = await launch({ name: "alice", network: new MemoryRelay() });
+    const { properties } = toolNamed(alice, "schedule_task").inputSchema;
+
+    expect(properties.maxPriceCents).toEqual({
+      type: ["number", "null"],
+      description:
+        "The most each run may cost if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
+    });
+    expect(properties.then?.properties?.maxPriceCents).toEqual({
+      type: ["number", "null"],
+      description:
+        "The most, in cents, each follow-up may cost if its skill is priced, and at least its holdCents if it's metered. Omit it to pay its price in full each time",
+    });
+    expect(toolNamed(alice, "find_agents").description).toContain(
+      "which help pick a maxPriceCents. A metered skill's maxPriceCents must be at least its holdCents, what it holds up front.",
+    );
   });
 
   it("delegate_task sends the skill's structured input, as JSON text or an object", async () => {

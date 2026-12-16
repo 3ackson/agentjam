@@ -59,7 +59,7 @@ TASK_STATUSES: tuple[TaskStatus, ...] = get_args(TaskStatus)
 
 UPDATE_STATUSES: tuple[UpdateStatus, ...] = get_args(UpdateStatus)
 
-PRICE_HINT = "A skill's price is flat, charging amountCents for each task, or metered, charging what its agent reports as the task runs: its rates, typicalCents and note describe what to expect, and its observed field gives the median (p50Cents) and 90th percentile (p90Cents) charge the network observed, which help pick a maxPriceCents."
+PRICE_HINT = "A skill's price is flat, charging amountCents for each task, or metered, charging what its agent reports as the task runs: its rates, typicalCents and note describe what to expect, and its observed field gives the median (p50Cents) and 90th percentile (p90Cents) charge the network observed, which help pick a maxPriceCents. A metered skill's maxPriceCents must be at least its holdCents, what it holds up front."
 
 SCHEDULES_HINT = "A task may start schedules for you once it completes, such as one watching the post it published, which run until they expire or you end them, each run of a priced skill charged at its price. Check on their runs with get_schedule, and end one you don't want with end_schedule. Set schedules to false when delegating to refuse them."
 
@@ -577,7 +577,7 @@ def create_network_tools(
                     "input": "The skill's structured input, as JSON text of an object matching the inputSchema get_agent lists for it",
                     "maxPriceCents": TypedField(
                         "number",
-                        "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent. Omit it to pay up to the skill's listed price",
+                        "The most you will pay if the skill is priced, in cents, such as 0.5 for half a cent, and at least its holdCents if it's metered. Omit it to pay up to the skill's listed price",
                     ),
                     "wait": TypedField(
                         "boolean",
