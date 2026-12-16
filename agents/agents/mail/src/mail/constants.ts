@@ -1,4 +1,4 @@
-import type { MailProvider } from "./types.js";
+import type { MailOperationGroup, MailProvider } from "./types.js";
 
 export const MAIL_PROVIDER_NAMES: Record<MailProvider, string> = {
   gmail: "Gmail",
@@ -74,7 +74,49 @@ export const GMAIL_SYSTEM_LABEL_NAMES = [
   "CATEGORY_FORUMS",
 ];
 
+export const GMAIL_ROOT_URL = "https://gmail.googleapis.com/";
+
+// INVARIANT: every operation of the committed list that sends mail, writes a draft or moves email to the trash
+// is in its group, since a group is all that holds it back from a loop or a worker.
+export const GMAIL_OPERATION_GROUPS: Record<MailOperationGroup, string[]> = {
+  sending: [
+    "gmail.users.messages.send",
+    "gmail.users.drafts.send",
+    "gmail.users.settings.updateVacation",
+    "gmail.users.settings.updateAutoForwarding",
+    "gmail.users.settings.forwardingAddresses.create",
+    "gmail.users.settings.sendAs.create",
+    "gmail.users.settings.sendAs.verify",
+  ],
+  drafting: ["gmail.users.drafts.create", "gmail.users.drafts.update"],
+  trashing: ["gmail.users.messages.trash", "gmail.users.threads.trash"],
+};
+
 export const GRAPH_ROOT_URL = "https://graph.microsoft.com/v1.0";
+
+// INVARIANT: as for Gmail's groups. A message rule and the mailbox settings are sending, since a rule can forward
+// and the settings hold the automatic replies.
+export const OUTLOOK_OPERATION_GROUPS: Record<MailOperationGroup, string[]> = {
+  sending: [
+    "user.message_send",
+    "user.message_reply",
+    "user.message_replyAll",
+    "user.message_forward",
+    "user.mailFolder_CreateMessageRule",
+    "user.mailFolder_UpdateMessageRule",
+    "user_UpdateMailboxSetting",
+  ],
+  drafting: [
+    "user_CreateMessage",
+    "user.mailFolder_CreateMessage",
+    "user.message_createReply",
+    "user.message_createReplyAll",
+    "user.message_createForward",
+    "user.message_CreateAttachment",
+    "user.message.attachment_createUploadSession",
+  ],
+  trashing: ["user_DeleteMessage", "user_DeleteMailFolder"],
+};
 
 // INVARIANT: every request asks for immutable ids, which the agent stores, and for bodies as plain text.
 export const GRAPH_PREFERENCES =

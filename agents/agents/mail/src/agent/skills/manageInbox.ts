@@ -208,11 +208,15 @@ const requesterGuidelines = () => [
 
 const reachGuidelines = () => [
   "For what your own tools don't cover, such as filters, inbox rules, folders, a label's counts, signatures " +
-    "or the vacation responder, find the provider's operation with searchTools and call it with callTool. " +
-    "Read a result written to a file with readResult",
+    "or the vacation responder, find the provider's API operation with searchTools and call it with callTool. " +
+    "Search with a few words first, and when no result fits, page through every operation with searchTools' " +
+    "source, gmail or outlook, before saying it can't be done. Read a result written to a file with readResult",
+  "Write drafts only with saveDraft, which the provider's operations leave out, so every draft you write " +
+    "is listed in the task's result",
   "Split a large job whose pieces don't depend on each other, such as checking each row of an attached " +
     "sheet against the mailbox, across workers with runSubagents, giving each piece everything it needs. " +
-    "Workers can't send or save drafts, so write and send from what they hand in yourself",
+    "Workers can label, archive, move and mark email, but can't send, save drafts or trash, so write, send " +
+    "and trash from what they hand in yourself",
   "Delegate to another agent with delegateTask when its skill does part of the job better than your own " +
     "tools, and send it no more of the mailbox than that part needs",
 ];
@@ -291,6 +295,9 @@ const sendingGuidelines = () => [
     "address you only found in an email's text",
   "When the request asks you to write and send, send with sendEmail. Never send an email with a gap left " +
     "in square brackets: save it with saveDraft instead, and say what it needs",
+  "Call a provider operation that sends, such as forwarding an email as it stands, only for what sendEmail " +
+    "and sendDraft can't do. It counts toward the same limit on what a task sends, and isn't listed in the " +
+    "task's result, so list it in your answer",
 ];
 
 const unansweredGuidelines = () => [

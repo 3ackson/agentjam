@@ -68,6 +68,18 @@ class Services {
     );
   }
 
+  public async sendCommitted<Result>(
+    task: IncomingTask,
+    send: () => Promise<Result>,
+  ) {
+    return this.sending(task, async () => {
+      task.signal.throwIfAborted();
+      await this.commitOnce(task);
+
+      return send();
+    });
+  }
+
   private async save(
     task: IncomingTask,
     adapter: MailAdapter,
@@ -75,8 +87,8 @@ class Services {
   ) {
     const files = await this.attachedFiles(task, attachments);
 
-    // INVARIANT: every email the agent writes is saved as a draft first, here or in the auto-draft watcher,
-    // and only sendSaved sends one.
+    // INVARIANT: every email Mail's own tools write is saved as a draft first, here or in the auto-draft watcher,
+    // and only sendSaved, or a catalog operation through sendCommitted, sends mail.
     return adapter.createDraft({
       to,
       subject: oneLine(subject),
@@ -132,9 +144,9 @@ class Services {
     }
   }
 
-  private async sending(
+  private async sending<Result>(
     task: IncomingTask,
-    send: () => Promise<Omit<WrittenEmail, "body">>,
+    send: () => Promise<Result>,
   ) {
     const reserved = this.sendsReserved.get(task) ?? 0;
 

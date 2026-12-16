@@ -1,27 +1,57 @@
-import type { CatalogSource, SpillWriter } from "@agentjam/lib-harness";
+import {
+  ApiServices,
+  type CatalogEntry,
+  type CatalogSource,
+  type SpillWriter,
+} from "@agentjam/lib-harness";
+import type { IncomingTask } from "@agentjam/sdk";
 import { tool, type Tool } from "ai";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
+import { ComposeServices } from "../../compose/services.js";
+import { emailConnection } from "../../connections/constants.js";
 import type {
-  MailAdapter,
-  MailEffect,
+  MailApi,
+  MailOperationGroup,
   MailProvider,
 } from "../../mail/types.js";
 import { MAX_RESULT_READ_CHARS, RESULTS_DIRECTORY } from "../constants.js";
 
-export const mailCatalogSource = (
-  adapter: MailAdapter,
-  provider: MailProvider,
-  effects: MailEffect[],
-): CatalogSource => ({
-  name: provider,
-  kind: "native",
-  entries: () =>
-    adapter
-      .listCatalogEntries()
-      .filter(({ effect }) => effects.includes(effect)),
+const constructCommittedSend = (
+  entry: CatalogEntry,
+  task: IncomingTask,
+): CatalogEntry => ({
+  ...entry,
+  execute: (input, options) =>
+    ComposeServices.sendCommitted(task, () => entry.execute(input, options)),
 });
+
+export const mailCatalogSource = (
+  { baseUrl, operations, headers, groups }: MailApi,
+  provider: MailProvider,
+  withheld: MailOperationGroup[],
+): CatalogSource => {
+  const sending = new Set(groups.sending);
+
+  const source = ApiServices.source({
+    name: provider,
+    baseUrl,
+    connection: emailConnection,
+    operations,
+    exclude: withheld.flatMap((group) => groups[group]),
+    ...(headers && { headers }),
+  });
+
+  // INVARIANT: an operation that sends commits the task and takes a place under its send cap first, as sendEmail does.
+  return {
+    ...source,
+    entries: async (task) =>
+      (await source.entries(task)).map((entry) =>
+        sending.has(entry.name) ? constructCommittedSend(entry, task) : entry,
+      ),
+  };
+};
 
 /** Where a task keeps the catalog results too large to show, on the host, which its loop and workers read back. */
 export class ResultFiles {

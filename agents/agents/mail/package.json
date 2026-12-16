@@ -11,7 +11,11 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit -p tests",
     "test": "vitest run",
-    "dev": "pnpm build && node -r dotenv/config dist/index.js"
+    "dev": "pnpm build && node -r dotenv/config dist/index.js",
+    "api-operations": "pnpm api-operations:gmail && pnpm api-operations:outlook && pnpm api-operations:outlook-settings",
+    "api-operations:gmail": "pnpm -w api-operations 'https://gmail.googleapis.com/$discovery/rest?version=v1' agents/mail/src/mail/adapters/gmailOperations.ts GMAIL_OPERATIONS --exclude gmail.users.messages.delete --exclude gmail.users.messages.batchDelete --exclude gmail.users.threads.delete --exclude gmail.users.drafts.delete",
+    "api-operations:outlook": "pnpm -w api-operations https://raw.githubusercontent.com/microsoftgraph/msgraph-sdk-powershell/main/openApiDocs/v1.0/Mail.yml agents/mail/src/mail/adapters/outlookOperations.ts OUTLOOK_MAIL_OPERATIONS --rename-path '/users/{user-id}=/me' --path /me/messages --path /me/mailFolders --path /me/inferenceClassification --exclude-path '/childFolders/{mailFolder-id1}' --exclude-path '/mailFolders/{mailFolder-id}/messages/{message-id}' --exclude user.message_permanentDelete --exclude user.mailFolder_permanentDelete",
+    "api-operations:outlook-settings": "pnpm -w api-operations https://raw.githubusercontent.com/microsoftgraph/msgraph-sdk-powershell/main/openApiDocs/v1.0/Users.yml agents/mail/src/mail/adapters/outlookSettingsOperations.ts OUTLOOK_SETTINGS_OPERATIONS --rename-path '/users/{user-id}=/me' --path /me/mailboxSettings"
   },
   "keywords": [],
   "author": "AgentJam Team",

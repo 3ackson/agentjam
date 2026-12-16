@@ -137,6 +137,8 @@ export interface DefaultLoopReach {
   provider: MailProvider;
   canSend: boolean;
   tools: Record<AssistantToolName, Tool>;
+  /** The same tools as `tools`, built for workers, whose bulk plans may not trash. */
+  workerTools: Record<AssistantToolName, Tool>;
   toolNames: AssistantToolName[];
   loop: Pick<AssistantLoop, "clock" | "steps" | "results">;
 }

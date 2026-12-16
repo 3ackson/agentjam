@@ -10,6 +10,7 @@ import { AgentServices } from "../src/agent/services.js";
 import { githubOAuth } from "../src/connections/constants.js";
 import { database } from "../src/database/models.js";
 import { GITHUB_MCP_URL } from "../src/github/constants.js";
+import { PROJECT_DIR } from "../src/sandbox/constants.js";
 import {
   createMockModels,
   stubAssessment,
@@ -78,6 +79,7 @@ let models: MockModels;
 let github: FakeMcpServer;
 let requested: string[];
 let calls: LanguageModelV4CallOptions[];
+let enclosure: ReturnType<typeof stubAssessment>;
 
 const startGitHub = () =>
   FakeMcpServer.start({
@@ -191,7 +193,7 @@ beforeEach(async () => {
   network = new MemoryRelay();
   github = await startGitHub();
   requested = routeGitHub(github);
-  stubAssessment();
+  enclosure = stubAssessment();
   requester = await (await create({ name: "alice", network })).connect();
 });
 
@@ -376,6 +378,42 @@ describe("the Security Request director's reach beyond its sandbox", () => {
     for (const call of calls) {
       expect(readToolResults(call)).not.toContain(LOGIN.password);
     }
+  });
+
+  it("runs a batch of GitHub reads from a project file, redacting the test account's password from the results it writes", async () => {
+    const reads = ["src/search.ts", "seed.sql"].map((path) =>
+      JSON.stringify({ owner: "acme", repo: "shop", path }),
+    );
+
+    await connect([
+      toolCallStep("write", {
+        path: "reads.jsonl",
+        content: reads.join("\n"),
+      }),
+      toolCallStep("callTool", {
+        name: "github.get_file_contents",
+        inputsFile: "reads.jsonl",
+        outputFile: "catalog/reads.jsonl",
+      }),
+    ]);
+
+    const task = await requester.propose(
+      AGENT_NAME,
+      `Check ${SITE_URL}'s cookies`,
+      { input: { url: SITE_URL, login: LOGIN } },
+    );
+
+    await task.result();
+
+    const results = String(
+      enclosure.files.get(`${PROJECT_DIR}/catalog/reads.jsonl`),
+    );
+
+    expect(github.calls).toHaveLength(2);
+    expect(results.trim().split("\n")).toHaveLength(2);
+    expect(results).toContain("SELECT * FROM items");
+    expect(results).toContain("INSERT INTO users");
+    expect(results).not.toContain(LOGIN.password);
   });
 
   it("stops the director once its workers spent its budget, since they share its clock", async () => {

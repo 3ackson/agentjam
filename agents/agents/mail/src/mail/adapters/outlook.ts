@@ -1,10 +1,13 @@
 import { errorMessage } from "@agentjam/lib-errors";
 import { AgentDeclinedError } from "@agentjam/sdk";
 import {
+  GRAPH_PREFERENCES,
+  GRAPH_ROOT_URL,
   MAX_BODY_CHARACTERS,
   OUTLOOK_ARCHIVE_FOLDER,
   OUTLOOK_DRAFT_FIELDS,
   OUTLOOK_MESSAGE_FIELDS,
+  OUTLOOK_OPERATION_GROUPS,
   OUTLOOK_REPLY_FIELDS,
   OUTLOOK_SEARCH_PAGE_SIZE,
   OUTLOOK_STATE_FIELDS,
@@ -20,6 +23,7 @@ import type {
   GraphUser,
   MailAccountAddresses,
   MailAdapter,
+  MailApi,
   MailAttachment,
   MailChange,
   MailDraft,
@@ -47,7 +51,8 @@ import {
   withAngleBrackets,
 } from "../utils.js";
 import { GraphClient } from "./graphClient.js";
-import { OutlookCatalog } from "./outlookCatalog.js";
+import { OUTLOOK_MAIL_OPERATIONS } from "./outlookOperations.js";
+import { OUTLOOK_SETTINGS_OPERATIONS } from "./outlookSettingsOperations.js";
 
 const toKql = ({
   text,
@@ -152,11 +157,19 @@ const toMessage = (message: GraphMessage): MailMessage => ({
  * Search results come back newest first, but Graph's search ranks before it limits, so the limit is approximate.
  */
 export class OutlookAdapter implements MailAdapter {
+  public readonly api: MailApi;
   private readonly client: GraphClient;
   private folders: Promise<GraphFolderIds> | undefined;
 
-  public constructor(accessToken: string, rootUrl?: string) {
+  public constructor(accessToken: string, rootUrl = GRAPH_ROOT_URL) {
     this.client = new GraphClient(accessToken, rootUrl);
+
+    this.api = {
+      baseUrl: rootUrl,
+      operations: [...OUTLOOK_MAIL_OPERATIONS, ...OUTLOOK_SETTINGS_OPERATIONS],
+      headers: { prefer: GRAPH_PREFERENCES },
+      groups: OUTLOOK_OPERATION_GROUPS,
+    };
   }
 
   public async getAccountAddresses(): Promise<MailAccountAddresses> {
@@ -514,12 +527,6 @@ export class OutlookAdapter implements MailAdapter {
         },
       ),
     );
-  }
-
-  public listCatalogEntries() {
-    return new OutlookCatalog(this.client, (threadId, folderId) =>
-      this.moveConversation(threadId, folderId),
-    ).listEntries();
   }
 
   private async createMessage(draft: MailDraft) {

@@ -9,8 +9,10 @@ import {
   GMAIL_DRAFTS_PAGE_SIZE,
   GMAIL_FOLDER_LABEL_IDS,
   GMAIL_INBOX_LABEL_ID,
+  GMAIL_OPERATION_GROUPS,
   GMAIL_READ_CONCURRENCY,
   GMAIL_REPLY_HEADERS,
+  GMAIL_ROOT_URL,
   GMAIL_SEARCH_PAGE_SIZE,
   GMAIL_STATE_HEADERS,
   GMAIL_SUMMARY_HEADERS,
@@ -23,6 +25,7 @@ import type {
   GmailLabelChange,
   MailAccountAddresses,
   MailAdapter,
+  MailApi,
   MailChange,
   MailDraft,
   MailMatchPage,
@@ -48,7 +51,7 @@ import {
   mailboxAddresses,
   messageIdQuery,
 } from "../utils.js";
-import { GmailCatalog } from "./gmailCatalog.js";
+import { GMAIL_OPERATIONS } from "./gmailOperations.js";
 
 const plainTextBody = (
   part: gmail_v1.Schema$MessagePart,
@@ -107,10 +110,17 @@ const toGmailQuery = ({
     .join(" ");
 
 export class GmailAdapter implements MailAdapter {
+  public readonly api: MailApi;
   private readonly client: gmail_v1.Gmail;
 
-  public constructor(accessToken: string, rootUrl?: string) {
+  public constructor(accessToken: string, rootUrl = GMAIL_ROOT_URL) {
     this.client = createGmailClient(accessToken, rootUrl);
+
+    this.api = {
+      baseUrl: rootUrl,
+      operations: GMAIL_OPERATIONS,
+      groups: GMAIL_OPERATION_GROUPS,
+    };
   }
 
   public async getAccountAddresses(): Promise<MailAccountAddresses> {
@@ -392,10 +402,6 @@ export class GmailAdapter implements MailAdapter {
         group[0]!.change,
       );
     }
-  }
-
-  public listCatalogEntries() {
-    return new GmailCatalog(this.client, this).listEntries();
   }
 
   private async modifyMessages(

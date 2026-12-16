@@ -1,4 +1,4 @@
-import type { CatalogEntry } from "@agentjam/lib-harness";
+import type { ApiOperation } from "@agentjam/lib-harness";
 import { z } from "zod";
 import type { OUTLOOK_SEARCH_FOLDERS } from "./constants.js";
 
@@ -256,6 +256,9 @@ export interface MailAccountAddresses {
  * by their human readable names, and each adapter maps them to its provider's identifiers.
  */
 export interface MailAdapter {
+  /** The provider's REST API, whose operations a loop's catalog offers beyond this interface. */
+  readonly api: MailApi;
+
   /**
    * Lists the addresses the account sends mail as.
    *
@@ -449,26 +452,20 @@ export interface MailAdapter {
    * @return Resolves once every message is restored.
    */
   restoreMessages(reversals: MailReversal[]): Promise<void>;
-
-  /**
-   * Lists the provider's own operations beyond this interface, such as its filters, folders and settings,
-   * for a loop's catalog to offer. Listing them reads nothing from the mailbox.
-   *
-   * @return Every entry, each saying whether it reads, changes or sends.
-   */
-  listCatalogEntries(): MailCatalogEntry[];
 }
 
-/** What a catalog entry does to the mailbox, where "sends" covers anything that makes the provider send mail. */
-export type MailEffect = "reads" | "changes" | "sends";
+/**
+ * The API operations a promise of Mail's holds back: those that make the provider send mail, those that write a
+ * draft, which only `saveDraft` writes so `emails.json` lists it, and those that move email to the trash.
+ */
+export type MailOperationGroup = "sending" | "drafting" | "trashing";
 
-export type MailCatalogEntry = CatalogEntry & { effect: MailEffect };
-
-/** A catalog entry as an adapter writes it, whose input the catalog checks against `input` before `execute` runs. */
-export interface MailEntryDefinition<Input extends z.ZodObject> {
-  name: string;
-  summary: string;
-  effect: MailEffect;
-  input: Input;
-  execute: (input: z.infer<Input>) => Promise<unknown>;
+/** A provider's REST API, as its committed operation list describes it. */
+export interface MailApi {
+  baseUrl: string;
+  operations: ApiOperation[];
+  /** Headers every call sends beside the token, such as the preferences Mail's own requests send. */
+  headers?: Record<string, string>;
+  /** The IDs of the operations in each group, which a loop or a worker may be denied. */
+  groups: Record<MailOperationGroup, string[]>;
 }

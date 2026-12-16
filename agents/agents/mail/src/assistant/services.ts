@@ -26,15 +26,16 @@ import { emailConnection } from "../connections/constants.js";
 import { GuideServices } from "../guides/services.js";
 import { createMailAdapter } from "../mail/commands.js";
 import { MAIL_PROVIDER_NAMES } from "../mail/constants.js";
+import type { MailChangeAction, MailOperationGroup } from "../mail/types.js";
 import {
   ASSISTANT_BUDGET,
   ASSISTANT_MAX_STEPS,
-  LOOP_EFFECTS,
+  LOOP_WITHHELD_OPERATIONS,
   MAX_ATTACHMENT_CHARS,
   TOOL_PROGRESS,
-  WORKER_EFFECTS,
   WORKER_INSTRUCTIONS,
-  WORKER_TOOL_NAMES,
+  WORKER_WITHHELD_OPERATIONS,
+  WORKER_WITHHELD_TOOLS,
 } from "./constants.js";
 import { autoDraftTools } from "./tools/autoDraft.js";
 import { mailCatalogSource, ResultFiles } from "./tools/catalog.js";
@@ -96,13 +97,15 @@ class Services {
       drafts: toolNames.includes("saveDraft") || canSend,
     });
 
-    const allTools = {
-      ...mailTools(task, adapter, credentials, bulkActions),
+    const constructTools = (actions: MailChangeAction[]) => ({
+      ...mailTools(task, adapter, credentials, actions),
       ...autoDraftTools(task, adapter, credentials),
       ...reportTools(task, adapter, credentials, model),
       ...questionTools(task),
       readSkill: GuideServices.readTool(guides),
-    };
+    });
+
+    const allTools = constructTools(bulkActions);
 
     const providerName = MAIL_PROVIDER_NAMES[credentials.option];
     const attachments = await this.attachmentTexts(task.attachments);
@@ -124,6 +127,9 @@ class Services {
           provider: credentials.option,
           canSend,
           tools: allTools,
+          workerTools: constructTools(
+            bulkActions.filter((action) => action !== "trash"),
+          ),
           toolNames,
           loop: reach,
         })),
@@ -268,20 +274,25 @@ class Services {
     agent,
     task,
     model,
-    adapter,
+    adapter: { api },
     provider,
     canSend,
     tools,
+    workerTools,
     toolNames,
     loop: { clock, steps, results },
   }: DefaultLoopReach) {
-    const ownTools = { ...pickTools(tools, toolNames), ...results.tools() };
+    const loopTools = { ...pickTools(tools, toolNames), ...results.tools() };
 
-    // INVARIANT: a loop that can't send, and every worker, is offered no catalog entry that sends, so its
-    // catalog neither lists nor calls one.
-    const effects = canSend
-      ? [...LOOP_EFFECTS, "sends" as const]
-      : LOOP_EFFECTS;
+    // INVARIANT: a worker's bulk plans never trash, since its mail tools are built without that change.
+    const ownWorkerTools = {
+      ...pickTools(workerTools, toolNames),
+      ...results.tools(),
+    };
+
+    const withheld: MailOperationGroup[] = canSend
+      ? LOOP_WITHHELD_OPERATIONS
+      : [...LOOP_WITHHELD_OPERATIONS, "sending"];
 
     return DefaultLoopServices.tools({
       agent,
@@ -291,19 +302,16 @@ class Services {
       steps,
       runnableSkills: subtaskSkills(agent.card.skills),
       network: true,
-      sources: [mailCatalogSource(adapter, provider, effects)],
+      sources: [mailCatalogSource(api, provider, withheld)],
       spill: results.spill,
       guard: constructSendingGuard(canSend),
-      ownTools: () => ownTools,
+      ownTools: ({ directory }) =>
+        directory === undefined ? loopTools : ownWorkerTools,
       subagents: {
         instructions: WORKER_INSTRUCTIONS,
-        sources: [mailCatalogSource(adapter, provider, WORKER_EFFECTS)],
+        sources: [mailCatalogSource(api, provider, WORKER_WITHHELD_OPERATIONS)],
         guard: constructSendingGuard(false),
-        withhold: [
-          ...toolNames.filter((name) => !WORKER_TOOL_NAMES.includes(name)),
-          "runSkill",
-          "forwardArtifact",
-        ],
+        withhold: [...WORKER_WITHHELD_TOOLS, "runSkill", "forwardArtifact"],
       },
     });
   }

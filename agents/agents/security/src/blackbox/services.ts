@@ -439,7 +439,18 @@ class Services {
       sources: [GitHubServices.constructCatalogSource()],
       filter: (text) => redacted(text, secrets),
       spill: (name, content) =>
-        this.storeSpilledResult(workspace, name, redacted(content, secrets)),
+        this.storeProjectFile(
+          workspace,
+          posix.join(CATALOG_DIR, name),
+          redacted(content, secrets),
+        ),
+      files: {
+        read: (path) => this.readProjectFile(workspace, path),
+        write: (path, content) =>
+          this.storeProjectFile(workspace, path, redacted(content, secrets)),
+        spillBytes: (name, data) =>
+          this.storeProjectFile(workspace, posix.join(CATALOG_DIR, name), data),
+      },
       ownTools: ({ loop }) => {
         const { view, readSkill } = ToolboxServices.tools(
           { ...toolbox, ...loop, read: [] },
@@ -455,15 +466,22 @@ class Services {
     });
   }
 
-  private async storeSpilledResult(
+  private async storeProjectFile(
     workspace: Workspace,
-    name: string,
-    content: string,
+    path: string,
+    content: string | Uint8Array,
   ) {
-    const path = posix.join(CATALOG_DIR, name);
     await workbench.writeFile(workspace, path, content);
 
     return path;
+  }
+
+  private async readProjectFile(workspace: Workspace, path: string) {
+    const content = await workbench.readFile(workspace, path);
+
+    if (content === undefined) throw new Error(`${path} isn't in the project`);
+
+    return content;
   }
 
   private async finish(run: AssessmentRun, outOfSteps: boolean) {
@@ -674,7 +692,8 @@ class Services {
                 .bullet(
                   "searchTools finds what you can read outside the sandbox, such as the requester's GitHub " +
                     "repositories' code, issues, pull requests, commits and security alerts, and callTool " +
-                    `calls what it found. A result too large to show is written to the project under ${CATALOG_DIR}/`,
+                    "calls what it found, once, or once per line of a JSON Lines file of inputs in the project, " +
+                    `writing the results to a file beside it. A result too large to show is written to the project under ${CATALOG_DIR}/`,
                 )
                 .bullet(
                   "runSubagents splits reading work, such as checking each finding of a report against a " +

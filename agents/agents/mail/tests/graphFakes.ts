@@ -82,6 +82,8 @@ interface FakeGraphRequest {
   path: string;
   query: URLSearchParams;
   body: FakeGraphRequestBody;
+  authorization: string | undefined;
+  prefer: string | string[] | undefined;
 }
 
 interface GraphDeliveryOptions {
@@ -244,6 +246,8 @@ export class FakeGraphServer {
       path,
       query: url.searchParams,
       body,
+      authorization: request.headers.authorization,
+      prefer: request.headers.prefer,
     });
 
     const answer =

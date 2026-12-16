@@ -61,7 +61,7 @@ const LUNCH = {
 const REPLY = { to: [], subject: "", body: "Thanks, we're looking into it." };
 
 const SENDING_CODE =
-  /drafts\.send|messages\.send|sendMail|\/send\b|\/reply\b|\/replyAll\b|\/forward\b|createTransport/;
+  /drafts\.send|messages\.send|sendMail|[/.](send|reply|replyAll|forward)\b|createTransport/;
 
 const SENDING_CALLS = /\.sendDraft\(|ComposeServices\.send/;
 
@@ -454,13 +454,51 @@ describe("sending in Manage Inbox", () => {
     });
   });
 
-  it("sends only through the adapters, which only the send tools reach", async () => {
+  it(`commits before a provider operation sends, counting it toward the ${MAX_SENT_PER_TASK} a task sends`, async () => {
+    const draftIds = await Promise.all(
+      Array.from({ length: MAX_SENT_PER_TASK + 1 }, async (_, index) =>
+        gmailMailbox
+          .adapter()
+          .createDraft({ ...LUNCH, to: [`guest${index}@example.com`] }),
+      ),
+    );
+
+    const answer = answerOf(
+      await manage(
+        "Send every lunch draft through the API",
+        sending(
+          ...draftIds.map((id) => ({
+            toolName: "callTool",
+            input: {
+              name: "gmail.gmail.users.drafts.send",
+              input: JSON.stringify({ userId: "me", body: { id } }),
+            },
+          })),
+        ),
+      ),
+    );
+
+    expect(sentAtCommit).toEqual([0]);
+    expect(gmailMailbox.sent()).toHaveLength(MAX_SENT_PER_TASK);
+
+    expect(answer).toMatchObject({
+      text: expect.stringContaining(
+        `A task sends at most ${MAX_SENT_PER_TASK} emails`,
+      ),
+    });
+  });
+
+  it("sends only through the adapters and the providers' operations, which only the send tools and committed catalog calls reach", async () => {
     expect(await sourcesMatching(SENDING_CODE)).toEqual([
       "mail/adapters/gmail.ts",
+      "mail/adapters/gmailOperations.ts",
       "mail/adapters/outlook.ts",
+      "mail/adapters/outlookOperations.ts",
+      "mail/constants.ts",
     ]);
 
     expect(await sourcesMatching(SENDING_CALLS)).toEqual([
+      "assistant/tools/catalog.ts",
       "assistant/tools/mail.ts",
       "compose/services.ts",
     ]);

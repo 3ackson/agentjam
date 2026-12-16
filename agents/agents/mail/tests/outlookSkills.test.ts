@@ -14,6 +14,7 @@ import {
 import { AGENT_NAME, MANAGE_INBOX_SKILL } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { database } from "../src/database/models.js";
+import { OUTLOOK_CREDENTIALS } from "./fakes.js";
 import { FOLDER_IDS, graphServer } from "./graphFakes.js";
 import {
   answerStep,
@@ -28,13 +29,12 @@ vi.mock("ioredis", async () => ({
 }));
 
 vi.mock("../src/connections/constants.js", async () => {
-  const { fakeEmailConnection, OUTLOOK_CREDENTIALS } =
-    await import("./fakes.js");
+  const fakes = await import("./fakes.js");
 
   return {
     emailConnection: {
-      ...fakeEmailConnection,
-      credentials: async () => OUTLOOK_CREDENTIALS,
+      ...fakes.fakeEmailConnection,
+      credentials: async () => fakes.OUTLOOK_CREDENTIALS,
     },
   };
 });
@@ -203,6 +203,86 @@ describe("Mail skills on an Outlook account", () => {
       FOLDER_IDS.sentitems,
     ]);
   });
+
+  it("calls Graph's own operations under /me with the account's token and Mail's preferences", async () => {
+    const model = scriptedModel(
+      () =>
+        toolCallStep({
+          toolName: "callTool",
+          input: {
+            name: "outlook.user_GetMailFolder",
+            input: JSON.stringify({ "mailFolder-id": "inbox" }),
+          },
+        }),
+      () => answerStep("Found your inbox"),
+    );
+
+    await connectMail(model);
+
+    const task = await requester.propose(AGENT_NAME, "Find my inbox folder", {
+      skill: MANAGE_INBOX_SKILL,
+      input: {},
+    });
+
+    await task.result();
+
+    expect(conversationText(model.doStreamCalls[1]?.prompt)).toContain(
+      FOLDER_IDS.inbox,
+    );
+
+    expect(graphServer.requests).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/me/mailFolders/inbox",
+        authorization: `Bearer ${OUTLOOK_CREDENTIALS.token}`,
+        prefer: expect.stringContaining('IdType="ImmutableId"'),
+      }),
+    );
+  });
+
+  it.each([
+    [false, []],
+    [
+      true,
+      ["outlook.user.message_forward", "outlook.user_UpdateMailboxSetting"],
+    ],
+  ])(
+    "offers Graph's operations that send only while the task may send (allowSending %s)",
+    async (allowSending, offered) => {
+      const sending = [
+        "outlook.user.message_forward",
+        "outlook.user_UpdateMailboxSetting",
+      ];
+
+      const model = scriptedModel(
+        () =>
+          toolCallStep({
+            toolName: "searchTools",
+            input: { names: [...sending, "outlook.user_CreateMessage"] },
+          }),
+        () => answerStep("Done"),
+      );
+
+      await connectMail(model);
+
+      const task = await requester.propose(AGENT_NAME, "What can you send?", {
+        skill: MANAGE_INBOX_SKILL,
+        input: { allowSending },
+      });
+
+      await task.result();
+
+      const found = conversationText(model.doStreamCalls[1]?.prompt);
+
+      for (const name of sending) {
+        expect(found.includes(`no tool is named ${name}`)).toBe(
+          !offered.includes(name),
+        );
+      }
+
+      expect(found).toContain("no tool is named outlook.user_CreateMessage");
+    },
+  );
 
   it("refuses an account input that names no account", async () => {
     await connectMail(new MockLanguageModelV4({ modelId: "gpt-6-luna" }));

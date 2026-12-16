@@ -1,4 +1,4 @@
-import { useMemoryMongo } from "@agentjam/lib-testing";
+import { artifactText, useMemoryMongo } from "@agentjam/lib-testing";
 import { attachment, create, MemoryRelay, type Agent } from "@agentjam/sdk";
 import { MockLanguageModelV4 } from "ai/test";
 import {
@@ -75,6 +75,19 @@ const NETWORK_TOOLS = [
 ];
 
 const SENDING_TOOLS = ["sendEmail", "sendDraft", "saveDraft"];
+
+const FILTERS_CREATE = "gmail.gmail.users.settings.filters.create";
+
+const VACATION_UPDATE = "gmail.gmail.users.settings.updateVacation";
+
+const WITHHELD_FROM_WORKERS = [
+  VACATION_UPDATE,
+  "gmail.gmail.users.messages.send",
+  "gmail.gmail.users.drafts.create",
+  "gmail.gmail.users.messages.trash",
+];
+
+const AWAY = { enableAutoReply: true, responseBodyPlainText: "Away" };
 
 const RECEIPTS = [
   {
@@ -157,6 +170,12 @@ const callTool = (name: string, input: object) =>
 
 const searchTools = (query: string) =>
   toolCallStep({ toolName: "searchTools", input: { query } });
+
+const searchNames = (names: string[]) =>
+  toolCallStep({ toolName: "searchTools", input: { names } });
+
+const labelIdOf = (name: string) =>
+  gmailServer.labels.find((label) => label.name === name)?.id;
 
 const runSubagents = (pieces: typeof ROW_PIECES) =>
   toolCallStep({ toolName: "runSubagents", input: { pieces } });
@@ -248,18 +267,14 @@ describe("Manage Inbox's default loop", () => {
 
     await manageInbox("Can you sort new receipts into a label?");
 
-    expect(promptOfCall(1)).toContain("gmail.createFilter");
+    expect(promptOfCall(1)).toContain(FILTERS_CREATE);
     expect(requestCounts[1]).toBe(requestCounts[0]);
   });
 
-  it("neither lists nor calls an entry that sends while the task can't send", async () => {
+  it("neither lists nor calls an operation that sends while the task can't send", async () => {
     await connectMail([
-      () => searchTools("vacation responder auto-reply"),
-      () =>
-        callTool("gmail.setVacationResponder", {
-          enabled: true,
-          message: "Away",
-        }),
+      () => searchTools("vacation responder auto reply settings"),
+      () => callTool(VACATION_UPDATE, { userId: "me", body: AWAY }),
       () => answerStep("Turning the responder on needs allowSending."),
     ]);
 
@@ -267,32 +282,77 @@ describe("Manage Inbox's default loop", () => {
 
     const [found, refused] = [promptOfCall(1), promptOfCall(2)];
 
-    expect(found).toContain("gmail.getVacationResponder");
-    expect(found).not.toContain("gmail.setVacationResponder");
-    expect(refused).toContain("no tool is named gmail.setVacationResponder");
+    expect(found).toContain("gmail.gmail.users.settings.getVacation");
+    expect(found).not.toContain(VACATION_UPDATE);
+    expect(refused).toContain(`no tool is named ${VACATION_UPDATE}`);
     expect(gmailServer.vacation).toEqual({ enableAutoReply: false });
   });
 
-  it("lists and calls an entry that sends once the task may send", async () => {
+  it("lists and calls an operation that sends once the task may send", async () => {
     await connectMail([
-      () => searchTools("vacation responder auto-reply"),
-      () =>
-        callTool("gmail.setVacationResponder", {
-          enabled: true,
-          message: "Away",
-        }),
+      () => searchTools("vacation responder auto reply settings"),
+      () => callTool(VACATION_UPDATE, { userId: "me", body: AWAY }),
       () => answerStep("Your responder is on."),
     ]);
 
     await manageInbox("Turn on my vacation responder", true);
 
-    expect(promptOfCall(1)).toContain("gmail.setVacationResponder");
+    expect(promptOfCall(1)).toContain(VACATION_UPDATE);
 
     expect(gmailServer.vacation).toMatchObject({
       enableAutoReply: true,
       responseBodyPlainText: "Away",
     });
   });
+
+  it("reports an operation that deletes to the requester, beside the answer", async () => {
+    gmailServer.filters.push({
+      id: "f-acme",
+      criteria: { from: "receipts@acme.example.com" },
+      action: { addLabelIds: [] },
+    });
+
+    await connectMail([
+      () =>
+        callTool("gmail.gmail.users.settings.filters.delete", {
+          userId: "me",
+          id: "f-acme",
+        }),
+      () => answerStep("Deleted the Acme filter."),
+    ]);
+
+    const artifacts = await manageInbox("Delete my Acme receipts filter");
+
+    expect(gmailServer.filters).toEqual([]);
+
+    expect(artifactText(artifacts, "destructive-calls.md")).toContain(
+      "gmail.gmail.users.settings.filters.delete",
+    );
+  });
+
+  it.each([false, true])(
+    "never offers an operation that writes a draft, whatever allowSending (%s)",
+    async (allowSending) => {
+      await connectMail([
+        () =>
+          searchNames([
+            "gmail.gmail.users.drafts.create",
+            "gmail.gmail.users.drafts.update",
+          ]),
+        () => answerStep("Drafts go through saveDraft."),
+      ]);
+
+      await manageInbox("Write a draft through the API", allowSending);
+
+      expect(promptOfCall(1)).toContain(
+        "no tool is named gmail.gmail.users.drafts.create",
+      );
+
+      expect(promptOfCall(1)).toContain(
+        "no tool is named gmail.gmail.users.drafts.update",
+      );
+    },
+  );
 
   it("refuses a skill or a delegated task that would send, while the task can't send", async () => {
     await connectMail([
@@ -326,14 +386,14 @@ describe("Manage Inbox's default loop", () => {
     expect(gmailServer.sent).toEqual([]);
   });
 
-  it("gives workers reading and labeling tools and a read-only catalog, never sending, even when the task may send", async () => {
+  it("gives workers the loop's tools and catalog but what sends, drafts, trashes or asks, even when the task may send", async () => {
     await connectMail(
       [() => runSubagents(ROW_PIECES.slice(1)), () => answerStep("Done")],
       (call) =>
         workerResults(call).includes("searchTools")
           ? toolCallResult("handIn", { result: workerResults(call) })
           : toolCallResult("searchTools", {
-              query: "vacation responder filter",
+              names: [FILTERS_CREATE, ...WITHHELD_FROM_WORKERS],
             }),
     );
 
@@ -344,8 +404,13 @@ describe("Manage Inbox's default loop", () => {
         "searchEmails",
         "readThread",
         "addLabels",
+        "archiveThreads",
+        "previewBulkChange",
+        "applyBulkChange",
+        "categorizeEmails",
         "readResult",
         "searchTools",
+        "callTool",
         "handIn",
       ]),
     );
@@ -353,7 +418,8 @@ describe("Manage Inbox's default loop", () => {
     for (const name of [
       ...SENDING_TOOLS,
       "trashThreads",
-      "applyBulkChange",
+      "addAutoDraftRule",
+      "extractInvoices",
       "askRequester",
       "runSubagents",
     ]) {
@@ -362,9 +428,30 @@ describe("Manage Inbox's default loop", () => {
 
     const searched = workerResults(model.doGenerateCalls[1]!);
 
-    expect(searched).toContain("gmail.getVacationResponder");
-    expect(searched).not.toContain("gmail.setVacationResponder");
-    expect(searched).not.toContain("gmail.createFilter");
+    expect(searched).not.toContain(`no tool is named ${FILTERS_CREATE}`);
+
+    for (const name of WITHHELD_FROM_WORKERS) {
+      expect(searched).toContain(`no tool is named ${name}`);
+    }
+  });
+
+  it("refuses a worker's bulk plan that trashes", async () => {
+    await connectMail(
+      [() => runSubagents(ROW_PIECES.slice(1)), () => answerStep("Done")],
+      (call) =>
+        workerResults(call).includes("previewBulkChange")
+          ? toolCallResult("handIn", { result: workerResults(call) })
+          : toolCallResult("previewBulkChange", {
+              query: "from:receipts@acme.example.com",
+              change: { action: "trash" },
+            }),
+    );
+
+    await manageInbox("Clear out the Umbrella receipts");
+
+    expect(workerResults(model.doGenerateCalls[1]!)).toContain(
+      `can't "trash" emails in bulk`,
+    );
   });
 
   it("refuses a worker's delegated task that would send, even when the task may send", async () => {
@@ -399,7 +486,10 @@ describe("Manage Inbox's default loop", () => {
     await manageInbox("Check the Umbrella receipt");
 
     expect(promptOfCall(2)).toContain("Time is up");
-    expect(promptOfCall(2)).not.toContain("gmail.listFilters");
+
+    expect(promptOfCall(2)).not.toContain(
+      "gmail.gmail.users.settings.filters.list",
+    );
   });
 
   it("reconciles the inbox's receipts against an attached sheet across workers, labeling and filtering, sending nothing", async () => {
@@ -418,9 +508,12 @@ describe("Manage Inbox's default loop", () => {
             input: { threadIds, labels: ["Reconciled"] },
           }),
         () =>
-          callTool("gmail.createFilter", {
-            from: "receipts@acme.example.com",
-            addLabels: ["Receipts"],
+          callTool(FILTERS_CREATE, {
+            userId: "me",
+            body: {
+              criteria: { from: "receipts@acme.example.com" },
+              action: { addLabelIds: [labelIdOf("Reconciled")] },
+            },
           }),
         () =>
           answerStep(
@@ -442,8 +535,8 @@ describe("Manage Inbox's default loop", () => {
 
     const task = await requester.propose(
       AGENT_NAME,
-      "Reconcile my receipts against the attached sheet, label the matched ones Reconciled, and file Acme's " +
-        "future receipts under Receipts",
+      "Reconcile my receipts against the attached sheet, label the matched ones Reconciled, and label Acme's " +
+        "future receipts Reconciled too",
       { attachments: [attachment(SHEET, { name: "expenses.csv" })] },
     );
 
@@ -473,7 +566,7 @@ describe("Manage Inbox's default loop", () => {
           from: "receipts@acme.example.com",
         }),
         action: expect.objectContaining({
-          addLabelIds: [labelIds.get("Receipts")],
+          addLabelIds: [labelIds.get("Reconciled")],
         }),
       }),
     ]);
