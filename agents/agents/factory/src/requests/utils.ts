@@ -1,99 +1,123 @@
-import type { ObjectDraft } from "@agentjam/lib-harness";
 import {
-  artifact,
-  type Artifact,
+  clockNote,
+  fillMissingInput,
+  timeIsUp,
+  type ToolOutput,
+} from "@agentjam/lib-harness";
+import {
+  type IncomingTask,
   type JsonObject,
-  type ProfileSkill,
+  type SkillCard,
 } from "@agentjam/sdk";
-import { z } from "zod";
-import { HANDLE_REQUEST_SKILL_NAME } from "../agent/constants.js";
-import { ROUTE_NOUN } from "./constants.js";
-import type {
-  RequestInput,
-  Route,
-  RouteDraft,
-  RoutedRequest,
+import type { ModelMessage } from "ai";
+import type { IncidentRecord } from "../incidents/types.js";
+import { FINISH_TOOL_NAME } from "../investigation/constants.js";
+import {
+  inputPropertiesSchema,
+  skillCallSchema,
+  type PinnedCall,
+  type RequestInput,
+  type RequestLoop,
 } from "./types.js";
 
-export const isRoutableSkill = (
-  skill: ProfileSkill,
-): skill is ProfileSkill & { input: z.ZodObject } =>
-  skill.name !== HANDLE_REQUEST_SKILL_NAME &&
-  skill.visibility !== "private" &&
-  (skill.runsAs?.includes("oneOff") ?? true) &&
-  skill.input instanceof z.ZodObject &&
-  "repository" in skill.input.shape;
+export const runTimed = async (
+  { clock, steps }: Pick<RequestLoop, "clock" | "steps">,
+  work: () => Promise<string>,
+) => {
+  if (timeIsUp(clock)) {
+    return `Time is up, so this didn't run. Call ${FINISH_TOOL_NAME} with what you have.\n${clockNote(clock, steps)}`;
+  }
 
-export const isScheduledSkill = ({ visibility, runsAs }: ProfileSkill) =>
-  visibility !== "private" &&
-  runsAs !== undefined &&
-  !runsAs.includes("oneOff");
+  return `${await work()}\n${clockNote(clock, steps)}`;
+};
+
+export const constructToolOutput = (message: string): ToolOutput => ({
+  message,
+  images: [],
+});
+
+export const listRunnableSkills = (skills: readonly SkillCard[]) =>
+  skills
+    .filter(
+      ({ visibility, runsAs, default: isDefault }) =>
+        visibility !== "private" &&
+        // INVARIANT: the default skill is the request's own, so a request never runs it as a subtask.
+        isDefault !== true &&
+        (runsAs?.includes("oneOff") ?? true),
+    )
+    .map(({ name }) => name);
 
 /**
- * Reads the route a model drafted for a request into the task to propose, with the request's repository
- * and model in place of whatever the draft wrote for them.
+ * Pins the input of a skill the model runs or schedules to the request's own model, and to its own
+ * repository unless the request's text names the one the model wrote, so neither comes from a draft
+ * that something the request quoted could have steered.
  *
- * @param draft The model's route, naming a skill.
- * @param routes Every skill the request may be handed to.
- * @param request The request's repository and model.
- * @return The routed request, or what is wrong with the draft, each to send back to the model.
+ * @param call The tool call's arguments, as the model wrote them.
+ * @param skills The agent's skill cards, whose input schemas say which skills take a repository or a model.
+ * @param request The request's text and input.
+ * @return The call with its input filled in and pinned, the call as written when the SDK will refuse it anyway, or why
+ * the call is refused when it names a repository the request doesn't.
  */
-export const readRoutedDraft = (
-  { route: skill, input }: RouteDraft,
-  routes: Route[],
-  { repository, model }: RequestInput,
-): ObjectDraft<RoutedRequest> => {
-  const route = routes.find((candidate) => candidate.skill === skill);
-  const written = parseJsonObject(input);
+export const pinSkillInput = (
+  call: unknown,
+  skills: SkillCard[],
+  {
+    text,
+    input: { repository, model },
+  }: Pick<IncomingTask<RequestInput>, "text" | "input">,
+): PinnedCall => {
+  const filled = fillMissingInput(call, skills);
+  const parsed = skillCallSchema.safeParse(filled);
 
-  if (route === undefined) {
-    return {
-      value: undefined,
-      issues: [`The ${ROUTE_NOUN}'s route: name one of the skills listed`],
-    };
+  if (!parsed.success || parsed.data.input === undefined) {
+    return { call: filled };
   }
 
-  if (written === undefined) {
-    return {
-      value: undefined,
-      issues: [`The ${ROUTE_NOUN}'s input: write it as one JSON object`],
-    };
-  }
+  const { skill, input } = parsed.data;
 
-  const routed = {
-    ...written,
-    repository,
-    ...("model" in route.input.shape ? { model } : {}),
-  };
+  const card = skills.find((each) =>
+    skill === undefined ? each.default === true : each.name === skill,
+  );
 
-  const parsed = route.input.safeParse(routed);
+  const written = readJsonObject(input);
 
-  return parsed.success
-    ? { value: { route, input: routed }, issues: [] }
-    : {
-        value: undefined,
-        issues: parsed.error.issues.map(
-          ({ path, message }) =>
-            `The ${ROUTE_NOUN}'s ${["input", ...path].join(".")}: ${message}`,
-        ),
+  if (card === undefined || written === undefined) return { call: filled };
+
+  const properties =
+    inputPropertiesSchema.safeParse(card.inputSchema).data?.properties ?? {};
+
+  const pinned = { ...written };
+
+  if ("model" in properties) pinned.model = model;
+
+  if ("repository" in properties) {
+    const chosen =
+      typeof written.repository === "string" ? written.repository : undefined;
+
+    const isNamed =
+      chosen !== undefined && text.toLowerCase().includes(chosen.toLowerCase());
+
+    if (!isNamed && repository === undefined && chosen !== undefined) {
+      return {
+        refusal:
+          `The request names no repository ${chosen}, so ${card.name} can't run on it. Use a repository ` +
+          "the request's text names, or ask the requester for one in your answer.",
       };
+    }
+
+    const own = isNamed ? chosen : repository;
+
+    if (own !== undefined) pinned.repository = own;
+  }
+
+  return { call: { ...parsed.data, input: pinned } };
 };
 
-export const forwardedArtifact = (received: Artifact) => {
-  const key = received.key === undefined ? {} : { key: received.key };
+const readJsonObject = (input: string | JsonObject): JsonObject | undefined => {
+  if (typeof input !== "string") return input;
 
-  if (received.type === "file") return artifact(received, key);
-
-  return artifact(received.text, {
-    ...key,
-    ...(received.name === undefined ? {} : { name: received.name }),
-    ...(received.mimeType === undefined ? {} : { mimeType: received.mimeType }),
-  });
-};
-
-const parseJsonObject = (text: string): JsonObject | undefined => {
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(input);
 
     return typeof parsed === "object" &&
       parsed !== null &&
@@ -104,3 +128,35 @@ const parseJsonObject = (text: string): JsonObject | undefined => {
     return undefined;
   }
 };
+
+export const describeIncident = ({
+  _id,
+  title,
+  status,
+  source,
+  updatedAt,
+  issueUrl,
+  pullRequestUrl,
+}: IncidentRecord) => {
+  const links = [issueUrl, pullRequestUrl].filter((link) => link !== undefined);
+
+  return (
+    `- ${_id.toString()}: ${title} (${status}, from ${source}, updated ${updatedAt.toISOString()})` +
+    (links.length === 0 ? "" : ` ${links.join(" ")}`)
+  );
+};
+
+export const findLastAnswer = (messages: ModelMessage[]) =>
+  messages
+    .flatMap(({ role, content }) => {
+      if (role !== "assistant") return [];
+
+      if (typeof content === "string") return [content];
+
+      return [
+        content
+          .flatMap((part) => (part.type === "text" ? [part.text] : []))
+          .join(""),
+      ];
+    })
+    .findLast((text) => text.trim() !== "");

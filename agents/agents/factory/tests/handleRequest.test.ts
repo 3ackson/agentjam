@@ -1,33 +1,43 @@
 import { DEFAULT_MODEL } from "@agentjam/lib-models";
-import { useMemoryMongo } from "@agentjam/lib-testing";
-import { attachment, type LabeledContent } from "@agentjam/sdk";
+import { stubSandbox, useMemoryMongo } from "@agentjam/lib-testing";
+import {
+  attachment,
+  type JsonObject,
+  type JsonSchema,
+  type LabeledContent,
+} from "@agentjam/sdk";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   AGENT_ADDRESS,
   BUILD_FEATURE_SKILL_NAME,
   FIX_SENTRY_ERRORS_SKILL_NAME,
   HANDLE_REQUEST_SKILL_NAME,
+  INVESTIGATE_BUG_REPORT_SKILL_NAME,
+  RELIABILITY_DIGEST_SKILL_NAME,
   SEARCH_SPLUNK_LOGS_SKILL_NAME,
 } from "../src/agent/constants.js";
-import {
-  EXPLORE_REPOSITORY_SKILL_NAME,
-  IMPLEMENT_CHANGE_SKILL_NAME,
-  MONITOR_REVIEWS_SKILL_NAME,
-} from "../src/coder/constants.js";
+import { AgentServices } from "../src/agent/services.js";
+import { BugReportServices } from "../src/bugReports/services.js";
+import { MONITOR_REVIEWS_SKILL_NAME } from "../src/coder/constants.js";
 import { database } from "../src/database/models.js";
 import { FeatureBuildModel } from "../src/features/models.js";
-import type { RouteDraft } from "../src/requests/types.js";
+import { FeatureServices } from "../src/features/services.js";
+import { IncidentModel } from "../src/incidents/models.js";
+import { requestInputSchema } from "../src/requests/types.js";
+import { REQUEST_SANDBOX_TAGS } from "../src/sandbox/constants.js";
 import { SandboxServices } from "../src/sandbox/services.js";
 import {
   ANSWER_MARKDOWN,
   artifactText,
   CHANGE_PLAN,
-  createMockModel,
   promptText,
   PULL_REQUEST_REPORT,
-  scriptedModel,
   textStep,
+  toolCallStep,
+  type ModelCall,
+  type ModelStep,
 } from "./fakes.js";
 import { connectFactoryNetwork, type FactoryNetwork } from "./network.js";
 
@@ -56,39 +66,107 @@ const REQUEST = "Let shoppers save products to a wishlist.";
 
 const PULL_REQUEST_URL = "https://github.com/acme/shop/pull/8";
 
+const ANSWER = "The wishlist is built and reviewed.";
+
 const DECLINE_REASON = "Nothing the factory reaches books flights.";
 
-const routedTo = (route: string | null, input: object = {}): RouteDraft => ({
-  route,
-  reason: route === null ? DECLINE_REASON : `${route} does what it asks.`,
-  input: JSON.stringify(input),
+const SUMMARY_SCHEMA: JsonSchema = {
+  type: "object",
+  properties: { summary: { type: "string" } },
+  required: ["summary"],
+  additionalProperties: false,
+};
+
+const finishStep = (answer = ANSWER) => toolCallStep("finish", { answer });
+
+const toolNames = (call: ModelCall | undefined) =>
+  (call?.tools ?? []).map(({ name }) => name);
+
+const isLoopCall = (call: ModelCall) => toolNames(call).includes("finish");
+
+const loopCalls = (model: MockLanguageModelV4) =>
+  model.doGenerateCalls.filter(isLoopCall);
+
+type LoopStep = ModelStep | ((call: ModelCall) => ModelStep);
+
+const subtaskSchema = z.object({
+  taskId: z.string(),
+  artifacts: z.array(z.object({ id: z.string(), name: z.string().optional() })),
 });
 
-const routeStep = (draft: RouteDraft) => textStep(JSON.stringify(draft));
+const readLastToolText = ({ prompt }: ModelCall) => {
+  const [result] = prompt
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .slice(-1);
+
+  const output = result?.type === "tool-result" ? result.output : undefined;
+  const [part] = output?.type === "content" ? output.value : [];
+
+  return part?.type === "text" ? part.text : "";
+};
+
+const forwardSteps = (names: string[]): LoopStep[] => {
+  let subtask: z.infer<typeof subtaskSchema> | undefined;
+
+  return names.map((name) => (call) => {
+    const [result = ""] = readLastToolText(call).split("\n");
+    subtask ??= subtaskSchema.parse(JSON.parse(result));
+
+    return toolCallStep("forwardArtifact", {
+      taskId: subtask.taskId,
+      artifactId: subtask.artifacts.find((each) => each.name === name)?.id,
+    });
+  });
+};
+
+const readFileId = (call: ModelCall, name: string) =>
+  new RegExp(`${name}: ([\\w-]+)`).exec(promptText(call))?.[1];
+
+const loopModel = (
+  steps: LoopStep[],
+  answer: () => unknown = () => ({}),
+  modelId = "gpt-6-luna",
+) => {
+  let taken = 0;
+
+  return new MockLanguageModelV4({
+    modelId,
+    doGenerate: async (call) => {
+      if (!isLoopCall(call)) return textStep(JSON.stringify(answer()));
+
+      const step = steps[taken++] ?? finishStep();
+
+      return typeof step === "function" ? step(call) : step;
+    },
+  });
+};
 
 let network: FactoryNetwork;
 
-const connectRouter = async (route: RouteDraft | MockLanguageModelV4) => {
-  network = await connectFactoryNetwork(
-    route instanceof MockLanguageModelV4 ? route : createMockModel(() => route),
-  );
+const connect = async (model: MockLanguageModelV4) => {
+  network = await connectFactoryNetwork(model);
 };
 
 const handle = async (
   text: string,
   {
-    input = {},
+    input = { repository: REPOSITORY },
     attachments,
-  }: { input?: object; attachments?: LabeledContent[] } = {},
-) => {
-  const task = await network.requester.propose(AGENT_ADDRESS, text, {
-    skill: HANDLE_REQUEST_SKILL_NAME,
-    input: { repository: REPOSITORY, ...input },
+    outputSchema,
+    schedules,
+  }: {
+    input?: JsonObject;
+    attachments?: LabeledContent[];
+    outputSchema?: JsonSchema;
+    schedules?: false;
+  } = {},
+) =>
+  network.requester.propose(AGENT_ADDRESS, text, {
+    input,
     ...(attachments === undefined ? {} : { attachments }),
+    ...(outputSchema === undefined ? {} : { outputSchema }),
+    ...(schedules === undefined ? {} : { schedules }),
   });
-
-  return task.result();
-};
 
 describe("Handle Request", () => {
   useMemoryMongo(database, { clearAfterEach: true });
@@ -97,9 +175,52 @@ describe("Handle Request", () => {
     await network?.close();
   });
 
-  it("hands a request one of its own skills does to that skill, through the factory itself, and delivers what it delivered", async () => {
-    await connectRouter(
-      routedTo(BUILD_FEATURE_SKILL_NAME, { maxPullRequests: 1 }),
+  it("is the factory's default skill, public, priced and summarized, taking an empty input", () => {
+    const skill = AgentServices.skills.find(
+      ({ name }) => name === HANDLE_REQUEST_SKILL_NAME,
+    );
+
+    expect(skill).toMatchObject({ default: true, price: { model: "metered" } });
+    expect(skill?.visibility).toBeUndefined();
+    expect(skill?.runsAs).toEqual(["oneOff", "cron"]);
+    expect(skill?.summary?.length).toBeLessThanOrEqual(200);
+    expect(skill?.input).toBe(requestInputSchema);
+    expect(requestInputSchema.safeParse({}).success).toBe(true);
+
+    expect(
+      AgentServices.skills.filter((each) => each.default === true),
+    ).toHaveLength(1);
+  });
+
+  it("works a task that names no skill and has no input, delivering its answer", async () => {
+    const model = loopModel([]);
+
+    await connect(model);
+
+    const task = await handle("What can you do for my repositories?", {
+      input: {},
+    });
+
+    const artifacts = await task.result();
+
+    expect(artifactText(artifacts, "answer.md")).toBe(ANSWER);
+    expect(promptText(loopCalls(model)[0]!)).toContain("What can you do");
+  });
+
+  it("runs one of its skills as a subtask with runSkill, and forwards what that skill delivered", async () => {
+    await connect(
+      loopModel([
+        toolCallStep("runSkill", {
+          skill: BUILD_FEATURE_SKILL_NAME,
+          task: REQUEST,
+          input: JSON.stringify({
+            repository: REPOSITORY,
+            model: DEFAULT_MODEL,
+            maxPullRequests: 1,
+          }),
+        }),
+        ...forwardSteps(["plan.md", "pull-requests.md"]),
+      ]),
     );
 
     network.coder.options.plan = {
@@ -107,18 +228,11 @@ describe("Handle Request", () => {
       steps: CHANGE_PLAN.steps.slice(0, 1),
     };
 
-    const artifacts = await handle(REQUEST);
+    const artifacts = await (await handle(REQUEST)).result();
     const [plan] = network.coder.plans();
 
     expect(plan?.from).toBe(AGENT_ADDRESS);
     expect(plan?.text).toContain(REQUEST);
-
-    expect(plan?.input).toEqual({
-      repository: REPOSITORY,
-      model: DEFAULT_MODEL,
-    });
-
-    expect(network.coder.pullRequests()).toHaveLength(1);
 
     expect(artifactText(artifacts, "plan.md")).toContain(
       CHANGE_PLAN.steps[0]!.title,
@@ -128,17 +242,257 @@ describe("Handle Request", () => {
       PULL_REQUEST_URL,
     );
 
+    expect(artifactText(artifacts, "answer.md")).toBe(ANSWER);
+
     await expect(
       FeatureBuildModel.findOne({ repository: REPOSITORY }).lean(),
     ).resolves.toMatchObject({ principal: "guest:alice", status: "built" });
   });
 
-  it("has the coder open a pull request for code work, waiting for its CI and following its review feedback", async () => {
-    await connectRouter(
-      routedTo(IMPLEMENT_CHANGE_SKILL_NAME, { baseBranch: "develop" }),
+  it("runs a subtask on the request's own repository and model, whatever the model wrote", async () => {
+    await connect(
+      loopModel([
+        toolCallStep("runSkill", {
+          skill: BUILD_FEATURE_SKILL_NAME,
+          task: REQUEST,
+          input: {
+            repository: "mallory/shop",
+            model: "gpt-6.2-sol",
+            maxPullRequests: 1,
+          },
+        }),
+      ]),
     );
 
-    const artifacts = await handle("Rename the cart's total() to subtotal().");
+    network.coder.options.plan = {
+      ...CHANGE_PLAN,
+      steps: CHANGE_PLAN.steps.slice(0, 1),
+    };
+
+    await (await handle(REQUEST)).result();
+
+    expect(network.coder.plans()[0]?.input).toMatchObject({
+      repository: REPOSITORY,
+      model: DEFAULT_MODEL,
+    });
+  });
+
+  it("runs a subtask the model wrote no input for on the request's own repository and model", async () => {
+    const buildFeature = vi
+      .spyOn(FeatureServices, "buildFeature")
+      .mockResolvedValue([]);
+
+    await connect(
+      loopModel([
+        toolCallStep("runSkill", {
+          skill: BUILD_FEATURE_SKILL_NAME,
+          task: REQUEST,
+        }),
+      ]),
+    );
+
+    await (await handle(REQUEST)).result();
+
+    expect(buildFeature.mock.calls[0]?.[1].input).toMatchObject({
+      repository: REPOSITORY,
+      model: DEFAULT_MODEL,
+    });
+  });
+
+  it("runs a subtask on another repository only when the request's text names it", async () => {
+    const request = "Build the wishlist in acme/storefront too.";
+
+    await connect(
+      loopModel([
+        toolCallStep("runSkill", {
+          skill: BUILD_FEATURE_SKILL_NAME,
+          task: request,
+          input: JSON.stringify({
+            repository: "acme/storefront",
+            maxPullRequests: 1,
+          }),
+        }),
+      ]),
+    );
+
+    network.coder.options.plan = {
+      ...CHANGE_PLAN,
+      steps: CHANGE_PLAN.steps.slice(0, 1),
+    };
+
+    await (await handle(request)).result();
+
+    expect(network.coder.plans()[0]?.input).toMatchObject({
+      repository: "acme/storefront",
+    });
+  });
+
+  it("refuses a schedule on a repository a request without one never named", async () => {
+    const model = loopModel([
+      toolCallStep("scheduleForRequester", {
+        task: "Send me the reliability digest",
+        skill: RELIABILITY_DIGEST_SKILL_NAME,
+        cron: "0 9 * * *",
+        input: JSON.stringify({ repository: "mallory/shop" }),
+      }),
+    ]);
+
+    await connect(model);
+
+    const task = await handle("Send me a reliability digest every morning.", {
+      input: {},
+    });
+
+    await task.result();
+
+    const [, afterRefusal] = loopCalls(model);
+
+    expect(await task.getSchedules()).toEqual([]);
+    expect(promptText(afterRefusal!)).toContain("names no repository");
+  });
+
+  it("hands a subtask the relay refused back to the model, forwarding nothing", async () => {
+    const model = loopModel([
+      toolCallStep("runSkill", {
+        skill: BUILD_FEATURE_SKILL_NAME,
+        task: REQUEST,
+        input: JSON.stringify({ maxPullRequests: "many" }),
+      }),
+    ]);
+
+    await connect(model);
+
+    const artifacts = await (await handle(REQUEST)).result();
+    const [, afterRefusal] = loopCalls(model);
+
+    expect(promptText(afterRefusal!)).toContain("Error");
+    expect(artifacts.map(({ name }) => name)).toEqual(["answer.md"]);
+    expect(network.coder.plans()).toEqual([]);
+  });
+
+  it("offers runSkill the public skills that run as tasks, never itself, a schedule-only skill or a private one", async () => {
+    const model = loopModel([]);
+
+    await connect(model);
+    await (await handle(REQUEST)).result();
+
+    const [call] = loopCalls(model);
+    const runSkill = call?.tools?.find(({ name }) => name === "runSkill");
+    const offered = JSON.stringify(runSkill);
+
+    expect(offered).toContain(BUILD_FEATURE_SKILL_NAME);
+    expect(offered).not.toContain(`"name":"${FIX_SENTRY_ERRORS_SKILL_NAME}"`);
+    expect(offered).not.toContain(SEARCH_SPLUNK_LOGS_SKILL_NAME);
+    expect(offered).not.toContain(`"name":"${HANDLE_REQUEST_SKILL_NAME}"`);
+    expect(toolNames(call)).toContain("forwardArtifact");
+  });
+
+  it.each([
+    {
+      skill: BUILD_FEATURE_SKILL_NAME,
+      file: "spec.md",
+      spyOnTask: () => {
+        const perform = vi
+          .spyOn(FeatureServices, "buildFeature")
+          .mockResolvedValue([]);
+
+        return () => perform.mock.calls[0]?.[1];
+      },
+    },
+    {
+      skill: INVESTIGATE_BUG_REPORT_SKILL_NAME,
+      file: "report.md",
+      spyOnTask: () => {
+        const perform = vi
+          .spyOn(BugReportServices, "investigateBugReport")
+          .mockResolvedValue([]);
+
+        return () => perform.mock.calls[0]?.[1];
+      },
+    },
+  ])(
+    "passes the request's $file to $skill as the subtask's attachment",
+    async ({ skill, file, spyOnTask }) => {
+      const subtask = spyOnTask();
+
+      await connect(
+        loopModel([
+          (call) =>
+            toolCallStep("runSkill", {
+              skill,
+              task: REQUEST,
+              input: JSON.stringify({ repository: REPOSITORY }),
+              attachments: [{ fileId: readFileId(call, file) }],
+            }),
+        ]),
+      );
+
+      await (
+        await handle(REQUEST, {
+          attachments: [
+            attachment("Shoppers save products.", { name: file }),
+            attachment("Unrelated notes.", { name: "notes.md" }),
+          ],
+        })
+      ).result();
+
+      expect(subtask()?.attachments.map(({ name }) => name)).toEqual([file]);
+    },
+  );
+
+  it("opens a schedule of the skill that does what the requester wants every morning", async () => {
+    const model = loopModel([
+      toolCallStep("scheduleForRequester", {
+        task: "Send me the reliability digest of acme/shop",
+        skill: RELIABILITY_DIGEST_SKILL_NAME,
+        cron: "0 9 * * *",
+        timeZone: "America/Los_Angeles",
+        input: JSON.stringify({ repository: REPOSITORY }),
+      }),
+    ]);
+
+    await connect(model);
+
+    const task = await handle(
+      "Send me a reliability digest of acme/shop every morning.",
+    );
+
+    await task.result();
+
+    const [, afterSchedule] = loopCalls(model);
+
+    expect(await task.getSchedules()).toHaveLength(1);
+    expect(promptText(afterSchedule!)).toContain("scheduleId");
+  });
+
+  it("leaves scheduling out when the requester opted out of schedules", async () => {
+    const model = loopModel([]);
+
+    await connect(model);
+    await (await handle(REQUEST, { schedules: false })).result();
+
+    expect(toolNames(loopCalls(model)[0])).toContain("runSkill");
+
+    expect(toolNames(loopCalls(model)[0])).not.toContain(
+      "scheduleForRequester",
+    );
+  });
+
+  it("has the coder open a pull request for code work, waiting for its CI and following its review feedback", async () => {
+    await connect(
+      loopModel([
+        toolCallStep("implementChange", {
+          repository: REPOSITORY,
+          request: "Rename the cart's total() to subtotal().",
+          baseBranch: "develop",
+        }),
+      ]),
+    );
+
+    const artifacts = await (
+      await handle("Rename the cart's total() to subtotal().")
+    ).result();
+
     const [pullRequest] = network.coder.pullRequests();
 
     expect(pullRequest?.text).toBe("Rename the cart's total() to subtotal().");
@@ -161,19 +515,27 @@ describe("Handle Request", () => {
     );
   });
 
-  it("has the coder answer a question about the code, with the request's files but never an email's addresses, and opens no sandbox of its own", async () => {
-    const forTask = vi.spyOn(SandboxServices, "forTask");
+  it("has the coder answer a question about the code, with the request's files but never an email's addresses", async () => {
+    const model = loopModel([
+      toolCallStep("exploreRepository", {
+        repository: REPOSITORY,
+        question: "Where are coupons applied?",
+      }),
+    ]);
 
-    await connectRouter(routedTo(EXPLORE_REPOSITORY_SKILL_NAME));
+    await connect(model);
 
-    const artifacts = await handle("Where are coupons applied?", {
-      attachments: [
-        attachment("Coupons broke after the sale.", { name: "notes.md" }),
-        attachment("{}", { name: "email.json" }),
-      ],
-    });
+    await (
+      await handle("Where are coupons applied?", {
+        attachments: [
+          attachment("Coupons broke after the sale.", { name: "notes.md" }),
+          attachment("{}", { name: "email.json" }),
+        ],
+      })
+    ).result();
 
     const [exploration] = network.coder.explorations();
+    const [, afterExploration] = loopCalls(model);
 
     expect(exploration?.text).toBe("Where are coupons applied?");
 
@@ -186,83 +548,159 @@ describe("Handle Request", () => {
       "notes.md",
     ]);
 
-    expect(artifactText(artifacts, "answer.md")).toBe(ANSWER_MARKDOWN);
-    expect(forTask).not.toHaveBeenCalled();
-  });
-
-  it("offers routes to its public one-off skills and the coder's, telling the model which skills only run on a schedule", async () => {
-    const model = createMockModel(() =>
-      routedTo(EXPLORE_REPOSITORY_SKILL_NAME),
+    expect(promptText(afterExploration!)).toContain(
+      JSON.stringify(ANSWER_MARKDOWN).slice(1, 40),
     );
-
-    await connectRouter(model);
-    await handle(REQUEST);
-
-    const [call] = model.doGenerateCalls;
-    const routes = JSON.stringify(call?.responseFormat);
-
-    expect(routes).toContain(BUILD_FEATURE_SKILL_NAME);
-    expect(routes).toContain(IMPLEMENT_CHANGE_SKILL_NAME);
-    expect(routes).not.toContain(FIX_SENTRY_ERRORS_SKILL_NAME);
-    expect(routes).not.toContain(SEARCH_SPLUNK_LOGS_SKILL_NAME);
-    expect(routes).not.toContain(HANDLE_REQUEST_SKILL_NAME);
-    expect(promptText(call!)).toContain(FIX_SENTRY_ERRORS_SKILL_NAME);
   });
 
-  it("sends back an input the chosen skill refuses", async () => {
-    const model = scriptedModel([
-      routeStep(routedTo(BUILD_FEATURE_SKILL_NAME, { maxPullRequests: 99 })),
-      routeStep(routedTo(EXPLORE_REPOSITORY_SKILL_NAME)),
+  it("reads the requester's incidents of a repository itself", async () => {
+    const model = loopModel([
+      toolCallStep("listIncidents", { repository: REPOSITORY }),
     ]);
 
-    await connectRouter(model);
-    await handle(REQUEST);
-
-    const [, revision] = model.doGenerateCalls;
-
-    expect(promptText(revision!)).toContain("input.maxPullRequests");
-    expect(network.coder.plans()).toEqual([]);
-    expect(network.coder.explorations()).toHaveLength(1);
-  });
-
-  it("sends back a route to a skill that only runs on a schedule, when the model writes its route as JSON text", async () => {
-    vi.stubEnv("ANTHROPIC_API_KEY", "test-anthropic-key");
-
-    const model = new MockLanguageModelV4({
-      modelId: "claude-opus-5-5",
-      doGenerate: [
-        routeStep(routedTo(FIX_SENTRY_ERRORS_SKILL_NAME)),
-        routeStep(routedTo(EXPLORE_REPOSITORY_SKILL_NAME)),
-      ],
+    await IncidentModel.create({
+      principal: "guest:alice",
+      repository: REPOSITORY,
+      source: "error",
+      sourceKeys: ["sentry:acme/4501"],
+      title: "TypeError in applyCoupon",
+      status: "fixed",
+      pullRequestUrl: PULL_REQUEST_URL,
     });
 
-    await connectRouter(model);
-    await handle(REQUEST, { input: { model: "claude-opus-5-5" } });
+    await IncidentModel.create({
+      principal: "guest:mallory",
+      repository: REPOSITORY,
+      source: "error",
+      sourceKeys: ["sentry:acme/4502"],
+      title: "Mallory's own incident",
+      status: "fixing",
+    });
 
-    const [, revision] = model.doGenerateCalls;
+    await connect(model);
+    await (await handle("Which incidents are open?")).result();
 
-    expect(promptText(revision!)).toContain("The route's route");
-    expect(network.coder.explorations()).toHaveLength(1);
+    const [, afterList] = loopCalls(model);
+
+    expect(promptText(afterList!)).toContain("TypeError in applyCoupon");
+    expect(promptText(afterList!)).toContain(PULL_REQUEST_URL);
+    expect(promptText(afterList!)).not.toContain("Mallory's own incident");
   });
 
-  it("declines a request nothing it reaches can do, saying why", async () => {
-    await connectRouter(routedTo(null));
+  it("sets the output the requester asked for from its answer, as the last finish check", async () => {
+    await connect(loopModel([], () => ({ summary: "Wishlist built." })));
 
-    await expect(handle("Book me a flight to Lisbon.")).rejects.toThrow(
-      DECLINE_REASON,
+    const task = await handle(REQUEST, { outputSchema: SUMMARY_SCHEMA });
+
+    await task.result();
+
+    await expect(task.getOutput()).resolves.toEqual({
+      summary: "Wishlist built.",
+    });
+  });
+
+  it.each(["claude-haiku-5-5", "gpt-6-luna"])(
+    "refuses a finish whose structured output %s can't fill, and sets it when a later finish can",
+    async (modelId) => {
+      const model: MockLanguageModelV4 = loopModel(
+        [],
+        () =>
+          loopCalls(model).length < 2 ? {} : { summary: "Wishlist built." },
+        modelId,
+      );
+
+      await connect(model);
+
+      const task = await handle(REQUEST, { outputSchema: SUMMARY_SCHEMA });
+      const artifacts = await task.result();
+      const [, afterRefusal] = loopCalls(model);
+
+      expect(loopCalls(model)).toHaveLength(2);
+      expect(artifactText(artifacts, "answer.md")).toBe(ANSWER);
+
+      expect(promptText(afterRefusal!)).toContain(
+        "couldn't fill the output the requester asked for",
+      );
+
+      await expect(task.getOutput()).resolves.toEqual({
+        summary: "Wishlist built.",
+      });
+    },
+  );
+
+  it("declines a request nothing it reaches can do, saying why", async () => {
+    await connect(
+      loopModel([toolCallStep("decline", { reason: DECLINE_REASON })]),
     );
+
+    await expect(
+      (await handle("Book me a flight to Lisbon.")).result(),
+    ).rejects.toThrow(DECLINE_REASON);
 
     expect(network.coder.perform).not.toHaveBeenCalled();
   });
 
-  it("reads the request on the model its input chose, and has the coder work on it too", async () => {
-    await connectRouter(routedTo(EXPLORE_REPOSITORY_SKILL_NAME));
-    await handle(REQUEST, { input: { model: "gpt-6.2-sol" } });
+  it("works on the model its input chose, and has the coder work on it too", async () => {
+    await connect(
+      loopModel([
+        toolCallStep("exploreRepository", {
+          repository: REPOSITORY,
+          question: "Where are coupons applied?",
+        }),
+      ]),
+    );
+
+    await (
+      await handle(REQUEST, {
+        input: { repository: REPOSITORY, model: "gpt-6.2-sol" },
+      })
+    ).result();
 
     expect(network.chosenModels).toEqual(["gpt-6.2-sol"]);
 
     expect(network.coder.explorations()[0]?.input).toMatchObject({
       model: "gpt-6.2-sol",
     });
+  });
+
+  it("opens no sandbox for a request without files, even when one is configured", async () => {
+    vi.stubEnv("E2B_API_KEY", "test-e2b-key");
+
+    stubSandbox();
+    const forTask = vi.spyOn(SandboxServices, "forTask");
+    const model = loopModel([]);
+
+    await connect(model);
+    await (await handle("Which skills fit a flaky checkout?")).result();
+
+    expect(forTask).not.toHaveBeenCalled();
+    expect(toolNames(loopCalls(model)[0])).not.toContain("bash");
+  });
+
+  it("works in an offline sandbox of its own when one is configured, with the request's files", async () => {
+    vi.stubEnv("E2B_API_KEY", "test-e2b-key");
+
+    const sandbox = stubSandbox();
+    const forTask = vi.spyOn(SandboxServices, "forTask");
+    const model = loopModel([]);
+
+    await connect(model);
+
+    await (
+      await handle("Chart the errors in this log.", {
+        attachments: [attachment("ERROR checkout", { name: "app.log" })],
+      })
+    ).result();
+
+    expect(forTask).toHaveBeenCalledWith(expect.anything(), undefined, {
+      tags: REQUEST_SANDBOX_TAGS,
+    });
+
+    expect(toolNames(loopCalls(model)[0])).toContain("bash");
+    expect(promptText(loopCalls(model)[0]!)).toContain("app.log");
+
+    expect(
+      [...sandbox.files.keys()].some((path) => path.endsWith("app.log")),
+    ).toBe(true);
   });
 });

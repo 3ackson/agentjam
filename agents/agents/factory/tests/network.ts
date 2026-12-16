@@ -20,8 +20,28 @@ export interface FactoryNetwork {
   coder: ReturnType<typeof createFakeCoder>;
   /** The model each of the factory's tasks chose, in the order its skills built them. */
   chosenModels: SupportedModel[];
+  /** The models the factory built once as it connected, apart from any task's. */
+  connectModels: SupportedModel[];
   close(): Promise<void>;
 }
+
+export const constructRecordedConnection = (model: LanguageModel) => {
+  const connectModels: SupportedModel[] = [];
+  const chosenModels: SupportedModel[] = [];
+
+  // INVARIANT: the handlers build the models they need as they're built, before any task chooses one.
+  let recorded = connectModels;
+
+  const connection = AgentServices.connection((choice) => {
+    recorded.push(choice);
+
+    return model;
+  });
+
+  recorded = chosenModels;
+
+  return { connection, connectModels, chosenModels };
+};
 
 /**
  * Connects a requester, the factory agent and a fake coder agent on one in-memory relay.
@@ -39,7 +59,9 @@ export const connectFactoryNetwork = async (
 ): Promise<FactoryNetwork> => {
   const network = new MemoryRelay({ secrets });
   const coder = createFakeCoder(createAccount("github"));
-  const chosenModels: SupportedModel[] = [];
+
+  const { connection, connectModels, chosenModels } =
+    constructRecordedConnection(model);
 
   const factoryHandle = await create({
     name: AGENT_ADDRESS,
@@ -59,13 +81,7 @@ export const connectFactoryNetwork = async (
 
   const agents = [
     requester,
-    await factoryHandle.connect(
-      AgentServices.connection((choice) => {
-        chosenModels.push(choice);
-
-        return model;
-      }),
-    ),
+    await factoryHandle.connect(connection),
     await coderHandle.connect(),
   ];
 
@@ -73,6 +89,7 @@ export const connectFactoryNetwork = async (
     requester,
     coder,
     chosenModels,
+    connectModels,
     close: async () => {
       await Promise.all(agents.map((agent) => agent.close()));
     },

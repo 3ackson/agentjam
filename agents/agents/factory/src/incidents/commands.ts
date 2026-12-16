@@ -153,6 +153,17 @@ class Commands {
       .lean();
   }
 
+  public listLatest(
+    principal: string,
+    repository: string,
+    limit: number,
+  ): Promise<IncidentRecord[]> {
+    return IncidentModel.find({ principal, repository })
+      .sort({ updatedAt: -1 })
+      .limit(limit)
+      .lean();
+  }
+
   public listUpdatedSince(
     principal: string,
     repository: string | undefined,

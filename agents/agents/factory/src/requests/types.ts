@@ -1,20 +1,28 @@
-import { modelChoiceSchema } from "@agentjam/lib-models";
-import type { JsonObject } from "@agentjam/sdk";
-import { z } from "zod";
 import type {
-  EXPLORE_REPOSITORY_SKILL_NAME,
-  IMPLEMENT_CHANGE_SKILL_NAME,
-  REVIEW_PULL_REQUEST_SKILL_NAME,
-} from "../coder/constants.js";
+  Clock,
+  FinishGate,
+  Skill,
+  StepCount,
+  Uploads,
+  Workspace,
+} from "@agentjam/lib-harness";
+import { modelChoiceSchema } from "@agentjam/lib-models";
+import type { Agent, Attachment, IncomingTask } from "@agentjam/sdk";
+import type { LanguageModel } from "ai";
+import { z } from "zod";
 import { REPOSITORY_PATTERN } from "../github/constants.js";
 
 const repositorySchema = z
   .string()
   .regex(REPOSITORY_PATTERN)
-  .describe("The GitHub repository the request is about, as owner/name");
+  .describe("The GitHub repository, as owner/name");
 
 export const requestInputSchema = z.object({
-  repository: repositorySchema,
+  repository: repositorySchema
+    .exactOptional()
+    .describe(
+      "The GitHub repository the request is about, as owner/name, when it's about one",
+    ),
   ...modelChoiceSchema().shape,
 });
 
@@ -39,11 +47,20 @@ const isOneBase = ({
 
 const ONE_BASE_MESSAGE = "Give baseBranch or pullRequest, not both";
 
-// INVARIANT: these schemas accept no more than the coder agent's skills of the same name accept.
-export const implementChangeInputSchema = z
+const coderBriefSchema = (what: string) =>
+  z
+    .string()
+    .min(1)
+    .describe(
+      `${what}, with everything the coder agent needs from the request, in the requester's words where they ` +
+        "gave them, since it sees nothing else of it",
+    );
+
+// INVARIANT: these schemas accept no more of the coder agent's input than its skills of the same name accept.
+export const implementChangeToolSchema = z
   .object({
     repository: repositorySchema,
-    ...modelChoiceSchema().shape,
+    request: coderBriefSchema("The change to make"),
     baseBranch: baseBranchSchema.exactOptional(),
     pullRequest: pullRequestSchema
       .exactOptional()
@@ -62,10 +79,10 @@ export const implementChangeInputSchema = z
     "Leave draft out when pushing to an open pull request",
   );
 
-export const exploreRepositoryInputSchema = z
+export const exploreRepositoryToolSchema = z
   .object({
     repository: repositorySchema,
-    ...modelChoiceSchema().shape,
+    question: coderBriefSchema("The question to answer from the code"),
     baseBranch: baseBranchSchema.exactOptional(),
     pullRequest: pullRequestSchema
       .exactOptional()
@@ -75,51 +92,66 @@ export const exploreRepositoryInputSchema = z
   })
   .refine(isOneBase, ONE_BASE_MESSAGE);
 
-export const reviewPullRequestInputSchema = z.object({
+export const reviewPullRequestToolSchema = z.object({
   repository: repositorySchema,
-  ...modelChoiceSchema().shape,
   pullRequest: pullRequestSchema.describe("The open pull request to review"),
+  focus: coderBriefSchema("What to review the pull request for"),
 });
 
-export type CoderRouteSkill =
-  | typeof IMPLEMENT_CHANGE_SKILL_NAME
-  | typeof EXPLORE_REPOSITORY_SKILL_NAME
-  | typeof REVIEW_PULL_REQUEST_SKILL_NAME;
+export const listIncidentsToolSchema = z.object({
+  repository: repositorySchema,
+});
 
-/** A skill a request can be handed to, with the input its tasks take, which holds the request's repository. */
-export type Route =
-  | { kind: "factory"; skill: string; description: string; input: z.ZodObject }
-  | { kind: "coder"; skill: CoderRouteSkill; input: z.ZodObject };
+export const declineToolSchema = z.object({
+  reason: z
+    .string()
+    .min(1)
+    .describe(
+      "Why nothing the factory reaches does what the request asks, and what the requester can do instead",
+    ),
+});
 
-/** The route the model chose for a request, with the routed skill's input as JSON text. */
-export interface RouteDraft {
-  route: string | null;
-  reason: string;
-  input: string;
+export const finishToolSchema = z.object({
+  answer: z
+    .string()
+    .min(1)
+    .describe(
+      "Your answer to the requester, in markdown: what you found and did, what each skill and coder task " +
+        "you started delivered, with its links, and what is left open",
+    ),
+});
+
+/** The arguments of a `runSkill` or `scheduleForRequester` call that name a skill and its input, keeping the rest. */
+export const skillCallSchema = z.looseObject({
+  skill: z.string().optional(),
+  input: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+});
+
+export const inputPropertiesSchema = z.object({
+  properties: z.record(z.string(), z.unknown()),
+});
+
+/** A skill call with its input pinned to the request's own, or why it's refused without running. */
+export type PinnedCall = { call: unknown } | { refusal: string };
+
+/** What every tool of a request's loop works with: the task, the agent, the model and the clock. */
+export interface RequestLoop {
+  task: IncomingTask<RequestInput>;
+  agent: Agent;
+  model: LanguageModel;
+  clock: Clock;
+  steps: StepCount;
+  /** The files of the task's chain, which coder tasks get all but the email of. */
+  files: Attachment[];
 }
 
-export const routeDraftSchema = (skills: string[]): z.ZodType<RouteDraft> =>
-  z.object({
-    route: z
-      .enum(skills)
-      .nullable()
-      .describe(
-        "The name of the skill to hand the request to, or null when no skill listed does what it asks",
-      ),
-    reason: z
-      .string()
-      .describe(
-        "Why that skill does what the request asks, or why none does and what the requester can do instead",
-      ),
-    input: z
-      .string()
-      .describe(
-        "The skill's input as one JSON object, written from what the request says, or {} when declining",
-      ),
-  });
+/** Where the loop works: an offline sandbox holding the request's files and the skill guides, when one is configured. */
+export type RequestDesk =
+  | { kind: "sandbox"; workspace: Workspace; uploads: Uploads; skills: Skill[] }
+  | { kind: "host" };
 
-/** A request's route, with the input its task is proposed with. */
-export interface RoutedRequest {
-  route: Route;
-  input: JsonObject;
+/** How a request's loop ended: the answer its finish handed in, or why it declined. */
+export interface RequestState extends FinishGate {
+  finished: string | undefined;
+  declined: string | undefined;
 }

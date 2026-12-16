@@ -197,6 +197,10 @@ class Services {
     return IncidentCommands.listByStatus(task.principal, repository, ["fixed"]);
   }
 
+  public listLatest(task: IncomingTask, repository: string, limit: number) {
+    return IncidentCommands.listLatest(task.principal, repository, limit);
+  }
+
   public abandonFix(incident: IncidentRecord) {
     return IncidentCommands.abandonFix(incident._id);
   }

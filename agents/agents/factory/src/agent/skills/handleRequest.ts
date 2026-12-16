@@ -3,13 +3,11 @@ import { CODER_AGENT_NAME } from "../../coder/constants.js";
 import { RequestServices } from "../../requests/services.js";
 import { requestInputSchema } from "../../requests/types.js";
 import {
-  BUILD_FEATURE_SKILL_NAME,
   FIX_SENTRY_ERRORS_SKILL_NAME,
   HANDLE_REQUEST_PRICE,
   HANDLE_REQUEST_SKILL_NAME,
-  INVESTIGATE_BUG_REPORT_SKILL_NAME,
+  RELIABILITY_DIGEST_SKILL_NAME,
   TRIAGE_BACKLOG_SKILL_NAME,
-  WORK_ASSIGNED_ISSUES_SKILL_NAME,
   WRITE_POSTMORTEM_SKILL_NAME,
 } from "../constants.js";
 import { defineSkill } from "../types.js";
@@ -21,40 +19,39 @@ const description = () => {
     skillSection
       .subsection("Description", (subsection) => {
         subsection.text(
-          "Takes a request about a GitHub repository in your own words, the task's text, and hands it to the " +
-            "one skill that does what it asks: one of the factory's own that runs as a task, such as " +
-            `${INVESTIGATE_BUG_REPORT_SKILL_NAME}, ${BUILD_FEATURE_SKILL_NAME}, ${WRITE_POSTMORTEM_SKILL_NAME} ` +
-            `or ${TRIAGE_BACKLOG_SKILL_NAME}, or ${CODER_AGENT_NAME}'s Implement Change for a change to the ` +
-            "code, Explore Repository for a question about it, or Review Pull Request for an open pull request. " +
-            "A request none of them does is declined with the reason.",
-        );
-      })
-      .subsection("Routing", (subsection) => {
-        subsection.text(
-          "The chosen skill's input is written from what the request says, with this task's repository and " +
-            "model. A request that only reports a problem is investigated rather than changed, and a pull " +
-            "request is only opened when the request asks for a change to the code. A change's pull request " +
-            `is followed as every pull request the factory has ${CODER_AGENT_NAME} open: its CI is waited for ` +
-            "and its review feedback addressed. The accounts the chosen skill connects are asked for once it's " +
-            "chosen.",
+          "Does any request about your GitHub repositories in your own words, the task's text, and is what a " +
+            "task that names no skill runs. It runs the factory's own skills as subtasks, such as " +
+            `${TRIAGE_BACKLOG_SKILL_NAME} or ${WRITE_POSTMORTEM_SKILL_NAME}, has ${CODER_AGENT_NAME} change, ` +
+            "explore or review the code, reads the incidents the factory handled for you, and works on your " +
+            "files. A request nothing it reaches does is declined with the reason.",
         );
       })
       .subsection("Schedules", (subsection) => {
         subsection.text(
-          `Skills that only run on a schedule, such as ${WORK_ASSIGNED_ISSUES_SKILL_NAME} or ` +
-            `${FIX_SENTRY_ERRORS_SKILL_NAME}, aren't started by a request. Schedule them yourself.`,
+          "What you want done again and again becomes a schedule of the skill that does it: a digest every " +
+            `morning a schedule of ${RELIABILITY_DIGEST_SKILL_NAME}, and fixing new Sentry errors as they come ` +
+            `in a schedule of ${FIX_SENTRY_ERRORS_SKILL_NAME}. A request no skill does can itself run on a cron ` +
+            "schedule. Leave schedules out to keep it from opening any.",
+        );
+      })
+      .subsection("Pull requests", (subsection) => {
+        subsection.text(
+          `A pull request ${CODER_AGENT_NAME} opens is only opened when the request asks for a change, and is ` +
+            "followed as every pull request the factory opens: its CI is waited for and its review feedback " +
+            "addressed.",
         );
       })
       .subsection("Attached files", (subsection) => {
         subsection.text(
-          "The files attached to the task and the tasks it follows up on go to the chosen skill, all but " +
-            `email.json when it's one of ${CODER_AGENT_NAME}'s.`,
+          "The files attached to the task and the tasks it follows up on are read in an offline sandbox and go " +
+            `to ${CODER_AGENT_NAME}, all but email.json. A skill it runs gets the files of this task it reads, ` +
+            "such as the spec Build Feature builds or the report Investigate Bug Report investigates.",
         );
       })
       .subsection("Result", (subsection) => {
         subsection.text(
-          "What the chosen skill delivers: one of the factory's skills' own reports, or pull-request.md, " +
-            `answer.md or review.md from ${CODER_AGENT_NAME}.`,
+          "answer.md, after what each skill it ran and each pull request or review delivered, and the files " +
+            "it made. The structured output you ask for is filled from the answer.",
         );
       });
   });
@@ -65,14 +62,13 @@ const description = () => {
 export const handleRequest = defineSkill({
   name: HANDLE_REQUEST_SKILL_NAME,
   description: description(),
+  summary:
+    "Any request about your GitHub repositories in your own words: a bug, a change, a question about the " +
+    "code, or work to repeat on a schedule. Put the repository in the input",
+  default: true,
   input: requestInputSchema,
-  runsAs: ["oneOff"],
+  runsAs: ["oneOff", "cron"],
   price: HANDLE_REQUEST_PRICE,
-  perform: (task, { modelFor, agent, skills }) =>
-    RequestServices.handleRequest(
-      modelFor(task.input.model),
-      task,
-      agent,
-      skills,
-    ),
+  perform: (task, { modelFor, agent }) =>
+    RequestServices.handleRequest(modelFor(task.input.model), task, agent),
 });

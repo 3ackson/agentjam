@@ -36,6 +36,8 @@ export const POSTMORTEM_SANDBOX_TAGS = { kind: "postmortem" };
 
 export const DIGEST_SANDBOX_TAGS = { kind: "digest" };
 
+export const REQUEST_SANDBOX_TAGS = { kind: "request" };
+
 export const PYTHON_VERSION = "3.12";
 
 // WARNING: each pin was checked to exist with `pip index versions`, and the five were installed

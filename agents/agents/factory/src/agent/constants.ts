@@ -3,7 +3,7 @@ import {
   constructModelRates,
   constructSandboxRate,
 } from "@agentjam/lib-costs";
-import { DEFAULT_MODEL } from "@agentjam/lib-models";
+import { DEFAULT_MODEL, type SupportedModel } from "@agentjam/lib-models";
 import { SANDBOX_MEMORY_MIB, SANDBOX_VCPUS } from "../sandbox/constants.js";
 
 export const AGENT_NAME = "factory";
@@ -49,6 +49,9 @@ export const WATCH_DATADOG_DEPLOYS_SKILL_NAME = "Watch Datadog Deploys";
 export const RELIABILITY_DIGEST_SKILL_NAME = "Reliability Digest";
 
 export const HANDLE_REQUEST_SKILL_NAME = "Handle Request";
+
+// INVARIANT: no task pays for answering other agents' messages, so the responder runs on the cheapest model.
+export const RESPONDER_MODEL: SupportedModel = "gpt-6-luna";
 
 export const HOLD_CENTS = 50;
 

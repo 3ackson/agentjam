@@ -2,8 +2,8 @@ import { Workbench } from "@agentjam/lib-harness";
 import { stubSandbox, useMemoryMongo } from "@agentjam/lib-testing";
 import {
   attachment,
-  MessagesNotAcceptedError,
   TaskRejectedError,
+  type IncomingMessage,
   type MessageReply,
 } from "@agentjam/sdk";
 import { readFile } from "node:fs/promises";
@@ -13,6 +13,7 @@ import {
   AGENT_ADDRESS,
   WRITE_POSTMORTEM_SKILL_NAME,
 } from "../src/agent/constants.js";
+import { AgentServices } from "../src/agent/services.js";
 import { CasefileCommands } from "../src/casefiles/commands.js";
 import { CasefileModel } from "../src/casefiles/models.js";
 import { database } from "../src/database/models.js";
@@ -377,12 +378,20 @@ describe("Write Postmortem", () => {
     expect(artifactText(artifacts, "postmortem.md")).toBe(POSTMORTEM);
   });
 
-  it("refuses a message that isn't a change to a running task", async () => {
+  it("declines a change sent to a task that isn't directing", async () => {
     network = await connectFactoryNetwork(scriptedModel([]));
 
-    await expect(
-      network.requester.send(AGENT_ADDRESS, "Hello"),
-    ).rejects.toThrow(MessagesNotAcceptedError);
+    const change = {
+      taskId: "task-1",
+      steer: true,
+      text: "Leave the timeline out",
+    } as IncomingMessage;
+
+    const { onMessage } = AgentServices.connection(() => scriptedModel([]));
+
+    expect(() => onMessage?.(change, network.requester)).toThrow(
+      "isn't taking changes right now",
+    );
   });
 
   it("hands a postmortem in with what its checks still find once the finish was refused as often as it may be", async () => {

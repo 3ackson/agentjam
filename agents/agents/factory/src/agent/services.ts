@@ -1,12 +1,12 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { SteeringServices } from "@agentjam/lib-harness";
-import { modelGate, type ModelFactory } from "@agentjam/lib-models";
+import { modelGate, responder, type ModelFactory } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
 import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
 import { CODER_AGENT_NAME } from "../coder/constants.js";
 import { TraceCommands } from "../traces/commands.js";
 import { KEPT_CONVERSATIONS } from "../traces/constants.js";
-import { AGENT_NAME } from "./constants.js";
+import { AGENT_NAME, RESPONDER_MODEL } from "./constants.js";
 import { buildFeature } from "./skills/buildFeature.js";
 import { fixDatadogAlerts } from "./skills/fixDatadogAlerts.js";
 import { fixGrafanaAlerts } from "./skills/fixGrafanaAlerts.js";
@@ -69,8 +69,9 @@ class Services {
             "merged fix held and reopens the incident when the error returns, writes postmortems from the " +
             "evidence, adds the logging, metrics or alerts an undecided incident lacked, triages a repository's " +
             "open issues, watches GitHub, Sentry and Datadog deploys for error-rate regressions and proposes " +
-            "reverts, and sends a reliability digest of what changed. Any other request about a repository, " +
-            `in your own words, goes to whichever of these or of ${CODER_AGENT_NAME}'s skills does it. ` +
+            "reverts, and sends a reliability digest of what changed. Send it any other request about your " +
+            "repositories in your own words, with no skill named, and it does it with these skills and " +
+            `${CODER_AGENT_NAME}, or schedules the skill that does it. ` +
             "Steer a running investigation or postmortem to change what it looks into.",
         );
       });
@@ -85,9 +86,11 @@ class Services {
   public connection(modelFor: ModelFactory): ConnectHandlers<AgentContext> {
     return {
       skills: this.skills,
-      context: { modelFor, skills: this.skills },
+      context: { modelFor },
       onProposal: modelGate,
-      onMessage: SteeringServices.onMessage(),
+      onMessage: SteeringServices.onMessage(
+        responder(modelFor(RESPONDER_MODEL)),
+      ),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME, {
         conversations: KEPT_CONVERSATIONS,
       }),

@@ -33,6 +33,7 @@ import {
   REAL_BUG,
   stubFetch,
 } from "./fakes.js";
+import { constructRecordedConnection } from "./network.js";
 
 vi.mock("../src/connections/constants.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -113,7 +114,9 @@ const connectAgents = async (
   const network = new MemoryRelay();
 
   coder = createFakeCoder(coderGitHub);
-  chosenModels = [];
+
+  const recorded = constructRecordedConnection(model);
+  chosenModels = recorded.chosenModels;
 
   const factoryHandle = await create({
     name: AGENT_ADDRESS,
@@ -131,13 +134,7 @@ const connectAgents = async (
 
   agents = [
     requester,
-    await factoryHandle.connect(
-      AgentServices.connection((choice) => {
-        chosenModels.push(choice);
-
-        return model;
-      }),
-    ),
+    await factoryHandle.connect(recorded.connection),
     await coderHandle.connect(),
   ];
 };
