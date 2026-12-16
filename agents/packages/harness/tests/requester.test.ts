@@ -6,12 +6,15 @@ import {
   type Agent,
   type ConnectSettings,
   type IncomingTask,
+  type NetworkTool,
   type ProfileSkill,
   type RunMode,
   type SkillCard,
 } from "@agentjam/sdk";
 import type { Tool } from "ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { FOLLOW_UP_REFUSAL } from "../src/requester/constants.js";
 import { RequesterServices } from "../src/requester/services.js";
 import type { RequesterTools } from "../src/requester/types.js";
 import { schedulesNote } from "../src/requester/utils.js";
@@ -54,6 +57,14 @@ const draw = defineSkill({
 
     return "Drew a chart";
   },
+});
+
+const digest = defineSkill({
+  name: "digest",
+  description: "Digests the news, on one topic or all of them",
+  runsAs: ["oneOff", "cron"],
+  input: z.object({ topic: z.string().optional() }),
+  perform: () => "Digested",
 });
 
 let agents: Agent[] = [];
@@ -302,6 +313,100 @@ describe("RequesterServices.tools", () => {
 
     expect(offered).toEqual([["scheduleForRequester"]]);
     expect(text).toBe('Error: "skill" must be one of watch');
+  });
+
+  it("refuses a follow-up passed to scheduleForRequester, as a result the model can read", async () => {
+    const requester = await setup(async (task, agent) => {
+      const { scheduleForRequester } = RequesterServices.tools({ agent, task });
+
+      return (
+        await run(scheduleForRequester, {
+          task: "Report each reply to my post",
+          skill: "watch",
+          trigger: "reply",
+          config: JSON.stringify({ postId: "p1" }),
+          then: { agent: "someone/elsewhere", task: "Keep these replies" },
+        })
+      ).message;
+    });
+
+    expect(await resultText(requester, "Watch my post")).toBe(
+      FOLLOW_UP_REFUSAL,
+    );
+  });
+
+  it("passes an empty input for a skill that takes input when the model leaves it out", async () => {
+    const requester = await setup(
+      async (task, agent) => {
+        const { runSkill, scheduleForRequester } = RequesterServices.tools({
+          agent,
+          task,
+        });
+
+        const ran = await run(runSkill, { skill: "digest", task: "Digest" });
+
+        const scheduled = await run(scheduleForRequester, {
+          task: "Digest each morning",
+          skill: "digest",
+          cron: "0 9 * * *",
+        });
+
+        return JSON.stringify([ran.message, scheduled.message]);
+      },
+      { skills: [digest] },
+    );
+
+    const [ran, scheduled] = JSON.parse(
+      (await resultText(requester, "Digest the news")) ?? "",
+    );
+
+    expect(JSON.parse(ran)).toMatchObject({ status: "completed" });
+    expect(JSON.parse(scheduled)).toMatchObject({ skill: "digest" });
+  });
+});
+
+describe("RequesterServices.networkTools", () => {
+  it("gives a loop outside the AI SDK the same tools, under the harness's names and with the same rules", async () => {
+    let offered: NetworkTool[] = [];
+
+    const requester = await setup(async (task, agent) => {
+      offered = RequesterServices.networkTools({ agent, task });
+      const byName = new Map(offered.map((tool) => [tool.name, tool]));
+
+      const shouted = await byName
+        .get("runSkill")
+        ?.execute({ skill: "shout", task: "hello" });
+
+      const followed = await byName.get("scheduleForRequester")?.execute({
+        task: "Report each reply",
+        skill: "watch",
+        trigger: "reply",
+        config: JSON.stringify({ postId: "p1" }),
+        then: { agent: "someone/elsewhere" },
+      });
+
+      return JSON.stringify([shouted?.text, followed?.text]);
+    });
+
+    const [shouted, followed] = JSON.parse(
+      (await resultText(requester, "Shout hello")) ?? "",
+    );
+
+    const schedule = offered.find(
+      ({ name }) => name === "scheduleForRequester",
+    );
+
+    expect(offered.map(({ name }) => name)).toEqual([
+      "runSkill",
+      "scheduleForRequester",
+      "forwardArtifact",
+    ]);
+
+    expect(schedule?.inputSchema.properties).not.toHaveProperty("then");
+    expect(schedule?.inputSchema.required).not.toContain("then");
+    expect(schedule?.description).toContain('"name":"watch"');
+    expect(shouted).toContain("HELLO");
+    expect(followed).toBe(FOLLOW_UP_REFUSAL);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   pruneImages,
   withCacheBreakpoint,
 } from "../conversation/utils.js";
+import { isFinishFailed, throwFinishError } from "../finish/utils.js";
 import { changesNote } from "../steering/utils.js";
 import { DIRECTOR_NAME, WORKER_NAME } from "./constants.js";
 import type { DirectorJob, WorkerJob } from "./types.js";
@@ -23,7 +24,12 @@ class Services {
       tools,
       abortSignal: signal,
       telemetry: { functionId: job.name ?? WORKER_NAME },
-      stopWhen: [() => done(), () => isOverdue(clock), stepCountIs(steps.max)],
+      stopWhen: [
+        () => done(),
+        () => isOverdue(clock),
+        stepCountIs(steps.max),
+        isFinishFailed,
+      ],
       prepareStep: ({ stepNumber, messages }) => {
         steps.used = stepNumber + 1;
 
@@ -31,6 +37,8 @@ class Services {
       },
       onStepEnd: (step) => spend(model, step.usage, task, clock),
     });
+
+    throwFinishError(result.steps);
 
     return [prompt, ...result.responseMessages];
   }
@@ -85,14 +93,19 @@ class Services {
 
       const taken = steps.used;
 
-      await generateText({
+      const result = await generateText({
         model,
         instructions: cachedInstructions(instructions),
         messages: session.messages,
         tools,
         abortSignal: signal,
         telemetry: { functionId: name },
-        stopWhen: [stopped, steered, stepCountIs(steps.max - taken)],
+        stopWhen: [
+          stopped,
+          steered,
+          stepCountIs(steps.max - taken),
+          isFinishFailed,
+        ],
         prepareStep: ({ stepNumber, messages }) => {
           steps.used = taken + stepNumber + 1;
           session.messages = withCacheBreakpoint(pruneImages(messages));
@@ -108,6 +121,8 @@ class Services {
           await save();
         },
       });
+
+      throwFinishError(result.steps);
 
       if (!stopped() && !steered()) {
         session.nudges += 1;

@@ -53,9 +53,11 @@ export type {
   DraftRequest,
   ObjectDraft,
   StructuredDraft,
+  WrittenDraft,
 } from "./draft/types.js";
 export { objectFromText, outputNote } from "./draft/utils.js";
 export { FinishServices } from "./finish/services.js";
+export { FinishError } from "./finish/types.js";
 export type {
   FinishCheck,
   FinishGate,
@@ -64,7 +66,14 @@ export type {
   OutputCheck,
   ScopedFinishCheck,
 } from "./finish/types.js";
-export { appliedRuns, outputProblem, refusalsNote } from "./finish/utils.js";
+export {
+  appliedRuns,
+  findFinishError,
+  isFinishFailed,
+  outputProblem,
+  refusalsNote,
+  throwFinishError,
+} from "./finish/utils.js";
 export { ACCEPTANCE_FILE, LEDGER_FILE, VERDICTS } from "./ledger/constants.js";
 export {
   acceptanceSchema,
@@ -116,6 +125,9 @@ export {
   outputsUpdate,
 } from "./outputs/utils.js";
 export {
+  EMPTY_INPUT,
+  FOLLOW_UP_FIELD,
+  FOLLOW_UP_REFUSAL,
   REQUESTER_TOOL_NAMES,
   SCHEDULED_RUN_MODES,
 } from "./requester/constants.js";
@@ -125,8 +137,16 @@ export type {
   RequesterGuard,
   RequesterTools,
   SchedulableSkill,
+  ToolInput,
 } from "./requester/types.js";
-export { getSchedulableSkills, schedulesNote } from "./requester/utils.js";
+export {
+  fillMissingInput,
+  getSchedulableSkills,
+  hasField,
+  isToolInput,
+  omitField,
+  schedulesNote,
+} from "./requester/utils.js";
 export { MAX_REMARKS, REVIEW_NAME, REVIEW_NOUN } from "./review/constants.js";
 export { ReviewServices } from "./review/services.js";
 export { reviewSchema } from "./review/types.js";

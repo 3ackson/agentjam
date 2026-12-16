@@ -2,6 +2,7 @@ import {
   create,
   defineSkill,
   MemoryRelay,
+  setStructuredOutput,
   type Agent,
   type IncomingTask,
   type JsonSchema,
@@ -117,6 +118,46 @@ describe("FinishServices.outputCheck", () => {
     expect(model.doGenerateCalls[0]?.responseFormat).toMatchObject({
       type: "json",
     });
+  });
+
+  it("refuses an answer a model with structured outputs can't fit to the output, rather than failing the task", async () => {
+    const wrong = textStep('{"greeting": 5}');
+    const outcomes: FinishOutcome[] = [];
+
+    const model = new MockLanguageModelV4({
+      modelId: "gpt-6.1-sol",
+      doGenerate: [wrong, wrong],
+    });
+
+    const requester = await setup(async (task) => {
+      outcomes.push(
+        await FinishServices.attempt(
+          { refusals: 0, maxRefusals: 2 },
+          clockAt(),
+          false,
+          [
+            FinishServices.outputCheck({
+              task,
+              model,
+              clock: undefined,
+              answer: "Bonjour",
+            }),
+          ],
+        ),
+      );
+
+      await setStructuredOutput(task, '{"greeting": "Bonjour"}', async () => ({
+        greeting: "Bonjour",
+      }));
+    });
+
+    const task = await propose(requester, greetingSchema);
+    await task.result();
+
+    const refusal = outcomes[0]?.finished === false ? outcomes[0].refusal : "";
+
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(refusal).toContain("The output's greeting");
   });
 
   it("skips a task whose requester asked for no output", async () => {

@@ -3,12 +3,14 @@ import type { Clock } from "../clock/types.js";
 import { timeIsUp } from "../clock/utils.js";
 import { DraftServices } from "../draft/services.js";
 import { DraftError } from "../draft/types.js";
-import type {
-  FinishCheck,
-  FinishGate,
-  FinishOutcome,
-  OutputCheck,
-  ScopedFinishCheck,
+import {
+  FinishError,
+  type FinishCheck,
+  type FinishGate,
+  type FinishOutcome,
+  type FinishRun,
+  type OutputCheck,
+  type ScopedFinishCheck,
 } from "./types.js";
 import { appliedRuns, outputProblem, refusalsNote } from "./utils.js";
 
@@ -25,7 +27,7 @@ class Services {
     const overridden: string[] = [];
 
     for (const run of appliedRuns(checks)) {
-      const problem = await run(forced);
+      const problem = await this.runCheck(run, forced);
 
       if (problem === undefined) continue;
 
@@ -42,6 +44,16 @@ class Services {
     }
 
     return { finished: true, forced, overridden };
+  }
+
+  private async runCheck(run: FinishRun, forced: boolean) {
+    try {
+      return await run(forced);
+    } catch (error) {
+      if (forced) throw new FinishError(error);
+
+      throw error;
+    }
   }
 
   public outputCheck({

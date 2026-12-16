@@ -1,4 +1,4 @@
-import type { LanguageModel, UserContent } from "ai";
+import type { LanguageModel, ModelMessage, UserContent } from "ai";
 import type { z } from "zod";
 import type { BilledTask, Clock } from "../clock/types.js";
 
@@ -9,6 +9,11 @@ export type DraftOutput = "structured" | "json";
 export interface ObjectDraft<Value> {
   value: Value | undefined;
   issues: string[];
+}
+
+/** A draft and the reply it came in, which the next draft's conversation carries. */
+export interface WrittenDraft<Value> extends ObjectDraft<Value> {
+  reply: ModelMessage[];
 }
 
 export interface DraftRequest<Value> {

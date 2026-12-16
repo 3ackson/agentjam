@@ -1521,7 +1521,9 @@ describe("Deep Research's director and researchers", () => {
       textStep("not a plan"),
     );
 
-    await expect(researched()).rejects.toThrow(/^No object generated/);
+    await expect(researched()).rejects.toThrow(
+      /^The plan couldn't be read after 3 drafts/,
+    );
 
     expect(keep).toHaveBeenCalledWith(
       opened,

@@ -38,6 +38,16 @@ export interface OutputCheck {
   answer: string;
 }
 
+/**
+ * A check threw on work delivered as it stands, which fails the task with `cause`. A closing tool's model loop
+ * can't catch it, since the AI SDK turns what a tool throws into a result, so the loop stops on it and throws `cause`.
+ */
+export class FinishError extends Error {
+  public constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
 export type FinishOutcome =
   | { finished: true; forced: boolean; overridden: string[] }
   | { finished: false; refusal: string };

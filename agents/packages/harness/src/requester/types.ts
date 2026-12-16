@@ -30,6 +30,9 @@ export type RequesterTools = {
   forwardArtifact?: Tool<unknown, ToolOutput>;
 };
 
+/** The arguments a model calls a requester tool with. */
+export type ToolInput = Record<string, unknown>;
+
 /** A skill a schedule can run, as the scheduling tool's description lists it. */
 export interface SchedulableSkill {
   name: string;

@@ -11,3 +11,9 @@ export const REQUESTER_TOOL_NAMES: Partial<
 };
 
 export const SCHEDULED_RUN_MODES: RunMode[] = ["cron", "trigger"];
+
+export const FOLLOW_UP_FIELD = "then";
+
+export const FOLLOW_UP_REFUSAL = `Error: scheduleForRequester starts no follow-ups, so call it again without "${FOLLOW_UP_FIELD}".`;
+
+export const EMPTY_INPUT = "{}";

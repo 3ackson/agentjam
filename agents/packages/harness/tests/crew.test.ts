@@ -1,4 +1,5 @@
 import { tool, type ToolSet } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { OVERTIME_GRACE_MS } from "../src/clock/constants.js";
@@ -6,9 +7,10 @@ import type { StepCount } from "../src/clock/types.js";
 import { CrewServices } from "../src/crew/services.js";
 import type { DirectorSession, DirectorSteering } from "../src/crew/types.js";
 import { DraftServices } from "../src/draft/services.js";
+import { DraftError } from "../src/draft/types.js";
 import { outputNote } from "../src/draft/utils.js";
 import { FinishServices } from "../src/finish/services.js";
-import type { FinishGate } from "../src/finish/types.js";
+import { FinishError, type FinishGate } from "../src/finish/types.js";
 import { judgeRows, openRows, unmetRows } from "../src/ledger/utils.js";
 import { ReviewServices } from "../src/review/services.js";
 import { reviewSchema } from "../src/review/types.js";
@@ -74,6 +76,18 @@ const draftRequest = (steps: Parameters<typeof scriptedModel>[0]) => ({
   clock: undefined,
   ...fakeTask(),
 });
+
+const structuredRequest = (steps: Parameters<typeof scriptedModel>[0]) => ({
+  ...draftRequest([]),
+  output: "structured" as const,
+  model: new MockLanguageModelV4({ modelId: "gpt-6.1-sol", doGenerate: steps }),
+});
+
+const finishingModel = () =>
+  scriptedModel([
+    toolCallStep("finish", { notes: "Done" }),
+    textStep("never reached"),
+  ]);
 
 const passes = async () => undefined;
 
@@ -626,6 +640,30 @@ describe("DraftServices", () => {
       "The plan has more than three steps",
     );
   });
+
+  it("redrafts structured output that doesn't match the schema, and fails once the drafts run out", async () => {
+    const fixed = structuredRequest([
+      textStep('{"steps": "Wrap the call"}'),
+      textStep('{"steps": ["Wrap the call"]}'),
+    ]);
+
+    const stuck = structuredRequest([
+      textStep('{"steps": []}'),
+      textStep("{}"),
+    ]);
+
+    expect(await DraftServices.object(fixed)).toEqual({
+      steps: ["Wrap the call"],
+    });
+
+    expect(promptText(fixed.model.doGenerateCalls[1]!)).toContain(
+      "The plan's steps",
+    );
+
+    expect(fixed.incrementCost).toHaveBeenCalledTimes(2);
+
+    await expect(DraftServices.object(stuck)).rejects.toThrow(DraftError);
+  });
 });
 
 describe("ReviewServices", () => {
@@ -800,5 +838,90 @@ describe("FinishServices", () => {
     expect(skipped).toEqual({ finished: true, forced: false, overridden: [] });
     expect(refused).toMatchObject({ finished: false });
     expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks a check that throws on work delivered as it stands as a FinishError, and leaves one that throws otherwise as it is", async () => {
+    const missing = new Error("The output is missing");
+
+    const throws = async () => {
+      throw missing;
+    };
+
+    const forced = FinishServices.attempt(
+      { refusals: 2, maxRefusals: 2 },
+      clockAt(),
+      false,
+      [throws],
+    );
+
+    const unforced = FinishServices.attempt(
+      { refusals: 0, maxRefusals: 2 },
+      clockAt(),
+      false,
+      [throws],
+    );
+
+    await expect(forced).rejects.toThrow(FinishError);
+    await expect(forced).rejects.toHaveProperty("cause", missing);
+    await expect(unforced).rejects.toBe(missing);
+  });
+
+  it("ends a director's or worker's loop and fails it when its closing tool's forced check throws", async () => {
+    const missing = new Error("The output is missing");
+
+    const failingTool = () =>
+      tool({
+        description: "Hands the work in",
+        inputSchema: z.object({ notes: z.string() }),
+        execute: async () => {
+          await FinishServices.attempt(
+            { refusals: 0, maxRefusals: 0 },
+            clockAt(),
+            false,
+            [
+              async () => {
+                throw missing;
+              },
+            ],
+          );
+
+          return "Delivered.";
+        },
+      });
+
+    const directorModel = finishingModel();
+    const workerModel = finishingModel();
+
+    const directed = CrewServices.direct({
+      model: directorModel,
+      instructions: "Direct the task.",
+      session: directorSession(),
+      tools: { finish: failingTool() },
+      nudge: "You stopped without calling finish.",
+      maxNudges: 2,
+      done: () => false,
+      save: async () => undefined,
+      signal: signal(),
+      clock: clockAt(),
+      ...fakeTask(),
+    });
+
+    const worked = CrewServices.work({
+      model: workerModel,
+      instructions: "Build the part.",
+      prompt: "Build part a",
+      tools: { finish: failingTool() },
+      steps: { used: 0, max: 10 },
+      done: () => false,
+      signal: signal(),
+      clock: clockAt(),
+      ...fakeTask(),
+    });
+
+    await expect(directed).rejects.toBe(missing);
+    await expect(worked).rejects.toBe(missing);
+
+    expect(directorModel.doGenerateCalls).toHaveLength(1);
+    expect(workerModel.doGenerateCalls).toHaveLength(1);
   });
 });
