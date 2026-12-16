@@ -24,6 +24,7 @@ const description = () => {
 
 export const removePost = defineSkill({
   name: REMOVE_POST_SKILL,
+  summary: "Takes one of your active posts down, so it takes no new replies",
   description: description(),
   input: removePostInputSchema,
   runsAs: ["oneOff"],

@@ -111,6 +111,8 @@ const description = () => {
 
 export const monitorFlightPrices = defineSkill({
   name: MONITOR_SKILL,
+  summary:
+    "Checks a route's fares on a schedule, at most once a day, and returns the cheapest offers",
   description: description(),
   input: monitorFlightPricesInputSchema,
   runsAs: ["cron"],

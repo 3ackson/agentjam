@@ -123,6 +123,10 @@ export class FakeMailboxSource implements MailboxSource {
     return `${this.generation}:${this.emails.length}`;
   }
 
+  public get nextEmailId() {
+    return `m${this.emails.length + 1}`;
+  }
+
   public async deliver(email: FakeEmail, delivery: FakeDelivery = {}) {
     return this.deliverRaw(await composeEmail(email), email.from, delivery);
   }
@@ -133,7 +137,7 @@ export class FakeMailboxSource implements MailboxSource {
     { isDraft = false, receivedAt = new Date() }: FakeDelivery = {},
   ) {
     const email: FakeMailboxEmail = {
-      id: `m${this.emails.length + 1}`,
+      id: this.nextEmailId,
       receivedAt,
       from: addressparser(from, { flatten: true }).map(
         ({ address }) => address,

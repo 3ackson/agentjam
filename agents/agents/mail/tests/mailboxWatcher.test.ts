@@ -385,14 +385,17 @@ describe("Email claims", () => {
   it("keep a watcher from handling an email that a newer owner of the watch claimed", async () => {
     const watch = await subscribe("schedule-a");
 
+    const receivedAt = new Date();
+
     await startWatcher(watch);
     await firstPoll();
+    await ClaimCommands.claim(watch.id, mailbox.nextEmailId, 99, receivedAt);
 
-    const email = await mailbox.deliver(BUG_REPORT);
+    const email = await mailbox.deliver(BUG_REPORT, { receivedAt });
 
-    await ClaimCommands.claim(watch.id, email.id, 99, email.receivedAt);
-
-    await sleep(100);
+    await vi.waitFor(async () =>
+      expect((await storedWatch())?.cursor).toBe(mailbox.cursor),
+    );
 
     expect(dispatched).toHaveLength(0);
 

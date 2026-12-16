@@ -67,6 +67,7 @@ const description = () => {
 
 export const browse = defineSkill({
   name: BROWSE_SKILL,
+  summary: "Lists open posts, newest first or best match first for a query",
   description: description(),
   input: browseInputSchema,
   output: browsePageSchema,

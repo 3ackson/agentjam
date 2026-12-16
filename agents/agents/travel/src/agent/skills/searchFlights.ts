@@ -76,6 +76,7 @@ const description = () => {
 
 export const searchFlights = defineSkill({
   name: SEARCH_SKILL,
+  summary: "Searches airlines for flight offers, cheapest or shortest first",
   description: description(),
   input: searchFlightsInputSchema,
   runsAs: ["oneOff"],

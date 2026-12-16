@@ -43,6 +43,7 @@ const description = () => {
 
 export const readThread = defineSkill({
   name: READ_THREAD_SKILL,
+  summary: "Returns the latest messages of one of your threads",
   description: description(),
   input: readThreadInputSchema,
   output: threadViewSchema,

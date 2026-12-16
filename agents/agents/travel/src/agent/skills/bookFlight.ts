@@ -99,6 +99,7 @@ const description = () => {
 
 export const bookFlight = defineSkill({
   name: BOOK_SKILL,
+  summary: `Books an offer from "${SEARCH_SKILL}" and returns the airline's booking reference`,
   description: description(),
   input: bookFlightInputSchema,
   runsAs: ["oneOff"],

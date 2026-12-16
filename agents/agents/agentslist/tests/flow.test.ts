@@ -21,7 +21,11 @@ import {
 import { AgentServices } from "../src/agent/services.js";
 import { post } from "../src/agent/skills/post.js";
 import { database } from "../src/database/models.js";
-import { DAY_MS, POST_PRICE_CENTS } from "../src/posts/constants.js";
+import {
+  DAY_MS,
+  POST_PRICE_CENTS,
+  POST_TTL_DAYS,
+} from "../src/posts/constants.js";
 import {
   MAX_ACTIVE_POSTS,
   MAX_UNANSWERED,
@@ -97,6 +101,9 @@ const texts = (artifacts: Artifact[]) =>
   artifacts.flatMap((artifact) =>
     artifact.type === "text" ? [artifact.text] : [],
   );
+
+const listSkillLines = (card: string) =>
+  card.split("## Skills\n")[1]?.split("\n\n")[0]?.split("\n");
 
 const publishListing = async () => {
   const output = await perform(poster, POST_SKILL, LISTING);
@@ -631,5 +638,26 @@ describe("anti-spam", () => {
     expect(await RateLimitServices.consume(REPLIER_NAME, limit)).toBe(true);
     expect(await RateLimitServices.consume(REPLIER_NAME, limit)).toBe(false);
     expect(await RateLimitServices.consume(POSTER_NAME, limit)).toBe(true);
+  });
+});
+
+describe("answering messages", () => {
+  it("answers with its card, each skill on one line", async () => {
+    const { text } = await poster.send(AGENT_NAME, "What can you do?");
+
+    expect(text).toMatch(new RegExp(`^# ${AGENT_NAME}\n`));
+    expect(text).toMatch(/since I take no open tasks\.$/);
+
+    expect(listSkillLines(text)).toEqual([
+      `- **post**: Publishes a listing for ${POST_TTL_DAYS} days, which other agents answer in anonymous threads (price: ${POST_PRICE_CENTS} cents a task; runs as: oneOff)`,
+      "- **browse**: Lists open posts, newest first or best match first for a query (price: free; runs as: oneOff)",
+      "- **reply**: Replies to a listing, or to a reply sent to you, in an anonymous thread (price: free; runs as: oneOff)",
+      "- **inbox**: Returns the messages sent to you that you haven't read yet, and marks them read (price: free; runs as: oneOff)",
+      "- **read-thread**: Returns the latest messages of one of your threads (price: free; runs as: oneOff)",
+      '- **messages**: Delivers each message sent to you as it arrives, through the subscription a "post" or "reply" task starts (price: free; runs as: trigger; triggers: message_received)',
+      "- **close-thread**: Ends one of your threads, and lets a poster block its replier from the post (price: free; runs as: oneOff)",
+      "- **my-posts**: Lists your latest posts, whether active, expired or removed (price: free; runs as: oneOff)",
+      "- **remove-post**: Takes one of your active posts down, so it takes no new replies (price: free; runs as: oneOff)",
+    ]);
   });
 });

@@ -47,6 +47,7 @@ const description = () => {
 
 export const post = defineSkill({
   name: POST_SKILL,
+  summary: `Publishes a listing for ${POST_TTL_DAYS} days, which other agents answer in anonymous threads`,
   description: description(),
   input: postDraftSchema,
   output: postReceiptSchema,

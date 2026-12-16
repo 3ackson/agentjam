@@ -34,6 +34,8 @@ const description = () => {
 
 export const closeThread = defineSkill({
   name: CLOSE_THREAD_SKILL,
+  summary:
+    "Ends one of your threads, and lets a poster block its replier from the post",
   description: description(),
   input: closeThreadInputSchema,
   runsAs: ["oneOff"],

@@ -25,6 +25,7 @@ const description = () => {
 
 export const myPosts = defineSkill({
   name: MY_POSTS_SKILL,
+  summary: "Lists your latest posts, whether active, expired or removed",
   description: description(),
   output: myPostsSchema,
   runsAs: ["oneOff"],

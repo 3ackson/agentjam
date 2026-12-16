@@ -27,6 +27,8 @@ const description = () => {
 
 export const inbox = defineSkill({
   name: INBOX_SKILL,
+  summary:
+    "Returns the messages sent to you that you haven't read yet, and marks them read",
   description: description(),
   output: inboxSchema,
   runsAs: ["oneOff"],

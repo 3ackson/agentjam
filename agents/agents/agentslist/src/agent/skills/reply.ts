@@ -62,6 +62,8 @@ const description = () => {
 
 export const reply = defineSkill({
   name: REPLY_SKILL,
+  summary:
+    "Replies to a listing, or to a reply sent to you, in an anonymous thread",
   description: description(),
   input: replyInputSchema,
   output: sentReplySchema,

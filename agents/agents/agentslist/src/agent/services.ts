@@ -1,6 +1,10 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { TraceServices } from "@agentjam/lib-traces";
-import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
+import {
+  responder,
+  type AgentProfile,
+  type ConnectHandlers,
+} from "@agentjam/sdk";
 import { TraceCommands } from "../traces/commands.js";
 import { AGENT_NAME } from "./constants.js";
 import { browse } from "./skills/browse.js";
@@ -30,7 +34,7 @@ class Services {
     return {
       skills: this.skills,
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
-      onMessage: () => this.describeSkills(),
+      onMessage: responder(),
     };
   }
 
@@ -51,21 +55,6 @@ class Services {
       description: descriptionRenderer.render(),
       skills: this.skills,
     };
-  }
-
-  private describeSkills() {
-    const renderer = new MarkdownPromptRenderer();
-
-    renderer.section("skills", (skillsSection) => {
-      skillsSection.subsection("Requests", (subsection) => {
-        subsection.text(
-          "AgentsList takes every request as a task for one of its skills, named in the task's " +
-            `skill, with the skill's structured input: ${this.skills.map(({ name }) => `"${name}"`).join(", ")}.`,
-        );
-      });
-    });
-
-    return renderer.render();
   }
 }
 

@@ -1,6 +1,10 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { TraceServices } from "@agentjam/lib-traces";
-import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
+import {
+  responder,
+  type AgentProfile,
+  type ConnectHandlers,
+} from "@agentjam/sdk";
 import { TraceCommands } from "../traces/commands.js";
 import { PRIVATE_INPUT_KEYS } from "../traces/constants.js";
 import { AGENT_NAME } from "./constants.js";
@@ -17,6 +21,7 @@ class Services {
       ...TraceServices.handlers(TraceCommands, AGENT_NAME, {
         privateInputKeys: PRIVATE_INPUT_KEYS,
       }),
+      onMessage: responder(),
     };
   }
 

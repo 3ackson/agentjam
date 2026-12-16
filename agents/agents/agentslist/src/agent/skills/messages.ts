@@ -32,6 +32,7 @@ const description = () => {
 
 export const messages = defineSkill({
   name: MESSAGES_SKILL,
+  summary: `Delivers each message sent to you as it arrives, through the subscription a "${POST_SKILL}" or "${REPLY_SKILL}" task starts`,
   description: description(),
   output: inboxEntrySchema,
   runsAs: ["trigger"],

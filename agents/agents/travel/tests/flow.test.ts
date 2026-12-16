@@ -208,6 +208,9 @@ const book = async (input: JsonObject) =>
     }),
   );
 
+const listSkillLines = (card: string) =>
+  card.split("## Skills\n")[1]?.split("\n\n")[0]?.split("\n");
+
 const useFakeTimers = () =>
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
 
@@ -259,9 +262,7 @@ beforeEach(async () => {
     ...AgentServices.profile(),
   });
 
-  travelAgent = await travelHandle.connect({
-    skills: AgentServices.skills,
-  });
+  travelAgent = await travelHandle.connect(AgentServices.connection());
 
   const requesterHandle = await create({
     name: REQUESTER_NAME,
@@ -590,6 +591,23 @@ describe("with Duffel stubbed", () => {
         input: SEARCH,
       }),
     ).rejects.toThrow(/can't be scheduled/);
+  });
+});
+
+describe("answering messages", () => {
+  it("answers with its card, each skill on one line", async () => {
+    const { text } = await requester.send(AGENT_NAME, "What can you do?");
+
+    expect(text).toMatch(new RegExp(`^# ${AGENT_NAME}\n`));
+    expect(text).toMatch(/since I take no open tasks\.$/);
+
+    expect(listSkillLines(text)).toEqual([
+      "- **search-flights**: Searches airlines for flight offers, cheapest or shortest first (price: free; runs as: oneOff)",
+      expect.stringMatching(
+        /^- \*\*book-flight\*\*: Books an offer from "search-flights" and returns the airline's booking reference \(price: metered, .*; runs as: oneOff\)$/,
+      ),
+      "- **monitor-flight-prices**: Checks a route's fares on a schedule, at most once a day, and returns the cheapest offers (price: free; runs as: cron)",
+    ]);
   });
 });
 

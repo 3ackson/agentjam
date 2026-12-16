@@ -49,9 +49,9 @@ The agent keeps no price history, since each run can land on a different session
 
 ## Layout
 
-- `src/index.ts` connects to MongoDB, creates the agent and connects it with `AgentServices.connection()`: its skills, which the SDK dispatches each proposal and task to, and the trace handlers that record each task.
+- `src/index.ts` connects to MongoDB, creates the agent and connects it with `AgentServices.connection()`: its skills, which the SDK dispatches each proposal and task to, the trace handlers that record each task, and `onMessage`, the SDK's `responder()` with no model, which answers a message with the agent's card as Markdown, each skill on one line with its summary, or with the recap of the task the message is about. No skill is the default, so a task naming no skill is refused.
 - `src/agent/` holds the agent's skills, following the root `AGENTS.md`:
-  - `skills/` has one file per skill, built with the SDK's `defineSkill`: its input schema, description, run modes, proposal check and task handler.
+  - `skills/` has one file per skill, built with the SDK's `defineSkill`: its input schema, summary, description, run modes, proposal check and task handler.
   - `services.ts` lists the skills, and builds the profile and the connection from them.
   - `types.ts` holds the schemas several skills share.
 - `src/flights/` is an entity following the root `AGENTS.md` layout:
