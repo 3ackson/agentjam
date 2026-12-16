@@ -1,13 +1,20 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { LARGE_UPLOAD_LIMITS, uploadLimitsText } from "@agentjam/lib-harness";
-import { accept, defineSkill, reject, type TriggerEvent } from "@agentjam/sdk";
+import {
+  accept,
+  defineSkill,
+  reject,
+  type TaskRecap,
+  type TriggerEvent,
+} from "@agentjam/sdk";
 import { z } from "zod";
 import { githubOAuth } from "../../connections/constants.js";
 import { ConversationCommands } from "../../conversations/commands.js";
 import { GitHubServices } from "../../github/services.js";
-import { parseRepository } from "../../github/utils.js";
+import { findLinkedRepositories, parseRepository } from "../../github/utils.js";
 import { PiServices } from "../../pi/services.js";
 import { sessionId } from "../../pi/utils.js";
+import { RequesterToolServices } from "../../requesterTools/services.js";
 import { RunServices } from "../../runs/services.js";
 import {
   EVIDENCE_ATTACHMENT_NAME,
@@ -39,6 +46,7 @@ import {
   PULL_REQUEST_INFO_ARTIFACT_KEY,
   PULL_REQUEST_SKILL_NAMES,
   PULL_REQUESTS_INFO_ARTIFACT_KEY,
+  RUNNABLE_SKILL_NAMES,
   TASK_ID_PATTERN,
 } from "../constants.js";
 import {
@@ -47,6 +55,7 @@ import {
   type ChangeEvent,
   type ChangeOccasion,
   type ImplementChangeInput,
+  type RepositorySources,
   type SkippedRun,
 } from "../types.js";
 import {
@@ -57,7 +66,12 @@ import {
 
 export const implementChangeInputSchema = z
   .object({
-    repository: changeInputFields.repository,
+    repository: changeInputFields.repository
+      .optional()
+      .describe(
+        'The GitHub repository to change, as "owner/name". Leave it out to link the repository in ' +
+          "the task's text instead, as https://github.com/owner/name",
+      ),
     baseBranch: changeInputFields.baseBranch,
     stackOn: z
       .number()
@@ -170,7 +184,8 @@ export const implementChangeInputSchema = z
         "A patch opens no pull request, so leave out pullRequest, stackOn, draft, labels, linkIssue, monitorCi and maxPullRequests above 1 with it.",
     },
   )
-  .superRefine(refineThinkingLevel);
+  .superRefine(refineThinkingLevel)
+  .prefault({});
 
 const pullRequestInfoFileSchema = z.object({
   repository: z.string(),
@@ -256,6 +271,10 @@ const description = () => {
 export const implementChange = defineSkill({
   name: IMPLEMENT_CHANGE_SKILL_NAME,
   description: description(),
+  summary:
+    "Makes a code change and opens a pull request: send the change and a link to the GitHub " +
+    "repository, as https://github.com/owner/name.",
+  default: true,
   price: IMPLEMENT_CHANGE_PRICE,
   connections: [githubOAuth],
   input: implementChangeInputSchema,
@@ -264,14 +283,21 @@ export const implementChange = defineSkill({
     [ISSUE_LABELED_TRIGGER_NAME]: TriggerServices.issueLabeledTrigger(),
     [CI_FAILED_TRIGGER_NAME]: TriggerServices.ciFailedTrigger(),
   },
-  consider: ({ input, trigger }) => {
+  consider: (proposal) => {
+    const { input, trigger } = proposal;
+    const repository = findRepository(proposal);
+
+    if (typeof repository !== "string") {
+      return reject(repository.refusal);
+    }
+
     if (trigger === undefined) {
       return accept();
     }
 
     const { name: triggerName, config } = trigger;
 
-    if (!isSameRepository(config.repository, input.repository)) {
+    if (!isSameRepository(config.repository, repository)) {
       return reject(
         `A schedule on "${triggerName}" changes the repository it watches, so set the input's repository to the config's, ${config.repository}.`,
       );
@@ -297,11 +323,65 @@ export const implementChange = defineSkill({
 
     return refusal === undefined ? accept() : reject(refusal);
   },
-  perform: (task) =>
-    RunServices.changeRepository(task, task.input, (context) =>
-      occasionOf(context, task.event),
-    ),
+  perform: (task, { agent }) => {
+    const repository = findRepository(task);
+
+    if (typeof repository !== "string") {
+      throw new Error(repository.refusal);
+    }
+
+    // INVARIANT: only a one-off task acts for its requester, since a scheduled run's request comes
+    // from a schedule's standing text or an untrusted issue or CI log.
+    const requesterTools =
+      task.scheduleId === undefined
+        ? RequesterToolServices.offer(agent, task, RUNNABLE_SKILL_NAMES)
+        : [];
+
+    return RunServices.changeRepository(
+      task,
+      { ...task.input, repository },
+      (context) => occasionOf(context, task.event),
+      requesterTools,
+    );
+  },
 });
+
+const findRepository = ({
+  input,
+  text,
+  previous,
+}: RepositorySources): string | { refusal: string } => {
+  const linked = findLinkedRepositories(text);
+
+  const named =
+    input.repository ??
+    findOnlyLinked(linked) ??
+    (previous && findEarlierRepository(previous));
+
+  if (named !== undefined) return named;
+
+  return {
+    refusal:
+      linked.length === 0
+        ? "Name the GitHub repository to change: link it in the text, as https://github.com/owner/name, " +
+          'or set the input\'s repository to "owner/name".'
+        : `The text links several repositories, ${linked.join(", ")}, so set the input's repository to the one to change.`,
+  };
+};
+
+const findOnlyLinked = (linked: string[]) =>
+  linked.length === 1 ? linked[0] : undefined;
+
+const findEarlierRepository = (previous: TaskRecap) =>
+  findOnlyLinked(findLinkedRepositories(previous.text)) ??
+  pullRequestInfoOf(getArtifactText(previous, PULL_REQUEST_INFO_ARTIFACT_KEY))
+    ?.repository;
+
+const getArtifactText = ({ artifacts }: TaskRecap, key: string) => {
+  const artifact = artifacts.find((delivered) => delivered.key === key);
+
+  return artifact?.type === "text" ? artifact.text : undefined;
+};
 
 const refusedChoice = (
   name: TriggerName,
@@ -447,16 +527,11 @@ const followedPullRequest = async ({
     return undefined;
   }
 
-  const textOf = (key: string) => {
-    const artifact = previous.artifacts.find(
-      (delivered) => delivered.key === key,
-    );
+  const info = pullRequestInfoOf(
+    getArtifactText(previous, PULL_REQUEST_INFO_ARTIFACT_KEY),
+  );
 
-    return artifact?.type === "text" ? artifact.text : undefined;
-  };
-
-  const info = pullRequestInfoOf(textOf(PULL_REQUEST_INFO_ARTIFACT_KEY));
-  const split = textOf(PULL_REQUESTS_INFO_ARTIFACT_KEY);
+  const split = getArtifactText(previous, PULL_REQUESTS_INFO_ARTIFACT_KEY);
 
   if (
     info === undefined ||

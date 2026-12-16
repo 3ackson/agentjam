@@ -338,6 +338,7 @@ const addressFeedback = async (
     keepsLedger: false,
     maxPullRequests: 1,
     brief: await TaskServices.brief(task, { attachments: "none" }),
+    requesterTools: [],
   };
 
   let roundReport = "";

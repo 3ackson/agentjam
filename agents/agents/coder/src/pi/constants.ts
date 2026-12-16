@@ -154,6 +154,8 @@ export const REVIEW_REPLIES_FILE_PATH = "/home/user/review_replies.json";
 
 export const MAX_QUESTIONS = 3;
 
+export const MAX_REQUESTER_CALLS = 5;
+
 export const QUESTION_REPLY_TIMEOUT_MS = 30 * 60 * 1000;
 
 export const OUTPUT_FILE_PATHS = [

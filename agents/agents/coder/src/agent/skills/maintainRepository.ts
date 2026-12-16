@@ -118,6 +118,7 @@ export const maintainRepository = defineSkill({
       task,
       { ...input, maxPullRequests: 1, delivery: "pullRequest" },
       (context) => maintenanceOccasion(context, focus),
+      [],
     );
   },
 });

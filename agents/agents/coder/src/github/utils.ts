@@ -1,4 +1,10 @@
-import { HUNK_HEADER_PATTERN, ISSUE_URL_PATTERN } from "./constants.js";
+import {
+  HUNK_HEADER_PATTERN,
+  ISSUE_URL_PATTERN,
+  REPOSITORY_LINK_PATTERN,
+  REPOSITORY_NAME_SUFFIX_PATTERN,
+  REPOSITORY_PATTERN,
+} from "./constants.js";
 import type {
   CiProgress,
   FeedbackComment,
@@ -26,6 +32,22 @@ export const parseRepository = (fullName: string): RepositoryRef => {
 
 export const formatRepository = ({ owner, name }: RepositoryRef) =>
   `${owner}/${name}`;
+
+export const findLinkedRepositories = (text: string) => {
+  const linked = [...text.matchAll(REPOSITORY_LINK_PATTERN)]
+    .map(
+      ([, owner, name = ""]) =>
+        `${owner}/${name.replace(REPOSITORY_NAME_SUFFIX_PATTERN, "")}`,
+    )
+    .filter((repository) => REPOSITORY_PATTERN.test(repository));
+
+  return linked.filter(
+    (repository, index) =>
+      linked.findIndex(
+        (earlier) => earlier.toLowerCase() === repository.toLowerCase(),
+      ) === index,
+  );
+};
 
 export const isInaccessible = (error: unknown) =>
   error instanceof Error &&

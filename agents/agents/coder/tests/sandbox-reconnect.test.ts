@@ -42,6 +42,7 @@ const OPTIONS: BootOptions = {
   maxPullRequests: 1,
   branchPushed: false,
   secrets: [],
+  requesterTools: [],
 };
 
 const CHECKPOINT = {
@@ -294,6 +295,26 @@ describe("CodingSandbox.code", () => {
     });
 
     expect(listCommands(remote)).toContain(`rm -f ${QUESTION_FILE_PATH}`);
+    expect(listCommands(remote)).not.toContain("git add --all");
+  });
+
+  it("hands back the requester tool call pi stopped to make, leaving the work uncommitted", async () => {
+    const remote = e2bSandbox();
+    const call = { tool: "runSkill", input: { skill: "Plan Change" } };
+
+    remote.files.read.mockImplementation(async (path: string) => {
+      if (path !== QUESTION_FILE_PATH) {
+        throw new Error("No such file");
+      }
+
+      return JSON.stringify(call);
+    });
+
+    const sandbox = await reconnect(remote, CHECKPOINT, OPTIONS);
+    const run = await sandbox.code({ prompt: "Fix coupons", ...callbacks });
+
+    expect(run.call).toEqual(call);
+    expect(run.question).toBeUndefined();
     expect(listCommands(remote)).not.toContain("git add --all");
   });
 

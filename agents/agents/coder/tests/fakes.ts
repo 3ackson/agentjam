@@ -83,6 +83,7 @@ export const fakeSandbox = (
         failure: undefined,
         commitCount: 0,
         question: undefined,
+        call: undefined,
         gate: undefined,
         ...run,
       }),
@@ -234,6 +235,7 @@ export const BOOT_OPTIONS: BootOptions = {
   maxPullRequests: 1,
   branchPushed: false,
   secrets: [],
+  requesterTools: [],
 };
 
 export const textArtifact = (artifacts: Artifact[], name: string) => {

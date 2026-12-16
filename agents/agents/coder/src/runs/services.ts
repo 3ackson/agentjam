@@ -2,14 +2,21 @@ import { errorMessage } from "@agentjam/lib-errors";
 import {
   acceptanceOf,
   countChanges,
+  DraftServices,
   SteeringServices,
   type LedgerRow,
 } from "@agentjam/lib-harness";
+import {
+  DEFAULT_MODEL as DEFAULT_LANGUAGE_MODEL,
+  SUPPORTED_MODELS as LANGUAGE_MODELS,
+  ModelServices,
+} from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
-import type {
-  IncomingTask,
-  TaskUpdate,
-  TaskUpdateOptions,
+import {
+  setStructuredOutput,
+  type IncomingTask,
+  type TaskUpdate,
+  type TaskUpdateOptions,
 } from "@agentjam/sdk";
 import { SandboxUnreachableError } from "e2b";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -21,6 +28,7 @@ import {
 import type {
   BranchChoice,
   ChangeContext,
+  ChangeInput,
   ChangeOccasion,
   ImplementChangeInput,
   JudgedChange,
@@ -74,14 +82,23 @@ import type {
 import { describeCiProgress, parseRepository } from "../github/utils.js";
 import {
   MAX_QUESTIONS,
+  MAX_REQUESTER_CALLS,
   PULL_REQUEST_BODY_FILE_PATH,
   PULL_REQUEST_FILE_PATH,
   PULL_REQUESTS_FILE_PATH,
   QUESTION_REPLY_TIMEOUT_MS,
 } from "../pi/constants.js";
 import { PiServices } from "../pi/services.js";
-import { pullRequestFileSchema, type PiEvent } from "../pi/types.js";
+import {
+  pullRequestFileSchema,
+  type AnsweredCall,
+  type AnsweredQuestion,
+  type PiEvent,
+  type RequesterToolCard,
+  type SupportedModel,
+} from "../pi/types.js";
 import { sessionId } from "../pi/utils.js";
+import { RequesterToolServices } from "../requesterTools/services.js";
 import { ReviewWatchServices } from "../reviews/services.js";
 import {
   MAX_SANDBOX_RECONNECTS,
@@ -125,6 +142,8 @@ import type {
 } from "./types.js";
 
 class Services {
+  private readonly reports = new WeakMap<IncomingTask, string>();
+
   public async reachRepository(
     task: IncomingTask,
     { repository, model }: RepositoryRequest,
@@ -148,27 +167,40 @@ class Services {
     return { token, repository: accessible };
   }
 
-  /**
-   * Makes the change a task asks for in a sandboxed checkout of its repository and opens a pull
-   * request with it, or pushes it to an existing one, asking the requester for repository access
-   * first if the app lacks it.
-   *
-   * Postcondition: the sandbox is kept for a follow-up of a one-off task, or closed, and its cost and
-   * the model's cost are billed to the task; on success, the principal's snapshot of the repository
-   * is refreshed. A run with nothing to do
-   * started no sandbox and reported a cost of nothing.
-   *
-   * @param task An Implement Change or Maintain Repository task.
-   * @param given The task's input, as Implement Change takes it.
-   * @param occasionOf Works out what the task works from, or that it has nothing to do.
-   * @throws If the model isn't available, access is never granted, or the coding run fails.
-   */
   public async changeRepository(
     task: IncomingTask,
-    given: ImplementChangeInput,
+    given: ChangeInput,
     occasionOf: (
       context: ChangeContext,
     ) => Promise<ChangeOccasion | SkippedRun>,
+    requesterTools: RequesterToolCard[],
+  ) {
+    await this.makeChange(task, given, occasionOf, requesterTools);
+    await this.setRequestedOutput(task, given.model);
+  }
+
+  /**
+   * Makes the change a task asks for in a sandboxed checkout of its repository and opens a pull
+   * request with it, or pushes it to an existing one, asking the requester for repository access
+   * first if the app lacks it, and delivers its report.
+   *
+   * Postcondition: the sandbox is kept for a follow-up of a one-off task, or closed, and its cost and
+   * the model's cost are billed to the task; on success, the principal's snapshot of the repository
+   * is refreshed. A run with nothing to do started no sandbox and reported a cost of nothing.
+   *
+   * @param task An Implement Change or Maintain Repository task.
+   * @param given The task's input, as Implement Change takes it, with its repository found.
+   * @param occasionOf Works out what the task works from, or that it has nothing to do.
+   * @param requesterTools The tools pi may call for the task's requester.
+   * @throws If the model isn't available, access is never granted, or the coding run fails.
+   */
+  private async makeChange(
+    task: IncomingTask,
+    given: ChangeInput,
+    occasionOf: (
+      context: ChangeContext,
+    ) => Promise<ChangeOccasion | SkippedRun>,
+    requesterTools: RequesterToolCard[],
   ) {
     const sent = await TaskServices.brief(task, { attachments: "all" });
 
@@ -187,7 +219,7 @@ class Services {
     });
 
     if ("skipped" in occasion) {
-      await task.deliver(report(occasion.skipped));
+      await this.deliverReport(task, occasion.skipped);
 
       return;
     }
@@ -212,6 +244,7 @@ class Services {
       keepsLedger: true,
       maxPullRequests: plan.target.kind === "new" ? given.maxPullRequests : 1,
       brief,
+      requesterTools,
     };
 
     await this.inSandbox(task, session, async (sandbox, resumption) => {
@@ -315,13 +348,13 @@ class Services {
       const reported = (text: string) => {
         const steered = withChangesNote(text, changes());
 
-        return report(isWatched ? steered : withReviewsHint(steered, info));
+        return isWatched ? steered : withReviewsHint(steered, info);
       };
 
       const shown = withMedia(result, media);
 
       await task.deliver(pullRequestInfoArtifact(info));
-      await task.deliver(reported(shown));
+      await this.deliverReport(task, reported(shown));
 
       if (pushed.acceptance) {
         await task.deliver(acceptanceArtifact(pushed.acceptance));
@@ -344,7 +377,8 @@ class Services {
       await this.pushChanges(task, sandbox, occasion.prompt);
 
       if (ciResult || changes().length > 0) {
-        await task.deliver(
+        await this.deliverReport(
+          task,
           reported(ciResult ? ciReport(shown, ciResult) : shown),
         );
       }
@@ -438,8 +472,9 @@ class Services {
     const changes = SteeringServices.find(task)?.changes ?? [];
     const result = resultReport(outcome, coded.summary, coded.notes);
 
-    await task.deliver(
-      report(withChangesNote(withMedia(result, media), changes)),
+    await this.deliverReport(
+      task,
+      withChangesNote(withMedia(result, media), changes),
     );
 
     if (coded.acceptance) {
@@ -528,12 +563,11 @@ class Services {
       const media = await this.deliverMedia(task, sandbox);
       await sandbox.deliverOutputs(task);
 
-      await task.deliver(
-        report(
-          withMedia(
-            resultReport(UNCHANGED_OUTCOMES[delivery], summaries(), notes),
-            media,
-          ),
+      await this.deliverReport(
+        task,
+        withMedia(
+          resultReport(UNCHANGED_OUTCOMES[delivery], summaries(), notes),
+          media,
         ),
       );
 
@@ -904,11 +938,9 @@ class Services {
     const changes = () => SteeringServices.find(task)?.changes ?? [];
 
     const reported = (text: string) =>
-      report(
-        unwatched.reduce(
-          (hinted, info) => withReviewsHint(hinted, info),
-          withChangesNote(text, changes()),
-        ),
+      unwatched.reduce(
+        (hinted, info) => withReviewsHint(hinted, info),
+        withChangesNote(text, changes()),
       );
 
     const [bottom] = published;
@@ -938,7 +970,7 @@ class Services {
       ),
     );
 
-    await task.deliver(reported(shown));
+    await this.deliverReport(task, reported(shown));
 
     if (coded.acceptance) {
       await task.deliver(acceptanceArtifact(coded.acceptance));
@@ -961,7 +993,8 @@ class Services {
     await this.pushSplitChanges(task, sandbox, published, prompt);
 
     if (monitored || changes().length > 0) {
-      await task.deliver(
+      await this.deliverReport(
+        task,
         reported(monitored ? ciReport(shown, monitored.text) : shown),
       );
     }
@@ -1166,6 +1199,7 @@ class Services {
       keepsLedger: false,
       maxPullRequests: 1,
       brief,
+      requesterTools: [],
     };
 
     await this.inSandbox(task, session, async (sandbox, resumption) => {
@@ -1278,6 +1312,7 @@ class Services {
       keepsLedger,
       maxPullRequests,
       brief,
+      requesterTools,
     }: SandboxSession,
     work: SandboxWork,
   ) {
@@ -1303,6 +1338,7 @@ class Services {
         task.principal,
         repository.id,
       ),
+      requesterTools,
     };
 
     const reconnected =
@@ -2000,15 +2036,15 @@ class Services {
   }
 
   /**
-   * Runs pi on a prompt in the task's sandbox, and each time pi stops to ask a question, relays it
-   * to the requester and runs pi again in the same checkout with their answer, up to
-   * `MAX_QUESTIONS` times.
+   * Runs pi on a prompt in the task's sandbox, and each time pi stops, runs it again in the same
+   * checkout: with the requester's answer when it asked a question, up to `MAX_QUESTIONS` times,
+   * and with the result when it called a requester tool, up to `MAX_REQUESTER_CALLS` times.
    *
    * @param task The task pi works on, whose requester answers its questions.
    * @param sandbox The sandbox holding the task's checkout.
    * @param prompt What pi should do.
    * @return How pi's last run ended, counting the commits of every run, and failing it when pi
-   * asked once more after its last question.
+   * asked once more after its last question or called once more after its last tool call.
    */
   public async code(
     task: IncomingTask,
@@ -2017,40 +2053,112 @@ class Services {
   ): Promise<CodingRunResult> {
     let run = await this.codeSteered(task, sandbox, prompt);
     let { commitCount } = run;
+    let asked = 0;
+    let called = 0;
 
-    for (
-      let asked = 1;
-      run.question && !run.failure && asked <= MAX_QUESTIONS;
-      asked++
-    ) {
-      const { question } = run;
+    while (!run.failure) {
+      const { question, call } = run;
+      let next: string;
 
-      await sandbox.keepAlive(SANDBOX_TIMEOUT_MS);
+      if (question && asked < MAX_QUESTIONS) {
+        asked++;
 
-      const answer = await this.ask(task, question.question);
-
-      run = await this.codeSteered(
-        task,
-        sandbox,
-        PiServices.answeredPrompt({
-          prompt,
+        next = await this.answerQuestion(task, sandbox, prompt, {
           question,
-          answer,
           canAskAgain: asked < MAX_QUESTIONS,
-          inSession: sandbox.keepsSession,
-        }),
-      );
+        });
+      } else if (call && called < MAX_REQUESTER_CALLS) {
+        called++;
 
+        next = await this.callRequesterTool(task, sandbox, prompt, {
+          call,
+          canCallAgain: called < MAX_REQUESTER_CALLS,
+        });
+      } else {
+        break;
+      }
+
+      run = await this.codeSteered(task, sandbox, next);
       commitCount += run.commitCount;
     }
 
-    const unanswered =
-      run.question &&
-      `It asked another question after its last one: ${run.question.question}`;
+    const overrun =
+      (run.question &&
+        `It asked another question after its last one: ${run.question.question}`) ||
+      (run.call &&
+        `It called another requester tool after its last one: ${run.call.tool}`);
 
     await SessionBackupServices.save(task, sandbox);
 
-    return { ...run, commitCount, failure: run.failure ?? unanswered };
+    return { ...run, commitCount, failure: run.failure ?? overrun };
+  }
+
+  private async answerQuestion(
+    task: IncomingTask,
+    sandbox: CodingSandbox,
+    prompt: string,
+    {
+      question,
+      canAskAgain,
+    }: Pick<AnsweredQuestion, "question" | "canAskAgain">,
+  ) {
+    await sandbox.keepAlive(SANDBOX_TIMEOUT_MS);
+
+    const answer = await this.ask(task, question.question);
+
+    return PiServices.answeredPrompt({
+      prompt,
+      question,
+      answer,
+      canAskAgain,
+      inSession: sandbox.keepsSession,
+    });
+  }
+
+  private async callRequesterTool(
+    task: IncomingTask,
+    sandbox: CodingSandbox,
+    prompt: string,
+    { call, canCallAgain }: Pick<AnsweredCall, "call" | "canCallAgain">,
+  ) {
+    await sandbox.keepAlive(SANDBOX_TIMEOUT_MS);
+
+    const result = await RequesterToolServices.call(task, call);
+    await sandbox.keepAlive(SANDBOX_TIMEOUT_MS);
+
+    return PiServices.calledPrompt({
+      prompt,
+      call,
+      result,
+      canCallAgain,
+      inSession: sandbox.keepsSession,
+    });
+  }
+
+  private async deliverReport(task: IncomingTask, text: string) {
+    this.reports.set(task, text);
+    await task.deliver(report(text));
+  }
+
+  private async setRequestedOutput(task: IncomingTask, model: SupportedModel) {
+    const answer = this.reports.get(task);
+
+    if (task.outputSchema === undefined || answer === undefined) return;
+
+    const drafting = ModelServices.languageModel(
+      LANGUAGE_MODELS.find((supported) => supported === model) ??
+        DEFAULT_LANGUAGE_MODEL,
+    );
+
+    await setStructuredOutput(
+      task,
+      answer,
+      DraftServices.structuredModel({
+        model: drafting,
+        task,
+        clock: undefined,
+      }),
+    );
   }
 
   private async codeSteered(

@@ -58,6 +58,7 @@ import {
   MAINTENANCE_WORK,
   MAX_FINISH_REFUSALS,
   MAX_LISTED_FILES,
+  MAX_REQUESTER_CALLS,
   MAX_REVIEW_COMMENTS,
   MODEL_PROVIDERS,
   PI_PLACEHOLDER_API_KEY,
@@ -82,6 +83,7 @@ import {
 import type { ProgressFeed } from "./feed.js";
 import type {
   AcceptanceSubject,
+  AnsweredCall,
   AnsweredQuestion,
   AuthenticatedHost,
   EarlierWork,
@@ -101,6 +103,7 @@ import type {
   PiUsage,
   PromptSection,
   RepairRequest,
+  RequesterToolCard,
   RequiredOutput,
   SteeredRun,
   SupportedModel,
@@ -273,6 +276,7 @@ class Services {
     maxPullRequests = 1,
     authenticatedHosts,
     deliversOutputs,
+    requesterTools = [],
   }: PiPromptContext) {
     const renderer = new MarkdownPromptRenderer();
     const checkout = this.describeCheckout(branch, baseBranch, target);
@@ -420,6 +424,10 @@ class Services {
               );
           });
         });
+
+      if (requesterTools.length > 0) {
+        this.describeRequesterTools(section, requesterTools);
+      }
 
       if (authenticatedHosts.length > 0) {
         section.subsection("Authenticated hosts", (subsection) => {
@@ -1278,6 +1286,65 @@ class Services {
             subsection.text(
               "You can't ask the requester anything else, so settle whatever is still unclear " +
                 "with your best judgment and name your assumptions in your final summary.",
+            );
+          });
+        }
+      },
+    );
+
+    return renderer.render();
+  }
+
+  /**
+   * Builds the prompt that starts pi again in the same checkout after it stopped to call a
+   * requester tool. A run that continues its session already holds the task, so it gets the
+   * tool's result alone; a run without a session gets the task too.
+   *
+   * @param answered The original prompt, pi's call, the tool's result, whether pi may call another
+   * tool, and whether the run continues the session the call was made in.
+   * @return The prompt for pi's next run.
+   */
+  public calledPrompt({
+    prompt,
+    call,
+    result,
+    canCallAgain,
+    inSession,
+  }: AnsweredCall) {
+    const renderer = new MarkdownPromptRenderer();
+
+    renderer.section(
+      inSession ? `Result of ${call.tool}` : "Continued task",
+      (section) => {
+        if (!inSession) {
+          section
+            .subsection("Context", (subsection) => {
+              subsection.text(
+                `You stopped working on this task to call ${call.tool} for the requester. ` +
+                  "Whatever you changed is still in the checkout, committed or not, so continue " +
+                  "from it rather than starting over.",
+              );
+            })
+            .subsection("Task", (subsection) => {
+              subsection.text(prompt);
+            });
+        }
+
+        section
+          .subsection("Result", (subsection) => {
+            subsection.text(result);
+          })
+          .subsection("Next", (subsection) => {
+            subsection.text(
+              "Go on with the task from where you stopped, and name what the tool started or " +
+                "returned in your final summary.",
+            );
+          });
+
+        if (!canCallAgain) {
+          section.subsection("No more tool calls", (subsection) => {
+            subsection.text(
+              "You can't call another requester tool, so finish the task with what you have.",
             );
           });
         }
@@ -2154,6 +2221,33 @@ class Services {
       "part to do first, as described under Questions, before you start on it. And once the note " +
       "says time is up, stop, keep what works and say what remains."
     );
+  }
+
+  private describeRequesterTools(
+    section: PromptSection,
+    tools: readonly RequesterToolCard[],
+  ) {
+    section.subsection("Requester tools", (subsection) => {
+      subsection.text(
+        "You can act for the requester with these tools. Call one by writing " +
+          `{"tool": "<name>", "input": {...}} to ${QUESTION_FILE_PATH}, with input that follows ` +
+          "the tool's JSON Schema, and ending your turn, skipping the remaining steps. You'll be " +
+          `started again in this conversation with its result. You can make ${MAX_REQUESTER_CALLS} ` +
+          "calls, one at a time. When the requester asks for work to repeat, such as weekly or on " +
+          "each new pull request, start a schedule with scheduleForRequester rather than doing it " +
+          "once, preferring a named skill whose typed input suits the runs. To hand the requester " +
+          "a file a skill you ran returned, forward it with forwardArtifact rather than copying it. When starting a " +
+          "schedule or another skill is all the task asks for, change and commit nothing.",
+      );
+
+      subsection.unorderedList("The tools", (list) => {
+        for (const { name, description, inputSchema } of tools) {
+          list.bullet(
+            `${name}: ${description} Its input follows this JSON Schema: ${JSON.stringify(inputSchema)}`,
+          );
+        }
+      });
+    });
   }
 
   private questionGuidance(keepsSession: boolean) {

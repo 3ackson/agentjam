@@ -10,6 +10,8 @@ import type {
   PiRunResult,
   PiSession,
   QuestionFile,
+  RequesterCall,
+  RequesterToolCard,
   ReviewFile,
   SupportedModel,
   ThinkingLevel,
@@ -59,6 +61,7 @@ export interface BootOptions {
   maxPullRequests: number;
   branchPushed: boolean;
   secrets: SandboxSecret[];
+  requesterTools: RequesterToolCard[];
 }
 
 export interface CodingRunOptions extends PiRunCallbacks {
@@ -70,6 +73,7 @@ export interface CodingRunOptions extends PiRunCallbacks {
 export interface CodingRunResult extends PiRunResult {
   commitCount: number;
   question: QuestionFile | undefined;
+  call: RequesterCall | undefined;
   gate: GateFile | undefined;
 }
 

@@ -1,13 +1,10 @@
 import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { SteeringServices } from "@agentjam/lib-harness";
+import { ModelServices, responder } from "@agentjam/lib-models";
 import { TraceServices } from "@agentjam/lib-traces";
-import {
-  AgentDeclinedError,
-  type AgentProfile,
-  type ConnectHandlers,
-} from "@agentjam/sdk";
+import type { AgentProfile, ConnectHandlers } from "@agentjam/sdk";
 import { TraceCommands } from "../traces/commands.js";
-import { AGENT_NAME } from "./constants.js";
+import { AGENT_NAME, RESPONDER_MODEL } from "./constants.js";
 import { exploreRepository } from "./skills/exploreRepository.js";
 import { implementChange } from "./skills/implementChange.js";
 import { investigate } from "./skills/investigate.js";
@@ -51,16 +48,32 @@ class Services {
   }
 
   public connection(): ConnectHandlers {
+    const answer = responder(
+      ModelServices.languageModel(RESPONDER_MODEL),
+      this.responderNotes(),
+    );
+
     return {
       skills: this.skills,
-      onMessage: SteeringServices.onMessage(() => {
-        throw new AgentDeclinedError(
-          "The coder only takes changes to a task it's running, sent about that task with steer. " +
-            "Propose a task to ask it for work.",
-        );
-      }),
+      onMessage: SteeringServices.onMessage(answer),
       ...TraceServices.handlers(TraceCommands, AGENT_NAME),
     };
+  }
+
+  private responderNotes() {
+    const notesRenderer = new MarkdownPromptRenderer();
+
+    notesRenderer.section("Coder", (section) => {
+      section.subsection("Taking work", (subsection) => {
+        subsection.text(
+          "The coder takes work as tasks, never as messages: to ask for work, propose a task " +
+            "with the change in its text and a link to the GitHub repository, or name one of its " +
+            "skills. To change a task it's running, send the change about that task with steer.",
+        );
+      });
+    });
+
+    return notesRenderer.render();
   }
 }
 

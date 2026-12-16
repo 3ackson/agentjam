@@ -514,6 +514,7 @@ describe("A change split into several pull requests", () => {
           failure: undefined,
           commitCount: 1,
           question: undefined,
+          call: undefined,
           gate: undefined,
         };
       });

@@ -3,6 +3,7 @@ import {
   AgentDeclinedError,
   MessagesNotAcceptedError,
   type Agent,
+  type Awaitable,
   type IncomingMessage,
   type IncomingTask,
   type OutgoingTask,
@@ -425,9 +426,12 @@ class Services {
   }
 
   public onMessage(
-    otherwise?: (message: IncomingMessage, agent: Agent) => ReplyOutput,
+    otherwise?: (
+      message: IncomingMessage,
+      agent: Agent,
+    ) => Awaitable<ReplyOutput>,
   ) {
-    return (message: IncomingMessage, agent: Agent): ReplyOutput => {
+    return (message: IncomingMessage, agent: Agent): Awaitable<ReplyOutput> => {
       if (message.taskId !== undefined && message.steer) {
         throw new AgentDeclinedError(
           `Task ${message.taskId} isn't taking changes right now, since it hasn't started its work yet or has ` +

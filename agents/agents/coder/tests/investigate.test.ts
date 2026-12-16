@@ -203,6 +203,7 @@ describe("Investigate", () => {
         failure: undefined,
         commitCount: 0,
         question: undefined,
+        call: undefined,
         gate: undefined,
       };
     });

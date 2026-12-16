@@ -1,7 +1,15 @@
 import type { Change } from "@agentjam/lib-harness";
-import { create, MemoryRelay, type Agent } from "@agentjam/sdk";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AGENT_NAME } from "../src/agent/constants.js";
+import { ModelServices } from "@agentjam/lib-models";
+import { MOCK_FINISH_REASON, MOCK_USAGE } from "@agentjam/lib-testing";
+import {
+  create,
+  MemoryRelay,
+  type Agent,
+  type IncomingMessage,
+} from "@agentjam/sdk";
+import { MockLanguageModelV4 } from "ai/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AGENT_NAME, RESPONDER_MODEL } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { withChangesNote } from "../src/agent/utils.js";
 
@@ -31,7 +39,19 @@ describe("The coder's messages", () => {
   let requester: Agent;
   let coder: Agent;
 
+  const model = new MockLanguageModelV4({
+    modelId: RESPONDER_MODEL,
+    doGenerate: async () => ({
+      content: [{ type: "text", text: "Propose a task naming the repo." }],
+      finishReason: MOCK_FINISH_REASON,
+      usage: MOCK_USAGE,
+      warnings: [],
+    }),
+  });
+
   beforeEach(async () => {
+    vi.spyOn(ModelServices, "languageModel").mockReturnValue(model);
+
     network = new MemoryRelay();
 
     const handle = await create({
@@ -49,9 +69,26 @@ describe("The coder's messages", () => {
     await coder.close();
   });
 
-  it("decline anything but a change to a running task, saying how to ask for work", async () => {
+  it("answer a message about no running task with the cheapest model and the coder's card", async () => {
     const reply = await requester.send(AGENT_NAME, "Can you fix my tests?");
 
-    expect(reply.text).toContain("only takes changes to a task it's running");
+    expect(reply.text).toBe("Propose a task naming the repo.");
+    expect(ModelServices.languageModel).toHaveBeenCalledWith(RESPONDER_MODEL);
+
+    expect(JSON.stringify(model.doGenerateCalls.at(-1)?.prompt)).toContain(
+      "Can you fix my tests?",
+    );
+  });
+
+  it("decline a change sent to a task that isn't running", () => {
+    const change = {
+      taskId: "task-1",
+      steer: true,
+      text: "Use cents",
+    } as IncomingMessage;
+
+    expect(() => AgentServices.connection().onMessage?.(change, coder)).toThrow(
+      "isn't taking changes right now",
+    );
   });
 });

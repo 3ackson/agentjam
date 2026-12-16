@@ -52,6 +52,7 @@ export const constructLiveOptions = (
     maxPullRequests: 1,
     branchPushed: false,
     secrets: [],
+    requesterTools: [],
     ...overrides,
   };
 

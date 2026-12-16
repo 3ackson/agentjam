@@ -77,6 +77,7 @@ const CODED: CodingRunResult = {
   failure: undefined,
   commitCount: 1,
   question: undefined,
+  call: undefined,
   gate: undefined,
 };
 

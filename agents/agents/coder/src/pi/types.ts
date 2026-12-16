@@ -1,6 +1,6 @@
 import type { MarkdownPromptRenderer } from "@4arch/strompt";
 import type { Change, LedgerRow, ModelBudget } from "@agentjam/lib-harness";
-import type { TaskUpdateOptions } from "@agentjam/sdk";
+import type { JsonSchema, TaskUpdateOptions } from "@agentjam/sdk";
 import { z } from "zod";
 import type { CiFailure, PullRequestTarget } from "../github/types.js";
 import type {
@@ -167,6 +167,7 @@ export interface PiPromptContext {
   authenticatedHosts: readonly AuthenticatedHost[];
   /** Whether the agent delivers what this run writes to the outputs directory. */
   deliversOutputs?: boolean;
+  requesterTools?: readonly RequesterToolCard[];
 }
 
 /**
@@ -302,11 +303,38 @@ export const questionFileSchema = z.object({
 
 export type QuestionFile = z.infer<typeof questionFileSchema>;
 
+export const requesterCallFileSchema = z.object({
+  tool: z.string().trim().min(1),
+  input: z.record(z.string(), z.unknown()).default({}),
+});
+
+export type RequesterCall = z.infer<typeof requesterCallFileSchema>;
+
+export const stopFileSchema = z.union([
+  questionFileSchema,
+  requesterCallFileSchema,
+]);
+
+/** A tool pi may call for the task's requester, as its system prompt lists it. */
+export interface RequesterToolCard {
+  name: string;
+  description: string;
+  inputSchema: JsonSchema;
+}
+
 export interface AnsweredQuestion {
   prompt: string;
   question: QuestionFile;
   answer: string | undefined;
   canAskAgain: boolean;
+  inSession: boolean;
+}
+
+export interface AnsweredCall {
+  prompt: string;
+  call: RequesterCall;
+  result: string;
+  canCallAgain: boolean;
   inSession: boolean;
 }
 

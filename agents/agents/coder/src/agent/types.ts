@@ -1,5 +1,10 @@
 import type { LedgerRow } from "@agentjam/lib-harness";
-import type { FiredEvent, IncomingTask, Trigger } from "@agentjam/sdk";
+import type {
+  FiredEvent,
+  IncomingTask,
+  TaskRecap,
+  Trigger,
+} from "@agentjam/sdk";
 import { z } from "zod";
 import type { ConversationPurpose } from "../conversations/types.js";
 import { REPOSITORY_PATTERN } from "../github/constants.js";
@@ -135,6 +140,16 @@ export type StudyInput = z.infer<ReturnType<typeof studyInputSchema>>;
 
 export type ImplementChangeInput = z.infer<typeof implementChangeInputSchema>;
 
+/** A change's input once its repository is found, in the input or the task's text. */
+export type ChangeInput = ImplementChangeInput & { repository: string };
+
+/** Where a change's repository is found: its input, its text, or the task it follows up on. */
+export interface RepositorySources {
+  input: ImplementChangeInput;
+  text: string;
+  previous?: TaskRecap | undefined;
+}
+
 export type LinkedIssue = NonNullable<ImplementChangeInput["linkIssue"]>;
 
 export type Delivery = ImplementChangeInput["delivery"];
@@ -192,7 +207,7 @@ export interface ChangeContext {
   task: IncomingTask;
   token: string;
   repository: AccessibleRepository;
-  input: ImplementChangeInput;
+  input: ChangeInput;
   brief: TaskBrief;
 }
 

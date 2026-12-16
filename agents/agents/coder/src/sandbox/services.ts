@@ -41,8 +41,8 @@ import { ProgressFeed } from "../pi/feed.js";
 import { PiRun, PiServices } from "../pi/services.js";
 import {
   gateFileSchema,
-  questionFileSchema,
   reviewFileSchema,
+  stopFileSchema,
   type PiCommand,
   type PiJob,
   type PiRunCallbacks,
@@ -510,7 +510,8 @@ export class CodingSandbox {
 
   /**
    * Runs pi on the task until it finishes, streaming its progress and cost, then commits anything
-   * it left uncommitted, unless it stopped to ask a question and will continue the work.
+   * it left uncommitted, unless it stopped to ask a question or call a requester tool and will
+   * continue the work.
    *
    * A task with a session continues its conversation from run to run, so an answered question, a
    * CI fix and a round of review feedback each pick up where the last run stopped. Each change the
@@ -521,7 +522,7 @@ export class CodingSandbox {
    * @param options The task prompt, the callbacks for progress and cost, the task's signal and its
    * steering.
    * @return pi's summary, why it failed if it did, how many commits this run added, and the
-   * question it stopped to ask, if any.
+   * question it stopped to ask or the requester tool call it stopped to make, if any.
    */
   public async code({
     prompt,
@@ -558,14 +559,13 @@ export class CodingSandbox {
       steering,
     );
 
-    const question = await this.readJsonFile(
-      QUESTION_FILE_PATH,
-      questionFileSchema,
-    );
+    const stop = await this.readJsonFile(QUESTION_FILE_PATH, stopFileSchema);
+    const question = stop && "question" in stop ? stop : undefined;
+    const call = stop && "tool" in stop ? stop : undefined;
 
     await this.run(`rm -f ${QUESTION_FILE_PATH}`);
 
-    if (question === undefined) {
+    if (stop === undefined) {
       await this.git("add --all");
 
       await this.git(
@@ -581,6 +581,7 @@ export class CodingSandbox {
       ...result,
       commitCount,
       question,
+      call,
       gate: await this.readJsonFile(GATE_FILE_PATH, gateFileSchema),
     };
   }
@@ -1084,9 +1085,11 @@ export class CodingSandbox {
       keepsLedger,
       maxPullRequests,
       secrets,
+      requesterTools,
     } = this.options;
 
     const { branch, baseBranch } = this.switched ?? this.options;
+    const isOwnJob = job === this.options.job;
 
     return PiServices.systemPrompt({
       repository,
@@ -1095,11 +1098,12 @@ export class CodingSandbox {
       target,
       rewritable,
       job,
-      keepsSession: job === this.options.job && this.keepsSession,
+      keepsSession: isOwnJob && this.keepsSession,
       keepsLedger,
       maxPullRequests,
       authenticatedHosts: secrets.map(({ host, header }) => ({ host, header })),
-      deliversOutputs: job === this.options.job,
+      deliversOutputs: isOwnJob,
+      requesterTools: isOwnJob ? requesterTools : [],
     });
   }
 

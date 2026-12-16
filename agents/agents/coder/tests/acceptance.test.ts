@@ -280,6 +280,7 @@ describe("Implement Change's acceptance review", () => {
         failure: undefined,
         commitCount: 1,
         question: undefined,
+        call: undefined,
         gate: undefined,
       })
       .mockResolvedValueOnce({
@@ -287,6 +288,7 @@ describe("Implement Change's acceptance review", () => {
         failure: undefined,
         commitCount: 1,
         question: undefined,
+        call: undefined,
         gate: undefined,
       });
 
@@ -395,6 +397,7 @@ describe("Implement Change's acceptance review", () => {
         failure: undefined,
         commitCount: 1,
         question: undefined,
+        call: undefined,
         gate: undefined,
       })
       .mockResolvedValueOnce({
@@ -402,6 +405,7 @@ describe("Implement Change's acceptance review", () => {
         failure: undefined,
         commitCount: 0,
         question: undefined,
+        call: undefined,
         gate: undefined,
       });
 
@@ -477,6 +481,7 @@ describe("Implement Change's acceptance review", () => {
       failure: undefined,
       commitCount: 1,
       question: undefined,
+      call: undefined,
       gate: {
         finished: true,
         forced: true,

@@ -90,6 +90,7 @@ const asking = (times: number) => {
       failure: undefined,
       commitCount: 0,
       question: QUESTION,
+      call: undefined,
       gate: undefined,
     });
   }

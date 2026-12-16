@@ -213,6 +213,7 @@ export const reviewPullRequest = defineSkill({
       keepsLedger: brief.ledger !== undefined,
       maxPullRequests: 1,
       brief,
+      requesterTools: [],
     };
 
     await RunServices.inSandbox(task, session, async (sandbox, resumption) => {

@@ -352,6 +352,9 @@ importers:
       '@agentjam/lib-lifecycle':
         specifier: workspace:*
         version: link:../../packages/lifecycle
+      '@agentjam/lib-models':
+        specifier: workspace:*
+        version: link:../../packages/models
       '@agentjam/lib-traces':
         specifier: workspace:*
         version: link:../../packages/traces

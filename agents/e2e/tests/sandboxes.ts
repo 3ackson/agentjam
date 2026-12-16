@@ -234,6 +234,7 @@ export class CoderSandboxes {
             failure: undefined,
             commitCount: 1,
             question: undefined,
+            call: undefined,
             gate: undefined,
             ...runs.shift(),
           };

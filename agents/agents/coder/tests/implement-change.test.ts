@@ -1107,10 +1107,8 @@ describe("Implement Change follow-ups", () => {
 
 describe("A follow-up of a task run under Open Pull Request, Implement Change's old name", () => {
   it("pushes to the pull request that task opened", async () => {
-    const preRename = {
-      ...implementChangeSkill,
-      name: OPEN_PULL_REQUEST_SKILL_NAME,
-    };
+    const { default: _, ...openSkill } = implementChangeSkill;
+    const preRename = { ...openSkill, name: OPEN_PULL_REQUEST_SKILL_NAME };
 
     const skills = [...AgentServices.skills, preRename];
 

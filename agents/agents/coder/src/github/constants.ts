@@ -18,6 +18,11 @@ export const PUSHING_PERMISSIONS = new Set(["admin", "write"]);
 
 export const REPOSITORY_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
+export const REPOSITORY_LINK_PATTERN =
+  /\bgithub\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)/g;
+
+export const REPOSITORY_NAME_SUFFIX_PATTERN = /(?:\.git)?\.*$/;
+
 export const PULL_REQUEST_OPENED_TRIGGER_NAME = "pull_request_opened";
 
 export const GITHUB_WEBHOOK_PATH = "/github/webhooks";

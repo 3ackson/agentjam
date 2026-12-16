@@ -35,6 +35,7 @@
     "@agentjam/lib-errors": "workspace:*",
     "@agentjam/lib-harness": "workspace:*",
     "@agentjam/lib-lifecycle": "workspace:*",
+    "@agentjam/lib-models": "workspace:*",
     "@agentjam/lib-traces": "workspace:*",
     "@agentjam/sdk": "catalog:",
     "@octokit/rest": "^22.0.1",

@@ -7,6 +7,7 @@ import type {
 import type {
   PiJob,
   PiSession,
+  RequesterToolCard,
   SupportedModel,
   ThinkingLevel,
 } from "../pi/types.js";
@@ -57,6 +58,7 @@ export interface SandboxSession {
   keepsLedger: boolean;
   maxPullRequests: number;
   brief: TaskBrief;
+  requesterTools: RequesterToolCard[];
 }
 
 /**

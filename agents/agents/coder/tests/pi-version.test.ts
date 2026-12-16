@@ -149,6 +149,7 @@ const runTask = async (session: PiSession, resumed = false) => {
     continues: undefined,
     keepsLedger: false,
     maxPullRequests: 1,
+    requesterTools: [],
     brief: {
       request: "Trim coupon codes",
       attachments: [],

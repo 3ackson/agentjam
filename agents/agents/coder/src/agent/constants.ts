@@ -38,6 +38,17 @@ export const PULL_REQUEST_SKILL_NAMES: string[] = [
   MAINTAIN_REPOSITORY_SKILL_NAME,
 ];
 
+export const RUNNABLE_SKILL_NAMES = [
+  PLAN_CHANGE_SKILL_NAME,
+  EXPLORE_REPOSITORY_SKILL_NAME,
+  REVIEW_PULL_REQUEST_SKILL_NAME,
+  INVESTIGATE_SKILL_NAME,
+  MANAGE_SECRETS_SKILL_NAME,
+  MAINTAIN_REPOSITORY_SKILL_NAME,
+];
+
+export const RESPONDER_MODEL = "gpt-6-luna";
+
 export const BRANCH_PREFIX = "agentjam/";
 
 // WARNING: a daily cron's runs are 23 hours apart on the day a time zone's clocks go forward, so

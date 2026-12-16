@@ -735,6 +735,39 @@ describe("PiServices.systemPrompt", () => {
     expect(prompt).toContain("Never push or switch branches");
   });
 
+  it("offers the requester tools it was given, with how to call one", () => {
+    const context = {
+      repository: "acme/widgets",
+      keepsSession: true,
+      keepsLedger: true,
+      branch: "agentjam/abc",
+      baseBranch: "main",
+      target: { kind: "new", stackedOn: undefined },
+      rewritable: true,
+      authenticatedHosts: [],
+      job: "pullRequest",
+    } as const;
+
+    const prompt = PiServices.systemPrompt({
+      ...context,
+      requesterTools: [
+        {
+          name: "scheduleForRequester",
+          description: "Starts a schedule for the requester.",
+          inputSchema: { type: "object", properties: { cron: {} } },
+        },
+      ],
+    });
+
+    expect(prompt).toContain("# Requester tools");
+    expect(prompt).toContain("scheduleForRequester");
+    expect(prompt).toContain("Starts a schedule for the requester.");
+    expect(prompt).toContain('{"type":"object","properties":{"cron":{}}}');
+    expect(prompt).toContain(QUESTION_FILE_PATH);
+    expect(prompt).toContain('{"tool": "<name>", "input": {...}}');
+    expect(PiServices.systemPrompt(context)).not.toContain("Requester tools");
+  });
+
   it("names the failing split pull request's branch and the branches to restack above it", () => {
     const prompt = PiServices.splitCiFixPrompt(
       [
