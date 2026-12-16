@@ -1,0 +1,52 @@
+openapi: 3.0.3
+info:
+  title: Tasks
+  version: "1"
+paths:
+  /lists/{listId}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/listId"
+    get:
+      operationId: listTasks
+      summary: Lists a list's tasks. Open ones first.
+      parameters:
+        - name: done
+          in: query
+          description: Only tasks with this state
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The tasks
+    post:
+      operationId: createTask
+      description: |
+        Creates a task in a list.
+        The task is open until done.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Task"
+      responses:
+        "201":
+          description: The task
+components:
+  parameters:
+    listId:
+      name: listId
+      in: path
+      required: true
+      schema:
+        type: string
+  schemas:
+    Task:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+        due:
+          type: string
+          format: date

@@ -1,28 +1,33 @@
-import type { CredentialSource, JsonSchema } from "@agentjam/sdk";
+import type { CallToolResult, ListToolsResult } from "@ai-sdk/mcp";
+import type { TokenSource } from "../tokens/types.js";
+import type { MCP_CONTENT_TYPES } from "./constants.js";
 
-/** How a server takes the requester's token: in `header`, after `scheme` and a space when it has one. */
-export interface McpAuth {
-  header: string;
-  scheme?: string;
-}
+/** Which of a server's tools a catalog offers: `read` only those it marks read-only, `write` every one. */
+export type McpAccess = "read" | "write";
 
-/** A tool of a server the catalog offers, named as the server names it, and summarized in one line for searches. */
-export interface McpTool {
-  name: string;
-  summary: string;
-  /** The tool's input schema, which the server is asked for on the tool's first call when this leaves it out. */
-  inputSchema?: JsonSchema;
-}
-
-/** An MCP server reached over streamable HTTP with the token of the requester's account with its provider. */
-export interface McpServer {
-  /** The connection the token comes from, which the agent declares in `optionalConnections`, and whose provider names the source. */
-  connection: CredentialSource;
-  /** Which of the connection's tokens the server takes, for a connection with more than one. */
-  tokenName?: string;
+/** An MCP server reached over streamable HTTP with the token of the requester's account, whose connection's provider names the source. */
+export interface McpServer extends TokenSource {
   url: string;
-  /** How the token is sent, `Authorization: Bearer <token>` unless set. */
-  auth?: McpAuth;
-  /** The only tools of the server the catalog offers. */
-  tools: McpTool[];
+  access: McpAccess;
 }
+
+/** A tool as the server's `tools/list` describes it. */
+export type McpListedTool = ListToolsResult["tools"][number];
+
+/** An item of a tool's result, of a type MCP defines or any other a server sends. */
+export type McpContent = Extract<
+  CallToolResult,
+  { content: unknown }
+>["content"][number];
+
+/** An item of a tool's result of a type MCP defines. */
+export type McpKnownContent = Extract<
+  McpContent,
+  { type: (typeof MCP_CONTENT_TYPES)[number] }
+>;
+
+/** A resource a tool's result embeds, as text or as a base64 blob. */
+export type McpResource = Extract<
+  McpKnownContent,
+  { type: "resource" }
+>["resource"];

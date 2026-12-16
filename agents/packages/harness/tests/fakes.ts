@@ -1,4 +1,8 @@
-import type { IncomingMessage, IncomingTask } from "@agentjam/sdk";
+import type {
+  AnyOfCredentials,
+  IncomingMessage,
+  IncomingTask,
+} from "@agentjam/sdk";
 import type {
   LanguageModelV4CallOptions,
   LanguageModelV4GenerateResult,
@@ -7,6 +11,7 @@ import type { Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Sandbox } from "e2b";
 import { vi, type Mock } from "vitest";
+import type { CatalogFiles } from "../src/catalog/types.js";
 import type { Clock } from "../src/clock/types.js";
 import { startClock } from "../src/clock/utils.js";
 import { Toolbox } from "../src/toolbox/services.js";
@@ -90,8 +95,12 @@ export const fakeTask = () => {
 };
 
 export const loopTask = (token = "fake-token") => {
-  const credentials: Mock<() => Promise<string>> = vi.fn(async () => token);
+  const credentials: Mock<() => Promise<string | AnyOfCredentials>> = vi.fn(
+    async () => token,
+  );
+
   const incrementCost: Mock<(costCents: number) => void> = vi.fn();
+  const deliver: Mock<IncomingTask["deliver"]> = vi.fn(async () => {});
   const controller = new AbortController();
   const steps: FakeStep[] = [];
 
@@ -121,10 +130,11 @@ export const loopTask = (token = "fake-token") => {
     signal: controller.signal,
     credentials,
     incrementCost,
+    deliver,
     step,
   } as unknown as IncomingTask;
 
-  return { task, credentials, controller, steps };
+  return { task, credentials, deliver, controller, steps };
 };
 
 export const executeTool = async <Input>(
@@ -236,4 +246,31 @@ export const fakeSandbox = (): FakeSandbox => {
       handlers.unshift({ pattern, handler });
     },
   };
+};
+
+export const fakeFiles = (
+  written: Map<string, string>,
+  spilled = new Map<string, Uint8Array>(),
+) => {
+  const files: CatalogFiles = {
+    read: async (path) => {
+      const content = written.get(path);
+
+      if (content === undefined) throw new Error(`No file at ${path}`);
+
+      return content;
+    },
+    write: async (path, content) => {
+      written.set(path, content);
+
+      return `/project/${path}`;
+    },
+    spillBytes: async (name, data) => {
+      spilled.set(name, data);
+
+      return `/spills/${name}`;
+    },
+  };
+
+  return files;
 };

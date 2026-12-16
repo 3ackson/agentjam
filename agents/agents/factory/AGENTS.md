@@ -124,8 +124,8 @@ Every other skill takes one preset job, so Handle Request, the default skill, is
 
 | Source      | Entries                                                                                                 | Account                     |
 | ----------- | ------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `github`    | The allowlisted tools of GitHub's MCP server at `https://api.githubcopilot.com/mcp/`                    | `githubOAuth`               |
-| `pagerduty` | The allowlisted tools of PagerDuty's MCP server at `https://mcp.pagerduty.com/mcp`                      | `pagerDutyOAuth`            |
+| `github`    | Every tool of GitHub's MCP server at `https://api.githubcopilot.com/mcp/`, with write access            | `githubOAuth`               |
+| `pagerduty` | Every tool of PagerDuty's MCP server at `https://mcp.pagerduty.com/mcp`, with write access              | `pagerDutyOAuth`            |
 | `sentry`    | `listIssues`, unresolved unless the query says otherwise, up to 1,000, `getIssue` and `listIssueEvents` | `sentryOAuth`               |
 | `jira`      | `searchIssues` by JQL, up to 500, and `getIssue`                                                        | `atlassianOAuth`            |
 | `datadog`   | `getMonitor`, `listAlerts`, `queryMetric`, `listDeploys` and `searchLogs`                               | `datadogAlertsConnection`   |
@@ -505,7 +505,7 @@ Every connection lives in `src/connections/constants.ts`: the four OAuth connect
 - A skill Handle Request runs gets only the files attached to the request's own task, since `runSkill` attaches a file by its id among the task's attachments, so a file of an earlier task the request follows up on reaches it only through the subtask's text. It runs as a task the factory proposes to itself, so it follows up on no earlier task of the requester's, and a skill that goes on from an earlier task, such as Write Postmortem from an earlier postmortem, starts fresh.
 - A subtask's or schedule's repository is the one the request's text names when the model writes it, which a quoted log or email naming a repository could steer.
 - Handle Request's workers are kept from GitHub's `issue_write` and `add_issue_comment` by their brief alone, as its loop is kept from writing an issue the request didn't ask for, since the guards only see the requester and network tools, not `callTool`. A delegation to another agent whose skill writes something is refused only for the skills the delegation rules name.
-- A Handle Request catalog result spilled on the host is read with `readResult` alone, a page of lines at a time, since the host has no shell. GitHub's and PagerDuty's MCP allowlists were written from their servers' references, and only GitHub's source was tested, against a fake MCP server, not against GitHub or PagerDuty.
+- A Handle Request catalog result spilled on the host is read with `readResult` alone, a page of lines at a time, since the host has no shell. GitHub's and PagerDuty's MCP sources list every tool their servers list, and only GitHub's source was tested, against a fake MCP server, not against GitHub or PagerDuty.
 - Handle Request runs on no trigger, so a request to act on each new event is scheduled as the typed skill that waits for it, and fails when none does. A cron schedule of Handle Request itself gets no `scheduleForRequester`, since the harness leaves it out of schedule runs.
 
 ## Follow-ups
@@ -537,7 +537,7 @@ Every sandbox the factory opens, the evidence investigation's, Write Postmortem'
   - `observability/` runs Improve Observability.
   - `postmortems/` runs Write Postmortem: its writer's loop, and the deterministic checks of its finish gate in `utils.ts`.
   - `requests/` runs Handle Request: its loop, its desks, its finish and its pinned skill calls in `services.ts`, and its coder, incident and `readResult` tools in `tools.ts`.
-  - `catalog/` lists Handle Request's catalog sources: the GitHub and PagerDuty MCP servers and their allowlists in `constants.ts`, the native entries' inputs in `types.ts`, and the sources in `services.ts`.
+  - `catalog/` lists Handle Request's catalog sources: the GitHub and PagerDuty MCP servers in `constants.ts`, the native entries' inputs in `types.ts`, and the sources in `services.ts`.
   - `verification/` runs Verify Fix.
   - `boards/` defines the `BoardAdapter` interface, its implementations in `adapters/`, and runs Work Assigned Issues.
   - `bugReports/` reads bug reports from tasks and runs Investigate Bug Report.

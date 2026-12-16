@@ -1,0 +1,28 @@
+{
+  "name": "@agentjam/scripts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Scripts the agents' maintainers run, such as writing an agent's API operations from an API document",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "author": "AgentJam Team",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@agentjam/lib-database": "workspace:*",
+    "@agentjam/lib-harness": "workspace:*",
+    "@agentjam/lib-traces": "workspace:*",
+    "@agentjam/sdk": "catalog:",
+    "@typegoose/typegoose": "catalog:",
+    "@types/node": "catalog:",
+    "ai": "catalog:",
+    "mongoose": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  }
+}

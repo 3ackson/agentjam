@@ -55,21 +55,22 @@ export interface ToolboxContext {
   read: string[];
   /** The directory of the project that `write` and `edit` are held to, or undefined for all of it and the outputs directory. */
   scope: string | undefined;
-  /** The tool the model calls to hand in its work, which is all it may call once time is up. */
-  closingTool: string;
-  /** What every string in every tool's result passes through before the model sees it, such as a redaction of the task's secrets. */
+  /** The tool the model calls to hand in its work, which is all it may call once time is up, or undefined for a loop that answers in text. */
+  closingTool?: string;
+  /** What every string in every tool's result passes through before the model sees it, such as a redaction of the task's secrets. The clock's notes are added after it. */
   filter?: ResultFilter;
   /** Who the loop acts for, which gives it `runSkill`, `forwardArtifact` and `scheduleForRequester`, or undefined for none. */
   requester?: RequesterContext;
 }
 
-/** What a loop's tools are guarded by: its clock and steps, and the closing tool all of them point at once time is up. */
-export type LoopClock = Pick<ToolboxContext, "clock" | "steps" | "closingTool">;
-
 /** What `clockGuard` guards a loop's tools by, for a loop that may have no closing tool, such as one that answers in text. */
-export type GuardedLoop = Pick<LoopClock, "clock" | "steps"> & {
-  closingTool?: string;
-};
+export type GuardedLoop = Pick<
+  ToolboxContext,
+  "clock" | "steps" | "closingTool" | "filter"
+>;
+
+/** What a loop's tools are guarded by: its clock and steps, and the closing tool all of them point at once time is up. */
+export type LoopClock = GuardedLoop & { closingTool: string };
 
 export type ResultFilter = (text: string) => string;
 

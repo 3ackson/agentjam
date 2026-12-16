@@ -317,7 +317,7 @@ describe("The requester tools of a coding run", () => {
     ]);
   });
 
-  it("searches the requester's GitHub and calls a tool of it on their token", async () => {
+  it("lists the requester's GitHub tools by source and calls one of them on their token", async () => {
     const github = await FakeMcpServer.start({
       tools: [
         {
@@ -337,7 +337,7 @@ describe("The requester tools of a coding run", () => {
 
     sandbox.code
       .mockResolvedValueOnce(
-        constructRun({ tool: "searchTools", input: { query: "list issues" } }),
+        constructRun({ tool: "searchTools", input: { source: "github-app" } }),
       )
       .mockResolvedValueOnce(
         constructRun({

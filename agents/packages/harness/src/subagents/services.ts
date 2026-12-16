@@ -80,6 +80,7 @@ class Services {
         clock,
         steps,
         closingTool: HAND_IN_TOOL,
+        ...(filter && { filter }),
       }),
       [HAND_IN_TOOL]: tool({
         description: "Hands in your piece's result, which ends your work",

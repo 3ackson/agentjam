@@ -1,12 +1,23 @@
 import type { CommandOutcome, Workspace } from "@agentjam/lib-harness";
 import type { CredentialChannel, JsonSchema, TaskEvent } from "@agentjam/sdk";
 
-/** A tool the fake MCP server offers, whose `call` resolves with its result as text or a JSON value, or throws its error. */
-export interface FakeMcpTool {
+/**
+ * A tool the fake MCP server offers, whose `call` resolves with its result as text or a JSON value, or throws its error,
+ * or whose `content` resolves with the MCP content items it answers with as they are, such as a file it embeds.
+ */
+export type FakeMcpTool = FakeMcpToolListing &
+  (
+    | { call: (input: Record<string, unknown>) => unknown }
+    | { content: (input: Record<string, unknown>) => unknown[] }
+  );
+
+/** A fake MCP tool as `tools/list` describes it. */
+export interface FakeMcpToolListing {
   name: string;
   description: string;
   inputSchema: JsonSchema;
-  call: (input: Record<string, unknown>) => unknown;
+  /** The hints `tools/list` reports for the tool, such as whether it only reads. */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 export interface FakeMcpOptions {

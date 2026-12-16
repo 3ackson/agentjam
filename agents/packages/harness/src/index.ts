@@ -1,20 +1,45 @@
+export { ApiServices } from "./api/services.js";
+export type {
+  AnyOfApiSource,
+  ApiBody,
+  ApiEndpoint,
+  ApiFetch,
+  ApiFilter,
+  ApiMethod,
+  ApiOperation,
+  ApiParameter,
+  ApiParameterLocation,
+  ApiPathRename,
+  ApiSource,
+  FetchApiSource,
+  TokenApiSource,
+} from "./api/types.js";
 export {
   CALL_TOOL_NAME,
+  DESTRUCTIVE_REPORT,
+  MAX_BATCH_CALLS,
+  MAX_MORE_RESULTS,
   MAX_RESULT_CHARS,
   MAX_SEARCH_RESULTS,
   SEARCH_TOOL_NAME,
+  SOURCE_PAGE_SIZE,
 } from "./catalog/constants.js";
 export { CatalogServices } from "./catalog/services.js";
 export type {
+  BatchCallInput,
   CallInput,
   CatalogCallOptions,
   CatalogContext,
   CatalogEntry,
+  CatalogExecuteOptions,
   CatalogExecutor,
+  CatalogFiles,
+  CatalogImage,
   CatalogSource,
   CatalogSourceKind,
   CatalogTools,
-  SchemaLoader,
+  DestructiveCall,
+  ImageRenderer,
   SearchInput,
   SpillWriter,
 } from "./catalog/types.js";
@@ -70,6 +95,7 @@ export type {
   DefaultLoopContext,
   DefaultLoopSubagents,
   DefaultLoopTools,
+  ToolScope,
 } from "./defaultLoop/types.js";
 export { DRAFT_NAME, MAX_OUTPUT_DRAFTS } from "./draft/constants.js";
 export { DraftServices } from "./draft/services.js";
@@ -129,9 +155,8 @@ export {
   seededRows,
   unmetRows,
 } from "./ledger/utils.js";
-export { DEFAULT_MCP_AUTH } from "./mcp/constants.js";
 export { McpServices } from "./mcp/services.js";
-export type { McpAuth, McpServer, McpTool } from "./mcp/types.js";
+export type { McpAccess, McpServer } from "./mcp/types.js";
 export {
   DEFAULT_OUTPUT_LIMITS,
   OUTPUT_ARTIFACT_KEY_PREFIX,
@@ -176,6 +201,7 @@ export type {
 export {
   composeGuards,
   constructGuardedTool,
+  constructSkillRuleRefusal,
   fillMissingInput,
   getSchedulableSkills,
   hasField,
@@ -232,6 +258,7 @@ export {
   MAX_SUBAGENT_PIECES,
   RUN_SUBAGENTS_TOOL,
   SUBAGENT_CONCURRENCY,
+  WORKERS_DIRECTORY,
 } from "./subagents/constants.js";
 export { SubagentServices } from "./subagents/services.js";
 export type {
@@ -246,6 +273,8 @@ export { TemplateCommands } from "./template/commands.js";
 export { BUILT_TAG_FILE, TEMPLATE_TAG_LENGTH } from "./template/constants.js";
 export { TemplateServices } from "./template/services.js";
 export type { BuiltTemplate, SandboxTemplate } from "./template/types.js";
+export { BEARER_AUTH } from "./tokens/constants.js";
+export type { TokenAuth, TokenSource } from "./tokens/types.js";
 export {
   DEFAULT_SHELL_SECONDS,
   MAX_IMAGE_BYTES,
@@ -272,7 +301,7 @@ export type {
   ViewedImage,
   WriteInput,
 } from "./toolbox/types.js";
-export { clockGuard, resolvedPath } from "./toolbox/utils.js";
+export { clockGuard, resolvedPath, untrustedResults } from "./toolbox/utils.js";
 export {
   CHAIN_FILES_NOTE,
   DEFAULT_UPLOAD_LIMITS,

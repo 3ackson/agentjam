@@ -41,3 +41,5 @@ export const SPENT_BUDGET_REFUSAL =
   "Error: your budget is spent, so nothing more can be delegated. Finish with what you have.";
 
 export const EMPTY_INPUT = "{}";
+
+export const RUNNING_STATUSES = ["working", "requires_action"];

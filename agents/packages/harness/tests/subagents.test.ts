@@ -170,7 +170,7 @@ describe("runSubagents", () => {
     expect(steps.map(({ failed }) => failed)).toEqual([true, true, false]);
   });
 
-  it("gives each worker the tools for its piece, and refuses to give one the tools that start workers, schedule or finish", async () => {
+  it("gives each worker the tools for its piece, and refuses to give one the tools that start workers, schedule, ask or finish", async () => {
     const { model } = workerModel();
 
     const lookup = tool({
@@ -200,7 +200,13 @@ describe("runSubagents", () => {
       ]),
     );
 
-    for (const withheld of ["runSubagents", "scheduleForRequester", "finish"]) {
+    for (const withheld of [
+      "runSubagents",
+      "scheduleForRequester",
+      "ask",
+      "askRequester",
+      "finish",
+    ]) {
       await expect(
         runPieces({ model, tools: () => ({ [withheld]: lookup }) }, 1),
       ).rejects.toThrow(`A worker never gets ${withheld}`);

@@ -8,6 +8,10 @@ import {
 import { generateText, stepCountIs, tool } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import {
+  DESTRUCTIVE_REPORT,
+  REQUESTED_DESTRUCTIVE_RULE,
+} from "../src/catalog/constants.js";
 import type { CatalogSource } from "../src/catalog/types.js";
 import { DefaultLoopServices } from "../src/defaultLoop/services.js";
 import type { DefaultLoopContext } from "../src/defaultLoop/types.js";
@@ -16,6 +20,8 @@ import { HAND_IN_TOOL } from "../src/subagents/constants.js";
 import {
   clockAt,
   executeTool,
+  fakeFiles,
+  loopTask,
   promptText,
   scriptedModel,
   textStep,
@@ -70,6 +76,8 @@ const NETWORK_NAMES = [
   "sendMessage",
   "waitForTasks",
 ];
+
+const markData = (text: string) => `<data>${text}</data>`;
 
 let agents: Agent[] = [];
 
@@ -126,7 +134,7 @@ const runLoop = async (
   const requester = await create({ name: "requester", network });
   agents = [await opener.connect(), await requester.connect()];
 
-  await (await agents[1]!.propose("opener", "Do it")).result();
+  return (await agents[1]!.propose("opener", "Do it")).result();
 };
 
 describe("DefaultLoopServices.tools", () => {
@@ -154,16 +162,53 @@ describe("DefaultLoopServices.tools", () => {
     ]);
   });
 
-  it("gives a worker the catalog, the network tools and its own, but never runSubagents, scheduling, forwarding or finishing", async () => {
+  it("builds its own tools once for the loop and once per worker, each in its own directory and on its own clock", async () => {
+    const scopes: unknown[] = [];
+
     const model = scriptedModel([
       toolCallStep(HAND_IN_TOOL, { result: "Found it" }),
     ]);
 
     await runLoop(
       async (context) => {
-        const { runSubagents } = DefaultLoopServices.tools(context);
+        const tools = DefaultLoopServices.tools(context);
 
-        await executeTool(runSubagents, {
+        expect(tools.lookup).toBeDefined();
+
+        await executeTool(tools.runSubagents, {
+          pieces: [{ title: "Look it up, now!", brief: "Look it up" }],
+        });
+      },
+      {
+        model,
+        closingTool: "finish",
+        ownTools: ({ directory, loop }) => {
+          scopes.push({ directory, closingTool: loop.closingTool });
+
+          return { lookup };
+        },
+      },
+    );
+
+    expect(scopes).toEqual([
+      { directory: undefined, closingTool: "finish" },
+      { directory: "workers/look-it-up-now", closingTool: HAND_IN_TOOL },
+    ]);
+  });
+
+  it("gives a worker every tool of the loop but runSubagents, scheduling, asking, the closing tool and what the loop withholds", async () => {
+    const offered: string[] = [];
+
+    const model = scriptedModel([
+      toolCallStep(HAND_IN_TOOL, { result: "Found it" }),
+    ]);
+
+    await runLoop(
+      async (context) => {
+        const tools = DefaultLoopServices.tools(context);
+        offered.push(...Object.keys(tools));
+
+        await executeTool(tools.runSubagents, {
           pieces: [{ title: "Look", brief: "Look it up" }],
         });
       },
@@ -171,17 +216,32 @@ describe("DefaultLoopServices.tools", () => {
         model,
         network: true,
         closingTool: "finish",
-        subagents: { tools: () => ({ lookup }) },
+        ownTools: () => ({ lookup, finish: lookup, ask: lookup, draw: lookup }),
+        subagents: {
+          directory: "pieces",
+          withhold: ["draw", "forwardArtifact"],
+        },
       },
     );
 
     const [workerCall] = model.doGenerateCalls;
+
+    expect(offered).toEqual(
+      expect.arrayContaining([
+        "ask",
+        "draw",
+        "finish",
+        "lookup",
+        "runSubagents",
+      ]),
+    );
 
     expect(workerCall?.tools?.map(({ name }) => name).toSorted()).toEqual(
       [
         "callTool",
         HAND_IN_TOOL,
         "lookup",
+        "runSkill",
         "searchTools",
         ...NETWORK_NAMES,
       ].toSorted(),
@@ -407,5 +467,157 @@ describe("DefaultLoopServices.tools", () => {
     expect(workerPrompt).toContain('\\"password\\":\\"[hidden]\\"');
     expect(loopPrompt).toContain("The password is [hidden]");
     expect(JSON.stringify(model.doGenerateCalls)).not.toContain(secret);
+  });
+
+  it("filters the loop's and its workers' results before the clock's notes, which it never filters", async () => {
+    const results: string[] = [];
+
+    const model = scriptedModel([
+      toolCallStep("searchTools", { query: "notes" }),
+      toolCallStep(HAND_IN_TOOL, { result: "Found none" }),
+    ]);
+
+    await runLoop(
+      async (context) => {
+        const { searchTools, runSubagents } =
+          DefaultLoopServices.tools(context);
+
+        results.push(
+          (await executeTool(searchTools, { query: "notes" })).message,
+          (
+            await executeTool(runSubagents, {
+              pieces: [{ title: "Look", brief: "Look for notes" }],
+            })
+          ).message,
+        );
+
+        context.clock.spentCents = context.clock.maxCents;
+
+        results.push(
+          (await executeTool(searchTools, { query: "notes" })).message,
+        );
+      },
+      { model, filter: markData, closingTool: "finish" },
+    );
+
+    const workerResult = promptText(model.doGenerateCalls[1]!);
+
+    expect(results[0]).toMatch(/^<data>[^]*<\/data>\n\[[^\]]+\]$/);
+    expect(results[1]).toMatch(/^<data>[^]*<\/data>\n\[[^\]]+\]$/);
+    expect(results[2]).toMatch(/^Time is up\. Call finish now/);
+    expect(results[2]).not.toContain("<data>");
+    expect(workerResult).toMatch(/<\/data>\\n\[[^\]]+step 1 of/);
+  });
+});
+
+describe("DefaultLoopServices.constructDestructiveRule", () => {
+  it("lets a task with a requester make a destructive call only when its request asks for it, asking or skipping otherwise", () => {
+    const rule = DefaultLoopServices.constructDestructiveRule(loopTask().task);
+
+    expect(rule).toBe(
+      "A tool marked destructive may delete or overwrite what it reaches. Call one only when the request asks " +
+        "for that or clearly implies it. Otherwise ask your requester before calling it, or skip it and say so " +
+        "in your answer.",
+    );
+  });
+
+  it("lets a scheduled or triggered run, which has no requester to ask, make only the destructive calls its request names", () => {
+    const task = { ...loopTask().task, scheduleId: "schedule-1" };
+
+    expect(DefaultLoopServices.constructDestructiveRule(task)).toBe(
+      "A tool marked destructive may delete or overwrite what it reaches. This run has no requester to ask, " +
+        "since it runs on a schedule or a trigger, so call one only when the request names what it does, and " +
+        "skip any other, saying so in your answer.",
+    );
+  });
+});
+
+describe("DefaultLoopServices destructive calls", () => {
+  const branches: CatalogSource = {
+    name: "git",
+    kind: "mcp",
+    entries: () => [
+      {
+        name: "delete_branch",
+        summary: "Deletes a branch",
+        inputSchema: { type: "object" },
+        destructive: true,
+        execute: async () => "Deleted",
+      },
+    ],
+  };
+
+  it("gives the destructive rule with callTool when a source may offer destructive entries, and not otherwise", async () => {
+    const descriptions: unknown[] = [];
+
+    const describeCall = async (context: DefaultLoopContext) => {
+      descriptions.push(
+        DefaultLoopServices.tools(context).callTool?.description,
+      );
+    };
+
+    await runLoop(describeCall, { sources: [{ ...notes, destructive: true }] });
+    await runLoop(describeCall);
+
+    expect(descriptions[0]).toContain(REQUESTED_DESTRUCTIVE_RULE);
+    expect(descriptions[1]).not.toContain("destructive");
+  });
+
+  it("reports every destructive call of the loop, its workers and its batches to the requester, with inputs filtered", async () => {
+    const rendered: (string | undefined)[] = [];
+
+    const written = new Map([
+      ["branches.jsonl", '{"branch":"a"}\n{"branch":"b"}'],
+    ]);
+
+    const model = scriptedModel([
+      toolCallStep("callTool", {
+        name: "git.delete_branch",
+        input: '{"branch":"old"}',
+      }),
+      toolCallStep(HAND_IN_TOOL, { result: "Deleted it" }),
+    ]);
+
+    const results = await runLoop(
+      async (context) => {
+        const { runSubagents, callTool } = DefaultLoopServices.tools(context);
+        rendered.push(DefaultLoopServices.renderDestructiveCalls(context.task));
+
+        await executeTool(runSubagents, {
+          pieces: [{ title: "Prune", brief: "Delete the old branch" }],
+        });
+
+        await executeTool(callTool, {
+          name: "git.delete_branch",
+          input: '{"branch":"secret-stale"}',
+        });
+
+        await executeTool(callTool, {
+          name: "git.delete_branch",
+          input: null,
+          inputsFile: "branches.jsonl",
+          outputFile: "deleted.jsonl",
+        });
+
+        rendered.push(DefaultLoopServices.renderDestructiveCalls(context.task));
+      },
+      {
+        model,
+        sources: [branches],
+        files: fakeFiles(written),
+        filter: (text) => text.replaceAll("secret", "[hidden]"),
+      },
+    );
+
+    const report =
+      'Destructive calls made:\n- git.delete_branch with {"branch":"old"}\n' +
+      '- git.delete_branch with {"branch":"[hidden]-stale"}\n' +
+      '- git.delete_branch with {"branch":"a"}\n- git.delete_branch with {"branch":"b"}';
+
+    expect(rendered).toEqual([undefined, report]);
+
+    expect(
+      results.filter(({ name }) => name === DESTRUCTIVE_REPORT.name),
+    ).toEqual([expect.objectContaining({ type: "text", text: report })]);
   });
 });

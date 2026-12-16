@@ -236,6 +236,9 @@ catalogs:
     vitest:
       specifier: ^5.1.0
       version: 5.1.1
+    yaml:
+      specifier: ^2.9.1
+      version: 2.9.1
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -246,27 +249,9 @@ importers:
 
   .:
     devDependencies:
-      '@agentjam/lib-database':
-        specifier: workspace:*
-        version: link:packages/database
-      '@agentjam/lib-traces':
-        specifier: workspace:*
-        version: link:packages/traces
-      '@agentjam/sdk':
-        specifier: 'catalog:'
-        version: 0.23.0(ai@7.0.177(zod@4.6.7))
-      '@typegoose/typegoose':
-        specifier: 'catalog:'
-        version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
-      ai:
-        specifier: 'catalog:'
-        version: 7.0.177(zod@4.6.7)
-      mongoose:
-        specifier: 'catalog:'
-        version: 9.12.2(socks@2.8.10)
       oxlint:
         specifier: 'catalog:'
         version: 1.95.0(oxlint-tsgolint@7.0.2008)
@@ -285,9 +270,6 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
 
   agents/agentslist:
     dependencies:
@@ -1253,6 +1235,48 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+
+  scripts:
+    devDependencies:
+      '@agentjam/lib-database':
+        specifier: workspace:*
+        version: link:../packages/database
+      '@agentjam/lib-harness':
+        specifier: workspace:*
+        version: link:../packages/harness
+      '@agentjam/lib-traces':
+        specifier: workspace:*
+        version: link:../packages/traces
+      '@agentjam/sdk':
+        specifier: 'catalog:'
+        version: 0.23.0(ai@7.0.177(zod@4.6.7))
+      '@typegoose/typegoose':
+        specifier: 'catalog:'
+        version: 13.5.0(mongoose@9.12.2(socks@2.8.10))
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      ai:
+        specifier: 'catalog:'
+        version: 7.0.177(zod@4.6.7)
+      mongoose:
+        specifier: 'catalog:'
+        version: 9.12.2(socks@2.8.10)
+      prettier:
+        specifier: 'catalog:'
+        version: 3.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
 packages:
 

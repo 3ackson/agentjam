@@ -386,6 +386,7 @@ class Services {
     const loop = this.loop(session);
 
     return {
+      ...this.requesterTools(session),
       ...ToolboxServices.tools({
         ...loop,
         workspace,
@@ -394,7 +395,6 @@ class Services {
         read,
         scope: undefined,
       }),
-      ...this.requesterTools(session),
       ...this.searchTools(session, loop),
       researchWithAgent: tool({
         description:
@@ -519,11 +519,13 @@ class Services {
           network: { maxPriceCents: computeResearchPriceCents(brief.model) },
           sources: [],
           guard,
+          ownTools: ({
+            loop: { clock, steps, closingTool = loop.closingTool },
+          }) => this.workerTools(session, { clock, steps, closingTool }),
           subagents: {
             instructions: this.workerInstructions(),
             guard: (work, call) => this.refuseSending(work, call),
-            tools: (_piece, workerLoop) =>
-              this.workerTools(session, workerLoop),
+            withhold: ["runSkill", "forwardArtifact"],
           },
         });
 

@@ -1,0 +1,123 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Notes", "version": "1" },
+  "paths": {
+    "/folders/{folderId}/notes": {
+      "parameters": [{ "$ref": "#/components/parameters/folderId" }],
+      "get": {
+        "operationId": "listNotes",
+        "summary": "Lists a folder's notes. Newest first.",
+        "tags": ["notes"],
+        "parameters": [
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Only notes with these labels",
+            "schema": { "type": "array", "items": { "type": "string" } }
+          },
+          { "name": "X-Trace", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "The notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/Note" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createNote",
+        "description": "Creates a note in a folder.\nThe note is private unless shared.",
+        "tags": ["notes"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Note" },
+              "example": { "title": "Plan" }
+            }
+          }
+        },
+        "responses": { "201": { "description": "The note" } }
+      }
+    },
+    "/folders/{folderId}/notes/{noteId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/folderId" },
+        {
+          "name": "noteId",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteNote",
+        "summary": "Deletes a note",
+        "tags": ["notes"],
+        "responses": { "204": { "description": "Deleted" } }
+      }
+    },
+    "/folders/{folderId}/attachments": {
+      "parameters": [{ "$ref": "#/components/parameters/folderId" }],
+      "post": {
+        "operationId": "uploadAttachment",
+        "summary": "Uploads a file to a folder",
+        "tags": ["files"],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": { "schema": { "type": "object" } }
+          }
+        },
+        "responses": { "201": { "description": "Uploaded" } }
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "summary": "Lists every user",
+        "tags": ["admin"],
+        "responses": { "200": { "description": "The users" } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "folderId": {
+        "name": "folderId",
+        "in": "path",
+        "required": true,
+        "description": "The folder's ID",
+        "schema": { "type": "string" }
+      }
+    },
+    "schemas": {
+      "Note": {
+        "type": "object",
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string", "readOnly": true },
+          "title": {
+            "type": "string",
+            "example": "Plan",
+            "description": "The note's title. Lists show it."
+          },
+          "folder": { "$ref": "#/components/schemas/Folder" }
+        }
+      },
+      "Folder": {
+        "type": "object",
+        "x-internal": true,
+        "properties": {
+          "name": { "type": "string" },
+          "parent": { "$ref": "#/components/schemas/Folder" }
+        }
+      }
+    }
+  }
+}

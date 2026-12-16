@@ -1,32 +1,43 @@
-import type { Agent, NetworkTool, SkillCard } from "@agentjam/sdk";
+import type {
+  Agent,
+  IncomingTask,
+  NetworkTool,
+  SkillCard,
+} from "@agentjam/sdk";
 import {
   FOLLOW_UP_FIELD,
   FOLLOW_UP_REFUSAL,
-  NETWORK_TOOL_NAMES,
+  PRICE_CAP_FIELD,
   REQUESTER_TOOL_NAMES,
   SPENT_BUDGET_REFUSAL,
 } from "./constants.js";
 import type {
   NetworkAccess,
+  ReportedTask,
   RequesterContext,
   RequesterGuard,
   RequesterTools,
+  SpendLedger,
 } from "./types.js";
 import {
-  capPrice,
   computeBudgetLeft,
+  computePriceCap,
   constructGuardedTool,
   constructPriceCapNote,
+  constructSpentTotalRefusal,
   fillMissingInput,
   getSchedulableSkills,
   hasField,
   isNetworkTool,
   isToolInput,
+  listReportedTasks,
   omitField,
   schedulesNote,
 } from "./utils.js";
 
 class Services {
+  private readonly ledgers = new WeakMap<IncomingTask, SpendLedger>();
+
   public tools(
     context: RequesterContext,
     guard: RequesterGuard = (work) => work(),
@@ -67,19 +78,6 @@ class Services {
     });
   }
 
-  public delegatingTools(
-    context: RequesterContext,
-    guard?: RequesterGuard,
-  ): RequesterTools {
-    const tools = this.tools(context, guard);
-
-    return Object.fromEntries(
-      NETWORK_TOOL_NAMES.flatMap((name) =>
-        tools[name] === undefined ? [] : [[name, tools[name]]],
-      ),
-    );
-  }
-
   private isOffered(
     name: keyof RequesterTools,
     { agent, task, network }: RequesterContext,
@@ -115,7 +113,7 @@ class Services {
   private adaptTool(
     name: keyof RequesterTools,
     networkTool: NetworkTool,
-    { agent, network }: RequesterContext,
+    { agent, task, network }: RequesterContext,
   ): NetworkTool {
     const { description, inputSchema, execute } = networkTool;
     const { skills } = agent.card;
@@ -134,17 +132,30 @@ class Services {
       case "getAgent":
       case "prepareDelegates":
       case "sendMessage":
-      case "waitForTasks":
       case "cancelTask":
         return { ...networkTool, name };
+
+      case "waitForTasks":
+        return {
+          ...networkTool,
+          name,
+          execute: async (input, options) => {
+            const result = await execute(input, options);
+            await this.settleCharges(agent, task, listReportedTasks(result));
+
+            return result;
+          },
+        };
 
       case "delegateTask":
         return {
           ...networkTool,
           name,
-          description: `${description} ${constructPriceCapNote(network?.maxPriceCents)}`,
+          description: `${description} ${constructPriceCapNote(network ?? {})}`,
           execute: this.withinBudget(
             this.withMissingInput(execute, agent),
+            agent,
+            task,
             network,
           ),
         };
@@ -172,23 +183,94 @@ class Services {
 
   private withinBudget(
     execute: NetworkTool["execute"],
+    agent: Agent,
+    task: IncomingTask,
     network: NetworkAccess | undefined,
   ): NetworkTool["execute"] {
     if (network === undefined) {
       throw new Error("delegateTask is only offered to a loop with network");
     }
 
+    const { clock, maxPriceCents, maxTotalCents = Infinity } = network;
+
     return async (input, options) => {
-      const capCents =
-        network.maxPriceCents ?? computeBudgetLeft(network.clock);
+      const ledger = this.getLedger(task);
+      const totalLeftCents = maxTotalCents - ledger.reservedCents;
+
+      if (totalLeftCents <= 0) {
+        return { text: constructSpentTotalRefusal(maxTotalCents), files: [] };
+      }
+
+      const capCents = Math.min(
+        maxPriceCents ?? computeBudgetLeft(clock),
+        totalLeftCents,
+      );
 
       if (capCents <= 0) return { text: SPENT_BUDGET_REFUSAL, files: [] };
 
-      return execute(
-        isToolInput(input) ? capPrice(input, capCents) : input,
+      if (!isToolInput(input)) return execute(input, options);
+
+      const reserved = computePriceCap(input, capCents);
+
+      // INVARIANT: a delegation reserves its price cap before its first await, so delegations started side by side
+      // never pass the total together.
+      ledger.reservedCents += reserved;
+
+      const result = await execute(
+        { ...input, [PRICE_CAP_FIELD]: reserved },
         options,
-      );
+      ).catch((error: unknown) => {
+        ledger.reservedCents -= reserved;
+        throw error;
+      });
+
+      const [delegated] = listReportedTasks(result);
+
+      if (delegated === undefined) return result;
+
+      ledger.capsByTask.set(delegated.taskId, reserved);
+
+      await this.settleCharges(agent, task, [delegated]);
+
+      return result;
     };
+  }
+
+  private getLedger(task: IncomingTask) {
+    const ledger = this.ledgers.get(task) ?? {
+      reservedCents: 0,
+      capsByTask: new Map<string, number>(),
+    };
+
+    this.ledgers.set(task, ledger);
+
+    return ledger;
+  }
+
+  private async settleCharges(
+    agent: Agent,
+    task: IncomingTask,
+    reported: ReportedTask[],
+  ) {
+    const ledger = this.getLedger(task);
+    const ended = reported.filter((delegated) => delegated.ended);
+
+    await Promise.all(
+      ended.map(async ({ taskId }) => {
+        const capCents = ledger.capsByTask.get(taskId);
+
+        if (capCents === undefined) return;
+
+        const view = await agent.inspectTask(taskId).catch(() => undefined);
+        const chargedCents = view?.outcome?.chargedCents;
+
+        if (chargedCents === undefined || !ledger.capsByTask.delete(taskId)) {
+          return;
+        }
+
+        ledger.reservedCents += chargedCents - capCents;
+      }),
+    );
   }
 
   private withMissingInput(

@@ -32,3 +32,15 @@ export const constructWorkerInstructions = (instructions?: string) => {
 
 export const constructWorkerPrompt = ({ title, brief }: SubagentPiece) =>
   `${title}\n\n${brief}`;
+
+export const computeWorkerDirectory = (
+  root: string,
+  { title }: SubagentPiece,
+) => {
+  const slug = title
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "");
+
+  return `${root}/${slug || "piece"}`;
+};

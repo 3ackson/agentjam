@@ -35,8 +35,6 @@ export const MAX_LISTED_INCIDENTS = 20;
 
 export const RESULTS_DIRECTORY = "results";
 
-export const WORKERS_DIRECTORY = "workers";
-
 export const HOST_RESULTS_PREFIX = "agentjam-request-";
 
 export const MAX_READ_LINES = 200;

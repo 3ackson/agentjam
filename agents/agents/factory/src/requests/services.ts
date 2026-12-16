@@ -13,9 +13,8 @@ import {
   WorkspaceCommands,
   type DirectorSession,
   type FinishGate,
-  type LoopClock,
-  type SubagentPiece,
   type ToolOutput,
+  type ToolScope,
 } from "@agentjam/lib-harness";
 import { TraceServices } from "@agentjam/lib-traces";
 import {
@@ -46,7 +45,6 @@ import {
 import { CatalogSourceServices } from "../catalog/services.js";
 import { CODER_AGENT_NAME } from "../coder/constants.js";
 import { FINISH_TOOL_NAME } from "../investigation/constants.js";
-import { fileSlug } from "../investigation/utils.js";
 import { PlaybookServices } from "../playbooks/services.js";
 import {
   REQUEST_SANDBOX_TAGS,
@@ -68,7 +66,6 @@ import {
   REQUEST_STEP_BACKSTOP,
   RESULTS_DIRECTORY,
   WORKER_DELEGATION_RULES,
-  WORKERS_DIRECTORY,
 } from "./constants.js";
 import { RequestTools } from "./tools.js";
 import {
@@ -294,7 +291,7 @@ class Services {
     desk: RequestDesk,
     state: RequestState,
   ): ToolSet {
-    const own: ToolSet = {
+    return {
       ...this.defaultLoopTools(loop, desk),
       ...RequestTools.tools(loop),
       [DECLINE_TOOL_NAME]: tool({
@@ -318,38 +315,25 @@ class Services {
           "Your answer is handed in.",
       }),
     };
-
-    const { task, clock, steps } = loop;
-    const loopClock = { clock, steps, closingTool: FINISH_TOOL_NAME };
-
-    return this.deskTools(desk, task, loopClock, undefined, own);
   }
 
   private deskTools(
     desk: RequestDesk,
     task: IncomingTask,
-    loopClock: LoopClock,
-    scope: string | undefined,
-    own: ToolSet,
+    { directory, loop }: ToolScope,
   ): ToolSet {
     if (desk.kind === "host") {
-      return {
-        ...own,
-        readResult: RequestTools.readResultTool(desk.results, loopClock),
-      };
+      return { readResult: RequestTools.readResultTool(desk.results, loop) };
     }
 
-    return ToolboxServices.tools(
-      {
-        workspace: desk.workspace,
-        signal: task.signal,
-        ...loopClock,
-        skills: desk.skills,
-        read: [],
-        scope,
-      },
-      own,
-    );
+    return ToolboxServices.tools({
+      workspace: desk.workspace,
+      signal: task.signal,
+      ...loop,
+      skills: desk.skills,
+      read: [],
+      scope: directory,
+    });
   }
 
   private defaultLoopTools(loop: RequestLoop, desk: RequestDesk): ToolSet {
@@ -367,11 +351,11 @@ class Services {
       sources: CatalogSourceServices.sources(agent),
       spill: (name, content) => this.spill(desk, name, content),
       guard: constructDelegationGuard(LOOP_DELEGATION_RULES),
+      ownTools: (scope) => this.deskTools(desk, task, scope),
       subagents: {
         instructions: this.workerBrief(desk),
         guard: constructDelegationGuard(WORKER_DELEGATION_RULES),
-        tools: (piece, workerClock) =>
-          this.deskTools(desk, task, workerClock, this.workerScope(piece), {}),
+        withhold: ["runSkill", "forwardArtifact"],
       },
     });
 
@@ -396,10 +380,6 @@ class Services {
     await SandboxServices.writeFile(desk.workspace, path, content);
 
     return SandboxServices.projectPath(path);
-  }
-
-  private workerScope({ title }: SubagentPiece) {
-    return `${WORKERS_DIRECTORY}/${fileSlug(title, "piece")}`;
   }
 
   private pinInputs(

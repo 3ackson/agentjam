@@ -10,6 +10,7 @@ import {
   type ProfileSkill,
   type RunMode,
   type SkillCard,
+  type TaskView,
 } from "@agentjam/sdk";
 import type { Tool } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +26,10 @@ import type {
   RequesterGuard,
   RequesterTools,
 } from "../src/requester/types.js";
-import { schedulesNote } from "../src/requester/utils.js";
+import {
+  constructSkillRuleRefusal,
+  schedulesNote,
+} from "../src/requester/utils.js";
 import type { ToolboxContext, ToolOutput } from "../src/toolbox/types.js";
 import { CEILING_MS, clockAt, fakeSandbox } from "./fakes.js";
 
@@ -161,6 +165,23 @@ const run = async (
     messages: [],
     context: {},
   })) as ToolOutput;
+
+const SHOUT_TASK = { agent: "researcher", skill: "shout", task: "hello" };
+
+const RESEARCHER_SHOUTS = { researcherSkills: [shout] };
+
+const mockCharges = (agent: Agent, chargedCents: number | undefined) =>
+  vi.spyOn(agent, "inspectTask").mockImplementation(
+    async (taskId) =>
+      ({
+        taskId,
+        outcome: {
+          type: "task.complete",
+          taskId,
+          ...(chargedCents !== undefined && { chargedCents }),
+        },
+      }) as TaskView,
+  );
 
 const resultText = async (requester: Agent, text: string) => {
   const task = await requester.propose("opener", text);
@@ -491,9 +512,6 @@ describe("the network tools", () => {
         Object.keys(
           RequesterServices.tools({ agent, task, network, runnableSkills: [] }),
         ),
-        Object.keys(
-          RequesterServices.delegatingTools({ agent, task, network }),
-        ),
       );
 
       return "Done";
@@ -504,7 +522,6 @@ describe("the network tools", () => {
     expect(offered).toEqual([
       ["runSkill", "scheduleForRequester", ...networkNames, "forwardArtifact"],
       ["scheduleForRequester", ...networkNames, "forwardArtifact"],
-      networkNames,
     ]);
   });
 
@@ -551,6 +568,120 @@ describe("delegateTask", () => {
       expect.objectContaining({ maxPriceCents: 75 }),
       expect.objectContaining({ maxPriceCents: 4 }),
       expect.objectContaining({ maxPriceCents: 75 }),
+    ]);
+  });
+
+  it("reserves each delegation's price cap against the task's total across all its tools, refusing once it is reached", async () => {
+    const proposed: unknown[] = [];
+    const texts: string[] = [];
+
+    const requester = await setup(async (task, agent) => {
+      const propose = vi.spyOn(agent, "propose");
+
+      const network = {
+        clock: clockAt(),
+        maxPriceCents: 40,
+        maxTotalCents: 100,
+      };
+
+      const loopTools = RequesterServices.tools({ agent, task, network });
+      const workerTools = RequesterServices.tools({ agent, task, network });
+
+      for (const [tools, call] of [
+        [loopTools, {}],
+        [workerTools, { maxPriceCents: 30 }],
+        [loopTools, {}],
+        [workerTools, {}],
+      ] as const) {
+        const delegation = { agent: "requester", task: "Shout hello", ...call };
+        texts.push((await run(tools.delegateTask, delegation)).message);
+      }
+
+      proposed.push(...propose.mock.calls.map(([, , options]) => options));
+
+      return "Done";
+    });
+
+    await resultText(requester, "Delegate shouts");
+
+    expect(proposed).toEqual([
+      expect.objectContaining({ maxPriceCents: 40 }),
+      expect.objectContaining({ maxPriceCents: 30 }),
+      expect.objectContaining({ maxPriceCents: 30 }),
+    ]);
+
+    expect(texts[3]).toBe(
+      "Error: this task may spend 100 cents on delegated tasks in all, and earlier delegations reserved " +
+        "all of it, so nothing more can be delegated. Finish with what you have.",
+    );
+  });
+
+  it("settles each delegation's reservation to its charge once known, keeping a running task's cap reserved until it ends", async () => {
+    const proposed: unknown[] = [];
+    const texts: string[] = [];
+
+    const requester = await setup(async (task, agent) => {
+      const propose = vi.spyOn(agent, "propose");
+      mockCharges(agent, 5);
+
+      const { delegateTask, waitForTasks } = RequesterServices.tools({
+        agent,
+        task,
+        network: { clock: clockAt(), maxPriceCents: 60, maxTotalCents: 100 },
+      });
+
+      const started = await run(delegateTask, { ...SHOUT_TASK, wait: false });
+      const { taskId } = JSON.parse(started.message) as { taskId: string };
+
+      await run(delegateTask, SHOUT_TASK);
+      await run(waitForTasks, { taskIds: [taskId] });
+      await run(delegateTask, SHOUT_TASK);
+      texts.push((await run(delegateTask, SHOUT_TASK)).message);
+
+      proposed.push(...propose.mock.calls.map(([, , options]) => options));
+
+      return "Done";
+    }, RESEARCHER_SHOUTS);
+
+    await resultText(requester, "Delegate shouts");
+
+    expect(proposed).toEqual([
+      expect.objectContaining({ maxPriceCents: 60 }),
+      expect.objectContaining({ maxPriceCents: 40 }),
+      expect.objectContaining({ maxPriceCents: 60 }),
+      expect.objectContaining({ maxPriceCents: 60 }),
+    ]);
+
+    expect(texts[0]).not.toContain("Error");
+  });
+
+  it("keeps a delegation's whole cap reserved when its charge is unknown", async () => {
+    const proposed: unknown[] = [];
+
+    const requester = await setup(async (task, agent) => {
+      const propose = vi.spyOn(agent, "propose");
+      mockCharges(agent, undefined);
+
+      const { delegateTask } = RequesterServices.tools({
+        agent,
+        task,
+        network: { clock: clockAt(), maxPriceCents: 60, maxTotalCents: 100 },
+      });
+
+      for (let index = 0; index < 3; index++) {
+        await run(delegateTask, SHOUT_TASK);
+      }
+
+      proposed.push(...propose.mock.calls.map(([, , options]) => options));
+
+      return "Done";
+    }, RESEARCHER_SHOUTS);
+
+    await resultText(requester, "Delegate shouts");
+
+    expect(proposed).toEqual([
+      expect.objectContaining({ maxPriceCents: 60 }),
+      expect.objectContaining({ maxPriceCents: 40 }),
     ]);
   });
 
@@ -743,6 +874,20 @@ describe("schedulesNote", () => {
           },
         ],
       )}`,
+    );
+  });
+});
+
+describe("constructSkillRuleRefusal", () => {
+  it("says a refusal is a rule of the named skill, which the agent's open skill takes the request without", () => {
+    expect(
+      constructSkillRuleRefusal(
+        "Black Box Test reaches one website.",
+        "Black Box Test",
+      ),
+    ).toBe(
+      "Black Box Test reaches one website. This is a rule of the Black Box Test skill. The agent's open skill " +
+        "takes the request without it.",
     );
   });
 });

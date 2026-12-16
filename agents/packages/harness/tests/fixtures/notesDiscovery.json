@@ -1,0 +1,89 @@
+{
+  "discoveryVersion": "v1",
+  "rootUrl": "https://notes.example/",
+  "servicePath": "notes/v1/",
+  "resources": {
+    "users": {
+      "resources": {
+        "notes": {
+          "methods": {
+            "list": {
+              "id": "notes.users.notes.list",
+              "path": "users/{userId}/notes",
+              "httpMethod": "GET",
+              "description": "Lists the user's notes. Newest first.",
+              "parameters": {
+                "userId": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "description": "The user's ID, or me."
+                },
+                "labelIds": {
+                  "type": "string",
+                  "location": "query",
+                  "repeated": true,
+                  "description": "Only notes with every label."
+                }
+              }
+            },
+            "insert": {
+              "id": "notes.users.notes.insert",
+              "path": "users/{userId}/notes",
+              "httpMethod": "POST",
+              "description": "Creates a note.",
+              "parameters": {
+                "userId": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true
+                }
+              },
+              "request": { "$ref": "Note" }
+            },
+            "delete": {
+              "id": "notes.users.notes.delete",
+              "path": "users/{+name}",
+              "httpMethod": "DELETE",
+              "description": "Deletes a note.",
+              "parameters": {
+                "name": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "settings": {
+      "methods": {
+        "get": {
+          "id": "notes.settings.get",
+          "path": "settings",
+          "httpMethod": "GET",
+          "description": "Reads the settings."
+        }
+      }
+    }
+  },
+  "schemas": {
+    "Note": {
+      "id": "Note",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "readOnly": true },
+        "title": { "type": "string" },
+        "metadata": { "type": "any" },
+        "labels": { "type": "array", "items": { "$ref": "Label" } }
+      }
+    },
+    "Label": {
+      "id": "Label",
+      "type": "object",
+      "properties": { "name": { "type": "string" } }
+    }
+  }
+}

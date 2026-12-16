@@ -24,6 +24,21 @@ export interface NetworkAccess {
   clock: Clock;
   /** The most each delegated task may cost, in cents, in place of what is left of the clock's budget. */
   maxPriceCents?: number;
+  /** The most every task the task delegates may cost together, in cents, which each delegation reserves its price cap from until its charge is known. */
+  maxTotalCents?: number;
+}
+
+/** A task `delegateTask` or `waitForTasks` reported, and whether it ended, after which its charge is known. */
+export interface ReportedTask {
+  taskId: string;
+  ended: boolean;
+}
+
+// INVARIANT: reservedCents is the charges of the settled delegations plus the price caps of the rest, which
+// capsByTask holds by task until each charge is known.
+export interface SpendLedger {
+  reservedCents: number;
+  capsByTask: Map<string, number>;
 }
 
 /** A requester tool call a guard decides on, under the harness's name for the tool. */

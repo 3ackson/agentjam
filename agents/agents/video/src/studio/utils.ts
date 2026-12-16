@@ -4,7 +4,6 @@ import {
   withoutImages,
   type Budget,
   type Clock,
-  type SubagentPiece,
 } from "@agentjam/lib-harness";
 import type { Attachment } from "@agentjam/sdk";
 import type { LanguageModel } from "ai";
@@ -25,7 +24,6 @@ import {
   MAX_CEILING_MS,
   MAX_STUDIO_COST_CENTS,
   PACK_UPLOAD_FILE,
-  PIECES_DIR,
   STUDIO_COST_PRICED_AT,
   TARGET_MS,
   UPLOAD_FILE,
@@ -210,15 +208,6 @@ export const projectFiles = (files: Attachment[], directory: string) => {
     (name, index) =>
       `${directory}/${names.indexOf(name) === index ? name : `${index + 1}-${name}`}`,
   );
-};
-
-export const pieceDirectory = ({ title }: SubagentPiece) => {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-  return `${PIECES_DIR}/${slug || "piece"}`;
 };
 
 export const askFileType = (path: string) =>

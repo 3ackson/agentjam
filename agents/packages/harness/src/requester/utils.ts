@@ -1,4 +1,4 @@
-import type { NetworkTool, SkillCard } from "@agentjam/sdk";
+import type { NetworkTool, SkillCard, ToolResult } from "@agentjam/sdk";
 import { jsonSchema, tool, type Tool } from "ai";
 import type { Clock } from "../clock/types.js";
 import type { ToolOutput } from "../toolbox/types.js";
@@ -9,9 +9,12 @@ import {
   PRICE_CAP_FIELD,
   PRICE_CAP_NOTE,
   REQUESTER_TOOL_NAMES,
+  RUNNING_STATUSES,
   SCHEDULED_RUN_MODES,
 } from "./constants.js";
 import type {
+  NetworkAccess,
+  ReportedTask,
   RequesterGuard,
   RequesterTools,
   SchedulableSkill,
@@ -57,6 +60,32 @@ export const schedulesNote = (skills: SkillCard[]) =>
 export const isToolInput = (input: unknown): input is ToolInput =>
   typeof input === "object" && input !== null;
 
+const parseObject = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const toReportedTask = (reported: unknown): ReportedTask[] =>
+  isToolInput(reported) && typeof reported.taskId === "string"
+    ? [
+        {
+          taskId: reported.taskId,
+          ended: !RUNNING_STATUSES.includes(String(reported.status)),
+        },
+      ]
+    : [];
+
+export const listReportedTasks = ({ text }: ToolResult): ReportedTask[] => {
+  const reported = parseObject(text);
+
+  return isToolInput(reported) && Array.isArray(reported.tasks)
+    ? reported.tasks.flatMap(toReportedTask)
+    : toReportedTask(reported);
+};
+
 export const hasField = (input: unknown, field: string) =>
   isToolInput(input) && (input[field] ?? undefined) !== undefined;
 
@@ -85,20 +114,29 @@ export const isNetworkTool = ({ name }: NetworkTool) => {
 export const computeBudgetLeft = ({ maxCents, spentCents }: Clock) =>
   Math.max(0, maxCents - spentCents);
 
-export const capPrice = (input: ToolInput, leftCents: number): ToolInput => {
+export const computePriceCap = (input: ToolInput, leftCents: number) => {
   const asked = input[PRICE_CAP_FIELD];
 
-  return {
-    ...input,
-    [PRICE_CAP_FIELD]:
-      typeof asked === "number" ? Math.min(asked, leftCents) : leftCents,
-  };
+  return typeof asked === "number" ? Math.min(asked, leftCents) : leftCents;
 };
 
-export const constructPriceCapNote = (maxPriceCents: number | undefined) =>
+const constructTaskCapNote = (maxPriceCents: number | undefined) =>
   maxPriceCents === undefined
     ? PRICE_CAP_NOTE
     : `${PRICE_CAP_FIELD} is capped at ${maxPriceCents} cents, and set to that when left out.`;
+
+export const constructPriceCapNote = ({
+  maxPriceCents,
+  maxTotalCents,
+}: Pick<NetworkAccess, "maxPriceCents" | "maxTotalCents">) =>
+  maxTotalCents === undefined
+    ? constructTaskCapNote(maxPriceCents)
+    : `${constructTaskCapNote(maxPriceCents)} Every task you delegate reserves its ${PRICE_CAP_FIELD} from the ` +
+      `${maxTotalCents} cents this task may spend on delegations in all.`;
+
+export const constructSpentTotalRefusal = (maxTotalCents: number) =>
+  `Error: this task may spend ${maxTotalCents} cents on delegated tasks in all, and earlier delegations reserved ` +
+  "all of it, so nothing more can be delegated. Finish with what you have.";
 
 export const omitField = (
   schema: NetworkTool["inputSchema"],
@@ -137,3 +175,6 @@ export const constructGuardedTool = (
       ),
     toModelOutput: ({ output }) => toModelContent(output),
   });
+
+export const constructSkillRuleRefusal = (refusal: string, skill: string) =>
+  `${refusal} This is a rule of the ${skill} skill. The agent's open skill takes the request without it.`;

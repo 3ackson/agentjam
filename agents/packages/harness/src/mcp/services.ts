@@ -1,141 +1,93 @@
-import type { IncomingTask, JsonSchema } from "@agentjam/sdk";
+import type { IncomingTask } from "@agentjam/sdk";
 import {
   experimental_createMCPClient as createMCPClient,
   type MCPClient,
 } from "@ai-sdk/mcp";
 import type { CatalogEntry, CatalogSource } from "../catalog/types.js";
-import { filteredValue } from "../toolbox/utils.js";
-import type { McpServer, McpTool } from "./types.js";
-import {
-  constructAuthHeaders,
-  constructRedactedError,
-  redactToken,
-  toResultValue,
-} from "./utils.js";
+import { constructAuthHeaders, withToken } from "../tokens/utils.js";
+import type { McpListedTool, McpServer } from "./types.js";
+import { isOffered, toEntryListing, toResultValue } from "./utils.js";
 
 class Services {
-  private readonly schemas = new WeakMap<
-    IncomingTask,
-    Map<McpServer, Promise<Map<string, JsonSchema>>>
-  >();
-
   public source(server: McpServer): CatalogSource {
     return {
       name: server.connection.provider,
       kind: "mcp",
-      entries: (task) =>
-        server.tools.map((tool) => this.constructEntry(server, tool, task)),
+      requiresAccount: true,
+      ...(server.access === "write" && { destructive: true }),
+      entries: async (task) => {
+        const tools = await this.listTools(server, task);
+
+        return tools
+          .filter((tool) => isOffered(tool, server.access))
+          .map((tool) => this.constructEntry(server, tool, task));
+      },
     };
   }
 
   private constructEntry(
     server: McpServer,
-    { name, summary, inputSchema }: McpTool,
+    tool: McpListedTool,
     task: IncomingTask,
   ): CatalogEntry {
-    const execute: CatalogEntry["execute"] = (input, { signal }) =>
-      this.withClient(server, task, signal, async (client) =>
-        toResultValue(
-          await client.callTool({
-            name,
-            arguments: input,
-            options: { signal },
-          }),
-        ),
-      );
-
-    if (inputSchema !== undefined) {
-      return { name, summary, inputSchema, execute };
-    }
-
     return {
-      name,
-      summary,
-      execute,
-      loadSchema: async ({ signal }) => {
-        const schema = (await this.listSchemas(server, task, signal)).get(name);
-
-        if (schema === undefined) {
-          throw new Error(
-            `${server.connection.provider} has no tool named ${name}`,
-          );
-        }
-
-        return schema;
-      },
+      ...toEntryListing(tool),
+      execute: (input, { signal, renderImage }) =>
+        this.withClient(server, task, signal, async (client) =>
+          toResultValue(
+            await client.callTool({
+              name: tool.name,
+              arguments: input,
+              options: { signal },
+            }),
+            renderImage,
+          ),
+        ),
     };
   }
 
-  private listSchemas(
-    server: McpServer,
-    task: IncomingTask,
-    signal: AbortSignal,
-  ) {
-    const listings = this.schemas.get(task) ?? new Map();
-    this.schemas.set(task, listings);
-
-    const cached = listings.get(server);
-
-    if (cached !== undefined) return cached;
-
-    const offered = new Set(server.tools.map(({ name }) => name));
-
-    const listing = this.withClient(server, task, signal, async (client) => {
-      const found = new Map<string, JsonSchema>();
+  private listTools(server: McpServer, task: IncomingTask) {
+    return this.withClient(server, task, task.signal, async (client) => {
+      const listed: McpListedTool[] = [];
       let cursor: string | undefined;
 
       do {
         const { tools, nextCursor } = await client.listTools({
           params: cursor === undefined ? undefined : { cursor },
-          options: { signal },
+          options: { signal: task.signal },
         });
 
-        for (const { name, inputSchema } of tools) {
-          if (offered.has(name)) found.set(name, inputSchema);
-        }
-
+        listed.push(...tools);
         cursor = nextCursor;
-      } while (cursor !== undefined && found.size < offered.size);
+      } while (cursor !== undefined);
 
-      return found;
+      return listed;
     });
-
-    listings.set(server, listing);
-    listing.catch(() => listings.delete(server));
-
-    return listing;
   }
 
-  private async withClient<Result>(
+  private withClient<Result>(
     server: McpServer,
     task: IncomingTask,
     signal: AbortSignal,
     work: (client: MCPClient) => Promise<Result>,
   ): Promise<Result> {
-    // INVARIANT: the requester's token is only ever sent to the server, so neither a result nor an error carries it back.
-    const token = await task.credentials(server.connection, server.tokenName);
-
-    try {
+    return withToken(task, server, async (token) => {
       const client = await createMCPClient({
         transport: {
           type: "http",
           url: server.url,
-          headers: constructAuthHeaders(server, token),
+          headers: constructAuthHeaders(token, server.auth),
         },
         initializationOptions: { signal },
         onUncaughtError: () => {},
       });
 
       try {
-        return filteredValue(await work(client), (text) =>
-          redactToken(text, token),
-        ) as Result;
+        return await work(client);
       } finally {
         await client.close();
       }
-    } catch (error) {
-      throw constructRedactedError(error, token);
-    }
+    });
   }
 }
 

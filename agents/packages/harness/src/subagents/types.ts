@@ -65,7 +65,7 @@ export interface SubagentContext {
   maxSteps?: number;
   /** What every string in every result of a worker's tools, `handIn` included, passes through before its model sees it. */
   filter?: ResultFilter;
-  // INVARIANT: no worker gets a tool that starts workers, schedules, forwards or closes the main loop.
+  // INVARIANT: no worker gets a tool that starts workers, schedules, asks the requester or closes the main loop.
   /** A worker's tools for its piece, guarded by `loop`, which holds the worker's own steps. */
   tools: (piece: SubagentPiece, loop: LoopClock) => ToolSet;
 }

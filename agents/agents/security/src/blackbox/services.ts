@@ -440,16 +440,17 @@ class Services {
       filter: (text) => redacted(text, secrets),
       spill: (name, content) =>
         this.storeSpilledResult(workspace, name, redacted(content, secrets)),
+      ownTools: ({ loop }) => {
+        const { view, readSkill } = ToolboxServices.tools(
+          { ...toolbox, ...loop, read: [] },
+          secrets,
+        );
+
+        return { view, readSkill };
+      },
       subagents: {
         instructions: WORKER_INSTRUCTIONS,
-        tools: (_piece, loop) => {
-          const { view, readSkill } = ToolboxServices.tools(
-            { ...toolbox, ...loop, read: [] },
-            secrets,
-          );
-
-          return { view, readSkill };
-        },
+        withhold: ["runSkill", "forwardArtifact"],
       },
     });
   }

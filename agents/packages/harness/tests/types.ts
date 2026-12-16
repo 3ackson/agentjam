@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import type { Toolbox } from "../src/toolbox/services.js";
 import type { CommandOutcome, Workspace } from "../src/workspace/types.js";
 
@@ -17,4 +18,11 @@ export interface FakeStep {
   text: string;
   group: string | undefined;
   failed: boolean;
+}
+
+export interface RecordedRequest {
+  method: string;
+  url: string;
+  headers: IncomingHttpHeaders;
+  body: string;
 }

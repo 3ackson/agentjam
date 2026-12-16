@@ -9,7 +9,7 @@ import { AGENT_NAME, BLACK_BOX_SKILL_NAME } from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { githubOAuth } from "../src/connections/constants.js";
 import { database } from "../src/database/models.js";
-import { GITHUB_MCP_TOOLS, GITHUB_MCP_URL } from "../src/github/constants.js";
+import { GITHUB_MCP_URL } from "../src/github/constants.js";
 import {
   createMockModels,
   stubAssessment,
@@ -85,6 +85,7 @@ const startGitHub = () =>
       {
         name: "get_file_contents",
         description: "Reads a file",
+        annotations: { readOnlyHint: true },
         inputSchema: {
           type: "object",
           properties: {
@@ -255,22 +256,27 @@ describe("the Security Request director's reach beyond its sandbox", () => {
     }
   });
 
-  it("searches only the read-only allowlist, without asking for the GitHub connection", async () => {
-    await connect([toolCallStep("searchTools", { query: "write a file" })]);
+  it("searches GitHub only once asked to by source, and then lists only its read-only tools", async () => {
+    await connect([
+      toolCallStep("searchTools", { query: "write a file" }),
+      toolCallStep("searchTools", { source: "github" }),
+    ]);
 
     await requestCheck();
 
-    const results = readToolResults(directorCalls()[1]!);
-    const allowlist = GITHUB_MCP_TOOLS.map(({ name }) => name);
+    const queried = readToolResults(directorCalls()[1]!);
+    const listed = readToolResults(directorCalls()[2]!);
 
-    expect(results).toContain("github.get_file_contents");
-    expect(results).not.toContain("create_or_update_file");
-    expect(allowlist).not.toContain("create_or_update_file");
-    expect(githubOAuth.token).not.toHaveBeenCalled();
-    expect(github.authorizations).toEqual([]);
+    expect(queried).toContain(
+      "Not searched yet: github. Search one by source to list its tools",
+    );
+
+    expect(listed).toContain("github.get_file_contents");
+    expect(listed).not.toContain("create_or_update_file");
+    expect(githubOAuth.token).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses to call a GitHub tool outside the allowlist", async () => {
+  it("refuses to call a GitHub tool that isn't read-only", async () => {
     await connect([
       toolCallStep("callTool", {
         name: "github.create_or_update_file",

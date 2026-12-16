@@ -14,9 +14,8 @@ import {
   SteeringServices,
   timeIsUp,
   type Change,
-  type LoopClock,
-  type SubagentPiece,
   type ToolOutput,
+  type ToolScope,
 } from "@agentjam/lib-harness";
 import type { IncomingTask } from "@agentjam/sdk";
 import { tool, type Tool, type ToolSet } from "ai";
@@ -106,7 +105,6 @@ import {
   getFootageKind,
   latestOutcomes,
   outcomeLines,
-  pieceDirectory,
   resumedClock,
   savedSession,
   timed,
@@ -573,15 +571,17 @@ class Services {
       model: context.models.script,
       network: true,
       sources: [],
+      ownTools: (scope) => this.ownTools(session, scope),
       subagents: {
         instructions: this.workerInstructions(),
-        tools: (piece, workerLoop) =>
-          this.workerTools(session, piece, workerLoop),
+        directory: PIECES_DIR,
+        withhold: ["runSkill", "forwardArtifact"],
       },
     });
 
     return {
       ...(MAX_ASKS[input.checkpoints] > 0 ? { ask } : {}),
+      ...loopTools,
       ...ToolboxServices.tools({
         ...loop,
         workspace,
@@ -590,7 +590,6 @@ class Services {
         read,
         scope: undefined,
       }),
-      ...loopTools,
       ...(forwardArtifact
         ? { forwardArtifact: this.recordingForwards(session, forwardArtifact) }
         : {}),
@@ -650,10 +649,9 @@ class Services {
     return { ...forwardArtifact, execute: recording };
   }
 
-  private workerTools(
+  private ownTools(
     { context, workspace, skills }: Session,
-    piece: SubagentPiece,
-    loop: LoopClock,
+    { directory, loop }: ToolScope,
   ) {
     return ToolboxServices.tools({
       ...loop,
@@ -661,7 +659,7 @@ class Services {
       signal: context.task.signal,
       skills,
       read: [],
-      scope: pieceDirectory(piece),
+      scope: directory,
     });
   }
 

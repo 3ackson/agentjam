@@ -14,10 +14,13 @@ export const MAX_PIECE_TITLE_CHARS = 80;
 
 export const MAX_HANDED_IN_CHARS = 6_000;
 
+export const WORKERS_DIRECTORY = "workers";
+
+export const ASK_REQUESTER_TOOLS = ["ask", "askRequester"];
+
 export const WITHHELD_WORKER_TOOLS = [
   RUN_SUBAGENTS_TOOL,
   HAND_IN_TOOL,
-  "runSkill",
   "scheduleForRequester",
-  "forwardArtifact",
+  ...ASK_REQUESTER_TOOLS,
 ];

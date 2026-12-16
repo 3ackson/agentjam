@@ -275,10 +275,7 @@ class Services {
     toolNames,
     loop: { clock, steps, results },
   }: DefaultLoopReach) {
-    const workerTools = pickTools(
-      tools,
-      WORKER_TOOL_NAMES.filter((name) => toolNames.includes(name)),
-    );
+    const ownTools = { ...pickTools(tools, toolNames), ...results.tools() };
 
     // INVARIANT: a loop that can't send, and every worker, is offered no catalog entry that sends, so its
     // catalog neither lists nor calls one.
@@ -286,27 +283,29 @@ class Services {
       ? [...LOOP_EFFECTS, "sends" as const]
       : LOOP_EFFECTS;
 
-    return {
-      ...results.tools(),
-      ...DefaultLoopServices.tools({
-        agent,
-        task,
-        model,
-        clock,
-        steps,
-        runnableSkills: subtaskSkills(agent.card.skills),
-        network: true,
-        sources: [mailCatalogSource(adapter, provider, effects)],
-        spill: results.spill,
-        guard: constructSendingGuard(canSend),
-        subagents: {
-          instructions: WORKER_INSTRUCTIONS,
-          sources: [mailCatalogSource(adapter, provider, WORKER_EFFECTS)],
-          guard: constructSendingGuard(false),
-          tools: () => ({ ...workerTools, ...results.tools() }),
-        },
-      }),
-    };
+    return DefaultLoopServices.tools({
+      agent,
+      task,
+      model,
+      clock,
+      steps,
+      runnableSkills: subtaskSkills(agent.card.skills),
+      network: true,
+      sources: [mailCatalogSource(adapter, provider, effects)],
+      spill: results.spill,
+      guard: constructSendingGuard(canSend),
+      ownTools: () => ownTools,
+      subagents: {
+        instructions: WORKER_INSTRUCTIONS,
+        sources: [mailCatalogSource(adapter, provider, WORKER_EFFECTS)],
+        guard: constructSendingGuard(false),
+        withhold: [
+          ...toolNames.filter((name) => !WORKER_TOOL_NAMES.includes(name)),
+          "runSkill",
+          "forwardArtifact",
+        ],
+      },
+    });
   }
 
   private async *answer(loop: AssistantLoop, steering: Steering) {

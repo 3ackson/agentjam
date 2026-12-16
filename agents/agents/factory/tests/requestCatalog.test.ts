@@ -233,7 +233,7 @@ describe("Handle Request's catalog", () => {
     );
   });
 
-  it("finds GitHub's and Sentry's tools with searchTools, without reading any account", async () => {
+  it("finds Sentry's tools with searchTools without reading any account, leaving the MCP servers out until searched by source", async () => {
     const requested = stubFetch({});
 
     const model = loopModel([
@@ -245,8 +245,11 @@ describe("Handle Request's catalog", () => {
 
     const [, afterSearch] = loopCalls(model);
 
-    expect(readLastToolText(afterSearch!)).toContain("github.list_issues");
     expect(readLastToolText(afterSearch!)).toContain("sentry.listIssues");
+
+    expect(readLastToolText(afterSearch!)).toContain(
+      "Not searched yet: github, pagerduty.",
+    );
 
     expect(requested).toEqual([]);
     expect(githubOAuth.token).not.toHaveBeenCalled();
@@ -254,12 +257,13 @@ describe("Handle Request's catalog", () => {
     expect(pagerDutyOAuth.token).not.toHaveBeenCalled();
   });
 
-  it("calls an allowlisted GitHub tool on the requester's token, and offers none off the allowlist", async () => {
+  it("lists every GitHub tool once searched by source, the unannotated ones destructive, and calls one on the requester's token", async () => {
     const github = await FakeMcpServer.start({
       tools: [
         {
           name: "list_issues",
           description: "Lists a repository's issues",
+          annotations: { readOnlyHint: true },
           inputSchema: { type: "object" },
           call: () => [{ number: 7, title: "Checkout breaks on coupons" }],
         },
@@ -275,7 +279,7 @@ describe("Handle Request's catalog", () => {
     routeFetch(GITHUB_MCP_URL, github.url);
 
     const model = loopModel([
-      toolCallStep("searchTools", { query: "delete repository issues" }),
+      toolCallStep("searchTools", { source: "github" }),
       toolCallStep("callTool", {
         name: "github.list_issues",
         input: JSON.stringify({ owner: "acme", repo: "shop" }),
@@ -287,9 +291,16 @@ describe("Handle Request's catalog", () => {
     await github.close();
 
     const [, afterSearch, afterCall] = loopCalls(model);
+    const listed = JSON.parse(readLastToolText(afterSearch!).split("\n[")[0]!);
 
-    expect(readLastToolText(afterSearch!)).toContain("github.list_issues");
-    expect(readLastToolText(afterSearch!)).not.toContain("delete_repository");
+    expect(listed.tools).toEqual([
+      { name: "github.list_issues", summary: "Lists a repository's issues" },
+      {
+        name: "github.delete_repository",
+        summary: "Deletes a repository",
+        destructive: true,
+      },
+    ]);
 
     expect(readLastToolText(afterCall!)).toContain(
       "Checkout breaks on coupons",

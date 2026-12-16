@@ -19,7 +19,6 @@ import { GitHubCommands, MergeScheduleCommands } from "./commands.js";
 import {
   DEPLOYMENT_POLL_INTERVAL_MS,
   DEPLOYMENT_TIMEOUT_MS,
-  GITHUB_MCP_TOOLS,
   GITHUB_MCP_URL,
   MAX_CHANGED_FILES,
 } from "./constants.js";
@@ -38,10 +37,11 @@ class Services {
   });
 
   public constructCatalogSource(): CatalogSource {
+    // INVARIANT: the catalog reaches only the tools GitHub marks read-only, so nothing it does changes a repository.
     return McpServices.source({
       connection: githubOAuth,
       url: GITHUB_MCP_URL,
-      tools: GITHUB_MCP_TOOLS,
+      access: "read",
     });
   }
 

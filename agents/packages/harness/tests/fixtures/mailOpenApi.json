@@ -1,0 +1,71 @@
+{
+  "openapi": "3.0.4",
+  "info": { "title": "Mail", "version": "v1.0" },
+  "paths": {
+    "/users/{user-id}/messages": {
+      "parameters": [{ "$ref": "#/components/parameters/userId" }],
+      "get": {
+        "operationId": "user.ListMessage",
+        "summary": "Lists the messages in the mailbox",
+        "tags": ["users.message"]
+      }
+    },
+    "/users/{user-id}/messages/{message-id}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/userId" },
+        {
+          "name": "message-id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        }
+      ],
+      "delete": {
+        "operationId": "user.DeleteMessage",
+        "summary": "Deletes a message",
+        "tags": ["users.message"]
+      }
+    },
+    "/users/{user-id}/mailFolders/{mailFolder-id}/childFolders/{mailFolder-id1}/messages": {
+      "parameters": [
+        { "$ref": "#/components/parameters/userId" },
+        {
+          "name": "mailFolder-id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "mailFolder-id1",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "user.mailFolder.childFolder.ListMessage",
+        "summary": "Lists the messages in a child folder",
+        "tags": ["users.mailFolder"]
+      }
+    },
+    "/users/{user-id}2/messages": {
+      "parameters": [{ "$ref": "#/components/parameters/userId" }],
+      "get": {
+        "operationId": "user.ListOtherMessage",
+        "summary": "Lists the messages of a path that only looks renamed",
+        "tags": ["users.message"]
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "userId": {
+        "name": "user-id",
+        "in": "path",
+        "required": true,
+        "description": "The unique identifier of user",
+        "schema": { "type": "string" }
+      }
+    }
+  }
+}

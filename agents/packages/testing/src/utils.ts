@@ -536,6 +536,8 @@ const callFakeMcpTool = async (
   try {
     if (!tool) throw new Error(`Unknown tool ${name}`);
 
+    if ("content" in tool) return { content: tool.content(input) };
+
     const value: unknown = await tool.call(input);
 
     return {
@@ -586,11 +588,14 @@ export const answerMcpRequest = async (
     case "tools/list":
       return {
         result: {
-          tools: tools.map(({ name, description, inputSchema }) => ({
-            name,
-            description,
-            inputSchema,
-          })),
+          tools: tools.map(
+            ({ name, description, inputSchema, annotations }) => ({
+              name,
+              description,
+              inputSchema,
+              ...(annotations && { annotations }),
+            }),
+          ),
         },
       };
 

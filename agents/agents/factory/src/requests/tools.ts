@@ -1,4 +1,4 @@
-import { clockGuard, type LoopClock } from "@agentjam/lib-harness";
+import { clockGuard, type GuardedLoop } from "@agentjam/lib-harness";
 import { artifact, attachment, type Delegate } from "@agentjam/sdk";
 import { tool, type Tool, type ToolSet } from "ai";
 import { readFile } from "node:fs/promises";
@@ -140,7 +140,7 @@ class Tools {
     };
   }
 
-  public readResultTool(directory: string, loop: LoopClock): Tool {
+  public readResultTool(directory: string, loop: GuardedLoop): Tool {
     const guard = clockGuard(loop);
 
     return tool({

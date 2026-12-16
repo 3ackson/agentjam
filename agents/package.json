@@ -10,7 +10,8 @@
     "lint": "oxlint --type-aware --deny-warnings",
     "format": "prettier --write \"**/*.{js,cjs,mjs,ts,tsx,mts}\"",
     "format:check": "prettier --check \"**/*.{js,cjs,mjs,ts,tsx,mts}\"",
-    "trace": "tsx scripts/trace.ts"
+    "trace": "tsx scripts/trace.ts",
+    "api-operations": "tsx scripts/apiOperations.ts"
   },
   "author": "AgentJam Team",
   "license": "Apache-2.0",
@@ -22,20 +23,13 @@
     }
   },
   "devDependencies": {
-    "@agentjam/lib-database": "workspace:*",
-    "@agentjam/lib-traces": "workspace:*",
-    "@agentjam/sdk": "catalog:",
-    "@typegoose/typegoose": "catalog:",
     "@types/node": "catalog:",
-    "ai": "catalog:",
-    "mongoose": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "prettier": "catalog:",
     "prettier-plugin-organize-imports": "catalog:",
     "tsx": "catalog:",
-    "typescript": "catalog:",
-    "zod": "catalog:"
+    "typescript": "catalog:"
   },
   "packageManager": "pnpm@12.18.0",
   "type": "module"
