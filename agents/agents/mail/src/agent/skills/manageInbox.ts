@@ -24,7 +24,6 @@ import {
   CATEGORIZE_EMAILS_SKILL,
   DAILY_BRIEFING_SKILL,
   FOLLOW_UP_REMINDERS_SKILL,
-  MAIL_SKILL_HOLD_CENTS,
   MANAGE_INBOX_SKILL,
 } from "../constants.js";
 import { defineSkill } from "../types.js";
@@ -146,7 +145,7 @@ export const manageInbox = defineSkill({
   triggers: {
     [EMAIL_RECEIVED_TRIGGER_NAME]: EventServices.emailReceivedTrigger(),
   },
-  price: constructMailPrice(MAIL_SKILL_HOLD_CENTS, { low: 5, high: 100 }),
+  price: constructMailPrice({ low: 5, high: 100 }),
   irreversible: true,
   perform: (task, context) =>
     AssistantServices.run(context, task, {

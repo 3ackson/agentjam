@@ -9,7 +9,11 @@ import {
   type SupportedModel,
 } from "@agentjam/lib-models";
 import { z } from "zod";
-import { DEFAULT_MAIL_MODEL, MAIL_PRICE_NOTE } from "./constants.js";
+import {
+  DEFAULT_MAIL_MODEL,
+  MAIL_MAX_HOLD_CENTS,
+  MAIL_PRICE_NOTE,
+} from "./constants.js";
 
 export const timetableScheduling = () =>
   "Propose it as a task to run it now, or as a schedule with a cron to run it on a timetable, such as " +
@@ -43,12 +47,12 @@ export const followUpGuidelines = () => [
 ];
 
 export const constructMailPrice = (
-  holdCents: number,
   typicalCents: TypicalCents,
   model: SupportedModel = DEFAULT_MAIL_MODEL,
 ) =>
   constructMeteredPrice({
-    holdCents,
+    // INVARIANT: a Mail skill holds no more than its typical high, so a cap within its typical range is accepted.
+    holdCents: Math.min(typicalCents.high, MAIL_MAX_HOLD_CENTS),
     rates: constructModelRates(model),
     typicalCents,
     note: MAIL_PRICE_NOTE,

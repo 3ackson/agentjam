@@ -3,7 +3,7 @@ import { QUERY_TOOL_NAMES } from "../../assistant/constants.js";
 import { AssistantServices } from "../../assistant/services.js";
 import { accountInputSchema } from "../../auth/types.js";
 import { emailConnection } from "../../connections/constants.js";
-import { DAILY_BRIEFING_SKILL, MAIL_SKILL_HOLD_CENTS } from "../constants.js";
+import { DAILY_BRIEFING_SKILL } from "../constants.js";
 import { defineSkill } from "../types.js";
 import {
   accountChoice,
@@ -39,7 +39,7 @@ export const dailyBriefing = defineSkill({
   description: description(),
   input: accountInputSchema.default({}),
   connections: [emailConnection],
-  price: constructMailPrice(MAIL_SKILL_HOLD_CENTS, { low: 2, high: 30 }),
+  price: constructMailPrice({ low: 2, high: 30 }),
   perform: (task, context) =>
     AssistantServices.run(context, task, {
       description: description(),

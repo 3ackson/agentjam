@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { MAIL_PRICE_NOTE } from "../src/agent/constants.js";
+import {
+  AUTO_DRAFT_REPLIES_SKILL,
+  CATEGORIZE_EMAILS_SKILL,
+  DAILY_BRIEFING_SKILL,
+  FOLLOW_UP_REMINDERS_SKILL,
+  MAIL_MAX_HOLD_CENTS,
+  MAIL_PRICE_NOTE,
+  MANAGE_INBOX_SKILL,
+} from "../src/agent/constants.js";
 import { AgentServices } from "../src/agent/services.js";
 import { readModelSetting } from "../src/agent/utils.js";
 
@@ -56,6 +64,35 @@ describe("profile", () => {
         }),
       ),
     );
+  });
+
+  it("holds no more than a skill's typical high, so a cap within its typical range is accepted", () => {
+    const prices = (AgentServices.profile().skills ?? []).map(({ price }) =>
+      price?.model === "metered" ? price : undefined,
+    );
+
+    for (const price of prices) {
+      expect(price?.holdCents).toBeLessThanOrEqual(
+        price?.typicalCents?.high ?? 0,
+      );
+    }
+  });
+
+  it("holds each skill's typical high, up to the most a skill holds", () => {
+    const holds = Object.fromEntries(
+      (AgentServices.profile().skills ?? []).map(({ name, price }) => [
+        name,
+        price?.model === "metered" ? price.holdCents : undefined,
+      ]),
+    );
+
+    expect(holds).toEqual({
+      [MANAGE_INBOX_SKILL]: MAIL_MAX_HOLD_CENTS,
+      [AUTO_DRAFT_REPLIES_SKILL]: 20,
+      [CATEGORIZE_EMAILS_SKILL]: 1,
+      [DAILY_BRIEFING_SKILL]: 30,
+      [FOLLOW_UP_REMINDERS_SKILL]: 20,
+    });
   });
 
   it("takes no model from a requester on any skill, since the operator sets the models", () => {

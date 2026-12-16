@@ -7,11 +7,7 @@ import {
 import { emailConnection } from "../../connections/constants.js";
 import { EMAIL_RECEIVED_TRIGGER_NAME } from "../../events/constants.js";
 import { EventServices } from "../../events/services.js";
-import {
-  CATEGORIZE_EMAILS_SKILL,
-  CATEGORIZE_HOLD_CENTS,
-  DECISION_MODEL,
-} from "../constants.js";
+import { CATEGORIZE_EMAILS_SKILL, DECISION_MODEL } from "../constants.js";
 import { defineSkill } from "../types.js";
 import { accountChoice, constructMailPrice } from "../utils.js";
 
@@ -65,11 +61,7 @@ export const categorizeEmails = defineSkill({
   input: categorizeInputSchema,
   output: categorizedEmailSchema,
   connections: [emailConnection],
-  price: constructMailPrice(
-    CATEGORIZE_HOLD_CENTS,
-    { low: 0, high: 1 },
-    DECISION_MODEL,
-  ),
+  price: constructMailPrice({ low: 0, high: 1 }, DECISION_MODEL),
   runsAs: ["trigger"],
   triggers: {
     [EMAIL_RECEIVED_TRIGGER_NAME]: EventServices.emailReceivedTrigger(),

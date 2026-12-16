@@ -2,10 +2,7 @@ import { MarkdownPromptRenderer } from "@4arch/strompt";
 import { AssistantServices } from "../../assistant/services.js";
 import { accountInputSchema } from "../../auth/types.js";
 import { emailConnection } from "../../connections/constants.js";
-import {
-  AUTO_DRAFT_REPLIES_SKILL,
-  MAIL_SKILL_HOLD_CENTS,
-} from "../constants.js";
+import { AUTO_DRAFT_REPLIES_SKILL } from "../constants.js";
 import { defineSkill } from "../types.js";
 import {
   accountChoice,
@@ -37,7 +34,7 @@ export const autoDraftReplies = defineSkill({
   description: description(),
   input: accountInputSchema.default({}),
   connections: [emailConnection],
-  price: constructMailPrice(MAIL_SKILL_HOLD_CENTS, { low: 1, high: 20 }),
+  price: constructMailPrice({ low: 1, high: 20 }),
   perform: (task, context) =>
     AssistantServices.run(context, task, {
       description: description(),
